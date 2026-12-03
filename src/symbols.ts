@@ -12,14 +12,15 @@ export function symbolKind(part: Part) {
 }
 
 export const gateKinds = new Set(['and', 'nand', 'or', 'nor', 'xor', 'xnor', 'not', 'buf', 'andnot', 'ornot']);
+export const outputInvertedGates = new Set(['not', 'nand', 'nor', 'xnor']);
 
 export function symbolShape(kind: string, w: number, h: number) {
   const middle = h / 2;
   const left = 10;
   const top = 4;
   const bottom = h - 4;
-  const inverted = ['not', 'nand', 'nor', 'xnor'].includes(kind);
-  const tip = w - (inverted ? 14 : 8);
+  const inverted = outputInvertedGates.has(kind);
+  const tip = w - 8;
   let body: string | undefined;
   let extra: string | undefined;
   let input = left;

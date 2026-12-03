@@ -71,6 +71,8 @@ export interface BuildResult {
 }
 export interface Desktop {
   open(): Promise<Source[]>;
+  takeFiles(): Promise<{ sources: Source[]; failed: string[] }>;
+  onFilesAvailable(listener: () => void): void;
   save(source: Source, as: boolean): Promise<string | undefined>;
   directory(): Promise<string | undefined>;
   hdl(sources: Source[], options: BuildOptions, lint: boolean): Promise<BuildResult>;

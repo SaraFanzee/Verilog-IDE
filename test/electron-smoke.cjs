@@ -1,7 +1,9 @@
 const assert = require('node:assert/strict');
+const { execFile } = require('node:child_process');
 const { mkdirSync, mkdtempSync } = require('node:fs');
 const { mkdir, readFile, writeFile } = require('node:fs/promises');
 const { basename, resolve } = require('node:path');
+const { promisify } = require('node:util');
 const { app, BrowserWindow, ipcMain, Menu } = require('electron');
 const smokeData = resolve('.test-output');
 mkdirSync(smokeData, { recursive: true });
@@ -143,6 +145,27 @@ app.whenReady().then(async () => {
     throw new Error(info + ': ' + JSON.stringify({ status: await value('status'), lint: await value('lint-status'), tabs: await value('tabs'), preview: await value('preview'), log: (await value('log')).slice(-1000), errors,
       page: await evaluate("({ href: location.href, editor: !!document.querySelector('.monaco-editor'), desktop: typeof window.desktop, diagram: document.querySelector('#schematic').textContent.slice(0,120), visibility: document.visibilityState, rows: document.querySelectorAll('.watch-row').length })"),
     }));
+  }
+  const launchPath = process.argv.find((arg, index) => index >= 2 && /\.v$/i.test(arg));
+  if (launchPath) {
+    const activeTab = "document.querySelector('#tabs [aria-selected=true]')";
+    const launchName = JSON.stringify(basename(launchPath));
+    await wait(`${activeTab}?.textContent === ${launchName}`, 'file passed on the command line');
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('#tabs [role=tab]')].map(tab => tab.textContent)"), [basename(launchPath)]);
+    const source = await readFile(launchPath, 'utf8');
+    const moduleName = source.match(/\bmodule\s+(\w+)/)[1];
+    await wait(`document.querySelector('.view-lines')?.textContent.includes(${JSON.stringify(moduleName)})`, 'editor shows file contents');
+    const followup = 'second HDL source.v';
+    const directory = app.getPath('userData');
+    await writeFile(resolve(directory, followup), 'module opened_second; endmodule\n');
+    const flags = process.argv.includes('--no-sandbox') ? ['--no-sandbox'] : [];
+    await promisify(execFile)(process.execPath, [...flags, `--user-data-dir=${directory}`, resolve('.'), followup], { cwd: directory, timeout: 10000 });
+    await wait(`${activeTab}?.textContent === ${JSON.stringify(followup)} && document.querySelector('.view-lines')?.textContent.includes('opened_second')`, 'file from a second process');
+    assert.equal(await evaluate("document.querySelectorAll('#tabs [role=tab]').length"), 2);
+    clearTimeout(timeout);
+    console.log('OK launch argument opens the HDL source and a second launch opens another source in the same window');
+    app.exit();
+    return;
   }
   await wait("document.querySelector('.monaco-editor') && document.getElementById('lint-status').textContent.includes('语法通过')", 'live lint');
   await click('editor-less');
@@ -505,6 +528,27 @@ app.whenReady().then(async () => {
   await click('rewind');
   assert(await evaluate("document.querySelector('.schematic-node.mux') && document.querySelector('.schematic-node.input').tagName === 'path' && document.querySelector('.schematic-node.output').tagName === 'path'").then(Boolean));
   assert(await evaluate("[...document.querySelectorAll('.wire-label')].some(label => label.textContent.includes('next_count'))"));
+  const wireLabelKinds = await evaluate(`[...document.querySelectorAll('.net-labels .wire-label')].map(label => {
+    const route = document.querySelector('.net-route[data-net="' + CSS.escape(label.dataset.net) + '"] .schematic-wire');
+    const x = Number(label.getAttribute('x'));
+    const y = Number(label.getAttribute('y'));
+    const vertical = label.hasAttribute('transform');
+    const commands = [...route.getAttribute('d').matchAll(/([ML]) (-?[0-9.]+) (-?[0-9.]+)/g)];
+    const centered = commands.some(([_, command, toX, toY], index) => {
+      if (command !== 'L') return false;
+      const [, , fromX, fromY] = commands[index - 1];
+      return x === (+fromX + +toX) / 2 && y === (+fromY + +toY) / 2
+        && (vertical ? fromX === toX : fromY === toY);
+    });
+    if (!centered || label.getAttribute('text-anchor') !== 'middle' || label.getAttribute('dominant-baseline') !== 'central'
+        || (vertical && label.getAttribute('transform') !== 'rotate(90 ' + x + ' ' + y + ')')) {
+      return 'misaligned: ' + label.textContent;
+    }
+    return (vertical ? 'vertical' : 'horizontal') + (route.classList.contains('bus-wire') ? ' bus' : ' wire');
+  })`);
+  assert(wireLabelKinds.every(kind => !kind.startsWith('misaligned')), JSON.stringify(wireLabelKinds));
+  assert(wireLabelKinds.some(kind => kind.startsWith('horizontal')) && wireLabelKinds.some(kind => kind.startsWith('vertical')), JSON.stringify(wireLabelKinds));
+  assert(wireLabelKinds.some(kind => kind.endsWith('bus')) && wireLabelKinds.some(kind => kind.endsWith('wire')), JSON.stringify(wireLabelKinds));
   assert(await evaluate("document.querySelectorAll('.junction').length") >= 1);
   await evaluate("document.getElementById('duration').value = 'step'");
   await wait("document.querySelector('#schematic [aria-label=reset]')", 'interactive input visible');
@@ -804,6 +848,15 @@ app.whenReady().then(async () => {
   await evaluate("document.getElementById('top').value='gate_outlines'; document.getElementById('optimize').checked=false; document.querySelector('#settings-form button[value=apply]').click()");
   await buildMode('rtl');
   await wait("document.querySelector('#schematic svg[aria-label=gate_outlines] .schematic-node.xnor')", 'NOT, XOR and XNOR in one path');
+  assert(await evaluate(`(() => {
+    const [xor, xnor] = ['xor', 'xnor'].map(kind => document.querySelector('.schematic-node.' + kind));
+    const bubble = xnor.parentNode.querySelector('circle.inversion');
+    const tip = xnor.getBBox().x + xnor.getBBox().width;
+    const artwork = xnor.transform.baseVal.consolidate().matrix;
+    return xor.getAttribute('d') === xnor.getAttribute('d') && xor.getAttribute('transform') === xnor.getAttribute('transform')
+      && bubble.cx.baseVal.value - bubble.r.baseVal.value === tip * artwork.a + artwork.e
+      && xor.parentNode.querySelector('.symbol-detail').getAttribute('d') === xnor.parentNode.querySelector('.symbol-detail').getAttribute('d');
+  })()`), 'XNOR adds the bubble without changing the XOR artwork');
   await click('colors');
   await evaluate(`for (const [label, color] of [['其他元件边框', '#7554b0'], ['关键路径', '#28d7ad']]) {
     const input = [...document.querySelectorAll('#color-controls label')].find(node => node.textContent === label).querySelector('input');

@@ -898,19 +898,19 @@ on('new', 'click', () => {
   switchTab(addFile({ id: crypto.randomUUID(), name: `design${index}.sv`, text: '' }));
   inputsChanged();
 });
-on('open', 'click', () => { void (async () => {
-  try {
-    const sources = await window.desktop.open();
-    // Replace the untouched demo when opening a project.
-    const demo = files.get('demo');
-    if (sources.length && demo && demo.model.getValue() === demo.saved) {
-      files.delete('demo');
-      demo.model.dispose();
-    }
-    for (const source of sources) switchTab(addFile(source));
-    if (sources.length) inputsChanged();
-  } catch (error) { status(errorMessage(error), true); }
-})(); });
+function openSources(sources: Source[]) {
+  if (!sources.length) return;
+  const demo = files.get('demo');
+  if (demo && demo.model.getValue() === demo.saved) {
+    files.delete('demo');
+    demo.model.dispose();
+  }
+  for (const source of sources) switchTab(addFile(source));
+  inputsChanged();
+}
+on('open', 'click', () => {
+  void window.desktop.open().then(openSources).catch(error => status(errorMessage(error), true));
+});
 on('save', 'click', () => { void save(); });
 editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => { void save(); });
 editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyS, () => { void save(true); });
@@ -1142,7 +1142,19 @@ for (const choice of languageChoices) {
   };
 }
 
-switchTab(addFile({ id: 'demo', name: 'counter.sv', text: sample }));
 updateNavigation();
 renderLanguage();
-queueLint();
+async function openDesktopFiles(startup = false) {
+  const { sources, failed } = await window.desktop.takeFiles();
+  openSources(sources);
+  if (sources.length && editorFraction === 0) setEditorWidth(.25);
+  if (startup && !sources.length && !failed.length && !files.size) {
+    switchTab(addFile({ id: 'demo', name: 'counter.sv', text: sample }));
+    queueLint();
+  }
+  if (failed.length) status(message('openFilesFailed', { paths: failed.join(', ') }), true);
+}
+let desktopFiles = openDesktopFiles(true).catch(error => status(errorMessage(error), true));
+window.desktop.onFilesAvailable(() => {
+  desktopFiles = desktopFiles.then(() => openDesktopFiles()).catch(error => status(errorMessage(error), true));
+});

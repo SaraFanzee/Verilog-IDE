@@ -8,7 +8,7 @@ import type { Box, Point, Route, Terminal } from './routing';
 import type { LayoutRequest, LayoutResult } from './layout-worker';
 import { diagramConnections } from './schematic-nets';
 import type { WireNet } from './schematic-nets';
-import { gateKinds, symbolKind, symbolShape } from './symbols';
+import { gateKinds, outputInvertedGates, symbolKind, symbolShape } from './symbols';
 import type { CriticalPath } from './critical-path';
 import { routeBranch, routePaths } from './routing';
 
@@ -17,12 +17,22 @@ export const defaultPalette: Palette = { '0': '#638ba4', '1': '#5ae9bd', x: '#f3
 const ns = 'http://www.w3.org/2000/svg';
 const grid = 8;
 const px = (value: number) => value * grid;
+const gateWidth = 9;
+const bubbleRadius = 4;
 // Reference artwork width of the v0.1.12 RTL buffer with A, EN and Y.
 const triBufferWidth = px(11) * 2 / 3;
 function svg<K extends keyof SVGElementTagNameMap>(tag: K, attributes: Record<string, string | number> = {}) {
   const element = document.createElementNS(ns, tag);
   for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, String(value));
   return element;
+}
+function wireLabel(net: WireNet, a: Point, b: Point) {
+  const x = (a.x + b.x) / 2;
+  const y = (a.y + b.y) / 2;
+  const label = svg('text', { class: 'wire-label', 'data-net': net.signal.id, x, y, 'text-anchor': 'middle', 'dominant-baseline': 'central' });
+  if (a.x === b.x) label.setAttribute('transform', `rotate(90 ${x} ${y})`);
+  label.textContent = net.aliases.map(alias => alias.label).join(', ');
+  return label;
 }
 const short = (name: string, length: number) => name.length > length ? name.slice(0, length - 1) + '…' : name;
 const isAdapter = (part: Part) => part.type === '@join' || part.type === '@split';
@@ -73,7 +83,8 @@ function layoutNodes(parts: Part[], nets: WireNet[], portWidths: Map<string, num
     const height = Math.max(header ? 8 : 6, (header ? 6 : 4) + slots * (count - 1)) + titleRows;
     const labelSpace = (side: Terminal['side']) => Math.ceil((12 + Math.max(0, ...sides[side].map(({ pin }) => measure.measureText(pin.name).width))) / grid);
     const barX = adapter ? labelSpace('left') : undefined;
-    const width = barX !== undefined ? barX + labelSpace('right') : portWidths.get(part.id) ?? (kind === 'tribuf' ? Math.ceil(triBufferWidth / grid) : gateKinds.has(kind) ? 9 : kind === 'mux' ? 7
+    const width = barX !== undefined ? barX + labelSpace('right') : portWidths.get(part.id) ?? (kind === 'tribuf' ? Math.ceil(triBufferWidth / grid)
+      : gateKinds.has(kind) ? gateWidth + (outputInvertedGates.has(kind) ? Math.ceil(2 * bubbleRadius / grid) : 0) : kind === 'mux' ? 7
       : Math.max(7, Math.min(17, Math.ceil((partTitle(part).length * 7 + 22) / grid))));
     const cellType = part.signal || adapter ? undefined : part.type;
     if (cellType) {
@@ -273,7 +284,8 @@ export class Schematic {
     if (!route.segments.length || !net.signal.bits) return;
     const bits = net.signal.bits;
     const aliases = exactAliases(net);
-    const data = routePaths(route).map(path => path.map((p, i) => `${i ? 'L' : 'M'} ${px(p.x)} ${px(p.y)}`).join(' ')).join(' ');
+    const paths = routePaths(route);
+    const data = paths.map(path => path.map((p, i) => `${i ? 'L' : 'M'} ${px(p.x)} ${px(p.y)}`).join(' ')).join(' ');
     const group = svg('g', { class: 'net-route', 'data-net': net.signal.id });
     const wire = svg('path', { class: bits.length > 1 ? 'schematic-wire bus-wire' : 'schematic-wire', d: data });
     const hit = svg('path', { class: 'wire-hit', d: data });
@@ -292,14 +304,11 @@ export class Schematic {
       this.onWire(net.signal, event.clientX, event.clientY, aliases);
     };
     group.addEventListener('contextmenu', context);
-    if (net.aliases.length) {
-      const [a, b] = route.segments.reduce((best, next) => {
-        const score = ([from, to]: [Point, Point]) => from.y === to.y ? 2 * (to.x - from.x) : to.y - from.y;
-        return score(next) > score(best) ? next : best;
-      });
-      const label = svg('text', { class: 'wire-label', x: px((a.x + b.x) / 2) + (a.x === b.x ? 5 : 0), y: px((a.y + b.y) / 2) - 4, 'text-anchor': a.x === b.x ? 'start' : 'middle' });
-      label.textContent = net.aliases.map(alias => alias.label).join(', ');
-      labels.append(label);
+    if (net.aliases.length && paths.length) {
+      const length = ([from, to]: [Point, Point]) => Math.abs(to.x - from.x) + Math.abs(to.y - from.y);
+      const segments = paths.flatMap(path => path.slice(1).map((point, index): [Point, Point] => [path[index], point]));
+      const [a, b] = segments.reduce((best, next) => length(next) > length(best) ? next : best);
+      labels.append(wireLabel(net, { x: px(a.x), y: px(a.y) }, { x: px(b.x), y: px(b.y) }));
     }
     this.wires.push({ shapes, bits, title, signal: net.signal, aliases });
     drawing.append(group);
@@ -332,13 +341,12 @@ export class Schematic {
     const gate = gateKinds.has(kind);
     // Keep terminals on the integer routing grid; scale the artwork exactly.
     const sx = gate ? 1.5 : kind === 'mux' ? .75 : 1;
-    const baseWidth = kind === 'tribuf' ? triBufferWidth : kind === 'mux' ? 72 : width / sx;
-    const inset = (width - baseWidth * sx) / 2;
+    const baseWidth = gate ? px(gateWidth) / sx : kind === 'tribuf' ? triBufferWidth : kind === 'mux' ? 72 : width;
+    const inset = gate ? 0 : (width - baseWidth * sx) / 2;
     const localX = (x: number) => inset + x * sx;
     const transform = `translate(${inset} 0) scale(${sx} 1)`;
     const shape = symbolShape(kind, baseWidth, height);
     const bodyTip = localX(shape.tip);
-    const bubbleRadius = 4;
     const outputTip = bodyTip + (shape.inverted ? 2 * bubbleRadius : 0);
     const bar = node.barX === undefined ? undefined : px(node.barX);
     const pinRows = ports.map(port => px(port.at.point.y));
@@ -364,10 +372,7 @@ export class Schematic {
       const names = [...new Set(outputs.flatMap(port => port.net === undefined ? [] : nets[port.net].aliases
         .filter(alias => !alias.signal.direction).map(alias => alias.label)))];
       display(short(partTitle(part), Math.floor((width - (kind === 'clock' ? 35 : 21)) / 7)), { x: kind === 'clock' ? 29 : 14, y: 15 }, 'schematic-text');
-      if (names.length) {
-        display(names.join(', '), { x: width / 2, y: -5 }, 'wire-label', 'middle');
-        title.textContent += '\n' + names.join(', ');
-      }
+      if (names.length) title.textContent += '\n' + names.join(', ');
     }
     for (const slot of ports) {
       const { pin, at, net } = slot;
@@ -423,9 +428,8 @@ export class Schematic {
         display(short(pinCaption(slot), 13), { x: right ? width - 12 : clock ? 19 : 13, y: y + 4 },
           'schematic-label', right ? 'end' : 'start');
       }
-      if (bar === undefined && available?.endpoints.length === 1 && available.aliases.length && !signal) {
-        display(available.aliases.map(alias => alias.label).join(', '), { x: right ? width + 4 : -4, y: y - 4 },
-          'wire-label', right ? 'start' : 'end');
+      if (bar === undefined && available?.endpoints.length === 1 && available.aliases.length && !signal && edge !== x) {
+        group.append(wireLabel(available, { x, y }, { x: edge, y }));
       }
     }
     if (bar !== undefined) group.append(body);

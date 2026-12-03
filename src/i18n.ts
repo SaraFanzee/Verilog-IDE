@@ -4,6 +4,7 @@ const messages = {
   sourceFiles: ["源码文件", "Source files"],
   new: ["新建", "New"],
   open: ["打开", "Open"],
+  openFilesFailed: ["无法打开 HDL 文件：{paths}", "Could not open HDL files: {paths}"],
   save: ["保存", "Save"],
   synthesize: ["综合", "Synthesize"],
   synthSettings: ["综合设置", "Synthesis settings"],

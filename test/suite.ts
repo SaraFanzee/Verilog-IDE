@@ -14,6 +14,7 @@ import { optimizeLayout, refineLayout } from '../src/optimize-layout';
 import type { Route, Terminal } from '../src/routing';
 import { defaultDelay } from '../src/simulation';
 import { criticalPath } from '../src/critical-path';
+import { symbolShape } from '../src/symbols';
 import { routeBranch } from '../src/routing';
 import type { BuildOptions, Source } from '../src/protocol';
 
@@ -34,6 +35,18 @@ await test('radices and four-state vector input', () => {
   assert.equal(formatValue(parseValue('z', 5, 'bin'), 'hex'), 'ZZ');
   assert.equal(formatValue(parseValue('0x5', 3, 'hex'), 'bin'), '101');
   assert.throws(() => parseValue('0x8', 3, 'hex'));
+});
+
+await test('gate details keep the base gate geometry', () => {
+  for (const [base, variants] of [['and', ['nand', 'andnot']], ['or', ['nor', 'ornot', 'xor', 'xnor']], ['buf', ['not']]] as const) {
+    const original = symbolShape(base, 48, 48);
+    for (const variant of variants) {
+      const shape = symbolShape(variant, 48, 48);
+      assert.equal(shape.body, original.body, variant);
+      assert.equal(shape.tip, original.tip, variant);
+    }
+  }
+  assert.equal(symbolShape('xor', 48, 48).extra, symbolShape('xnor', 48, 48).extra);
 });
 
 await test('bus adapters retain pin order, fanout, repeated bits and literal lanes', () => {
