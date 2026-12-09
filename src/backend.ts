@@ -6,25 +6,36 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, delimiter, parse } from 'node:path';
 import type { BuildOptions, BuildResult, Diagnostic, Netlist, Source } from './protocol';
 
+const logHalfLimit = 1_000_000;
+
 function run(executable: string, args: string[], cwd: string, environment: NodeJS.ProcessEnv) {
-  return new Promise<{ code: number | null; log: string }>((resolveRun, reject) => {
+  return new Promise<{ code: number | null; log: string; truncated: boolean }>((resolveRun, reject) => {
     const child = spawn(executable, args, { cwd, env: environment, windowsHide: true });
-    let log = '';
+    let head = '';
+    let tail = '';
+    let truncated = false;
     const timeout = setTimeout(() => {
       child.kill();
       reject(new LocalizedError(message('toolTimeout')));
     }, 45_000);
     const receive = (data: string) => {
-      log += data;
-      if (log.length > 2_000_000) {
-        child.kill();
-        reject(new LocalizedError(message('toolOutputLimit')));
-      }
+      const headRoom = logHalfLimit - head.length;
+      head += data.slice(0, headRoom);
+      tail += data.slice(headRoom);
+      if (tail.length <= logHalfLimit) return;
+      truncated = true;
+      tail = tail.slice(-logHalfLimit);
     };
     child.stdout.setEncoding('utf8').on('data', receive);
     child.stderr.setEncoding('utf8').on('data', receive);
     child.on('error', error => { clearTimeout(timeout); reject(error); });
-    child.on('close', code => { clearTimeout(timeout); resolveRun({ code, log }); });
+    child.on('close', code => {
+      clearTimeout(timeout);
+      const log = truncated
+        ? head.slice(0, (head.lastIndexOf('\n') + 1) || head.length) + '\n' + tail.slice(tail.indexOf('\n') + 1)
+        : head + tail;
+      resolveRun({ code, log, truncated });
+    });
   });
 }
 
@@ -124,9 +135,10 @@ export async function hdlJob(sources: Source[], options: BuildOptions, lint: boo
     const { args, script } = buildScript(options, inputs, [...includes], lint);
     await writeFile(join(workspace, 'job.ys'), script, 'utf8');
     await writeFile(join(workspace, 'inputs.f'), args, 'utf8');
-    const { code, log } = await run(executable, lint ? ['-F', 'inputs.f'] : ['-Q', '-T', '-s', 'job.ys'], workspace, environment);
+    const { code, log, truncated } = await run(executable, lint ? ['-F', 'inputs.f'] : ['-Q', '-T', '-s', 'job.ys'], workspace, environment);
     const result: BuildResult = { ok: code === 0, log, diagnostics: diagnostics(log, files) };
-    if (!log && code !== 0) result.logMessage = message('toolExit', { code });
+    if (truncated) result.logMessage = message('toolLogTruncated');
+    else if (!log && code !== 0) result.logMessage = message('toolExit', { code });
     if (!lint) result.log = `[job.ys]\n${script}\n\n[inputs.f]\n${args}\n\n${result.log}`;
     if (!result.ok || lint) return result;
     result.netlist = JSON.parse(await readFile(join(workspace, 'design.json'), 'utf8')) as Netlist;

@@ -174,7 +174,7 @@ const messages = {
   feedbackPath: ["组合反馈影响终点，无法确定最长延迟", "Combinational feedback reaches an endpoint, so the longest delay cannot be determined."],
   noPath: ["当前层级没有可计时的数据路径", "There is no timed data path in this scope."],
   toolTimeout: ["HDL 工具超过 45 秒，已终止。", "The HDL tool was stopped after 45 seconds."],
-  toolOutputLimit: ["HDL 工具输出超过 2 MB，已终止。", "The HDL tool was stopped after producing more than 2 MB of output."],
+  toolLogTruncated: ["HDL 工具输出超过 200 万字符，日志仅保留开头和末尾。", "HDL tool output exceeded 2 million characters. Only the beginning and end of the log are shown."],
   invalidOption: ["综合选项含不支持的字符。", "A synthesis option contains unsupported characters."],
   invalidStandard: ["不支持的语言版本。", "Unsupported HDL standard."],
   invalidTop: ["顶层模块需为常规 HDL 标识符。", "The top module must be a regular HDL identifier."],

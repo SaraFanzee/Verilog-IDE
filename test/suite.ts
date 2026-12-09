@@ -363,6 +363,27 @@ await test('real-time lint on an unsaved source with a space in its name', async
   assert(result.diagnostics.some(diagnostic => diagnostic.id === 'test' && diagnostic.line === 2), result.log);
 });
 
+await test('verbose synthesis preserves the log ends and reports the real tool result', async () => {
+  const fixture = source('module top(input a, output y); assign y = a; endmodule');
+  const verbose = Array<string>(150).fill('help');
+  const extraCommands = ['log LOG_HEAD', ...verbose, 'log LOG_MIDDLE', ...verbose, 'log LOG_TAIL'];
+  const success = await hdlJob([fixture], { ...options, extraCommands }, false);
+  assert.equal(success.ok, true, success.log.slice(-1000));
+  assert(success.netlist?.modules.top);
+  assert.equal(success.logMessage?.key, 'toolLogTruncated');
+  assert.match(success.log, /^LOG_HEAD$/m);
+  assert.doesNotMatch(success.log, /^LOG_MIDDLE$/m);
+  assert.match(success.log, /^LOG_TAIL$/m);
+  assert(success.log.length < 2_010_000);
+
+  const failure = await hdlJob([fixture], {
+    ...options, extraCommands: [...extraCommands, 'nonexistent_test_command'],
+  }, false);
+  assert.equal(failure.ok, false);
+  assert.equal(failure.logMessage?.key, 'toolLogTruncated');
+  assert.match(failure.log, /^ERROR: .*nonexistent_test_command/m);
+});
+
 const counter = source(`
 module leaf (input logic a, b, output wire y);
   assign y = a & b;
