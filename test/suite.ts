@@ -106,6 +106,15 @@ await test('anonymous adapter labels identify the driving and receiving instance
   assert.equal(joins[0].pins[1].mapping, '$procmux$50.B[14:0] = 15×Y.Y[0]');
 });
 
+await test('$buf forwards each bit of a Yosys RTL buffer', () => {
+  const evaluate = makeCell({ id: 'buf', name: 'buf', type: '$buf', parameters: { WIDTH: '100' }, pins: [
+    { name: 'A', direction: 'input', bits: [0, 1, 2, 3] },
+    { name: 'Y', direction: 'output', bits: [4, 5, 6, 7] },
+  ] });
+  const input: Vector = ['1', 'x', '0', 'z'];
+  assert.deepEqual(evaluate(() => input, {}).Y, input);
+});
+
 await test('$bmux selects in Yosys bit order and merges X/Z alternatives bit by bit', () => {
   const evaluate = makeCell({ id: 'bmux', name: 'bmux', type: '$bmux', pins: [
     { name: 'A', direction: 'input', bits: [0, 1, 2, 3, 4, 5, 6, 7] },
