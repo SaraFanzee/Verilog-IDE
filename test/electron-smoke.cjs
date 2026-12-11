@@ -724,7 +724,7 @@ app.whenReady().then(async () => {
         if (!bar || group.querySelector('rect, .schematic-text') || bar.x1.baseVal.value !== bar.x2.baseVal.value) return 'unexpected bar shape';
         const x = bar.x1.baseVal.value;
         const pins = [...group.querySelectorAll('.symbol-pin')];
-        const texts = [...group.querySelectorAll('text')];
+        const texts = [...group.querySelectorAll('.schematic-label')];
         if (pins.length !== texts.length || !pins.every(pin => pin.x2.baseVal.value === x)) return 'disconnected bar pin';
         for (const [i, text] of texts.entries()) {
           const bounds = text.getBBox();
@@ -926,7 +926,23 @@ app.whenReady().then(async () => {
   await wait("document.querySelector('#schematic svg[aria-label=bus_fanout] .bus-direction')", 'direction markers on bus adapters');
   const busFanout = await evaluate(`(() => {
     const parts = [...document.querySelectorAll('#schematic .bus-adapter')];
-    const marker = part => !!part.querySelector('path.bus-direction');
+    const marker = part => {
+      const bar = part.querySelector('.bus-bar');
+      const mark = part.querySelector('text.bus-direction');
+      const label = part.querySelector('.schematic-label');
+      if (!bar || !mark || !label || mark.textContent !== '>') return false;
+      const x = bar.x1.baseVal.value;
+      const top = bar.y1.baseVal.value;
+      const bottom = bar.y2.baseVal.value;
+      const halfWidth = parseFloat(getComputedStyle(bar).strokeWidth) / 2;
+      const bounds = mark.getBBox();
+      const style = getComputedStyle(mark);
+      const labelStyle = getComputedStyle(label);
+      return mark.x.baseVal.getItem(0).value === x && mark.y.baseVal.getItem(0).value === (top + bottom) / 2
+        && bounds.x >= x - halfWidth && bounds.x + bounds.width <= x + halfWidth
+        && bounds.y >= top && bounds.y + bounds.height <= bottom
+        && style.fill === labelStyle.fill && parseFloat(style.fontSize) < parseFloat(labelStyle.fontSize);
+    };
     const labels = [...document.querySelectorAll('#schematic .wire-label')].map(label => label.textContent);
     const joins = parts.filter(part => part.dataset.name === '@join').map(part =>
       [...part.querySelectorAll('.schematic-label')].map(label => label.firstChild.textContent));

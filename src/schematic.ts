@@ -444,9 +444,11 @@ export class Schematic {
       }
     }
     if (bar !== undefined) {
-      const top = Math.min(...pinRows) - 11;
-      group.append(body, svg('path', { class: 'gate-detail bus-direction',
-        d: `M ${bar - 3} ${top - 3} l 6 3 -6 3`, 'aria-hidden': 'true' }));
+      const center = (Math.min(...pinRows) + Math.max(...pinRows)) / 2;
+      group.append(body);
+      const direction = display('>', { x: bar, y: center }, 'bus-direction', 'middle');
+      direction.setAttribute('dominant-baseline', 'central');
+      direction.setAttribute('aria-hidden', 'true');
     }
     if (signal) {
       const label = display('', { x: width / 2, y: height - 9 }, 'schematic-text', 'middle');

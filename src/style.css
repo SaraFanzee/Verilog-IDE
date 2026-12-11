@@ -180,7 +180,9 @@ main { min-height: 0; flex: 1; display: flex; flex-direction: column; border-top
 .part.action { cursor: pointer; }
 .part.action:hover :is(.schematic-node, .gate-detail) { stroke: #c2fbec; }
 .schematic-text { fill: #e6eef4; font: 12px var(--mono); }
-.schematic-label { fill: #aebdd0; font: 10px var(--mono); }
+.schematic-label, .bus-direction { fill: #aebdd0; }
+.schematic-label { font: 10px var(--mono); }
+.bus-direction { font: 6px var(--mono); pointer-events: none; }
 .tribuf-label { font-size: 9px; dominant-baseline: central; text-rendering: geometricPrecision; }
 .mux-caption { text-rendering: geometricPrecision; }
 .bus-adapter text { text-rendering: geometricPrecision; }
