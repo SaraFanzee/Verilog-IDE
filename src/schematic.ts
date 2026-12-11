@@ -18,6 +18,7 @@ const ns = 'http://www.w3.org/2000/svg';
 const grid = 8;
 const px = (value: number) => value * grid;
 const gateWidth = 9;
+const pinLabelInset = { left: 13, right: 12 };
 const bubbleRadius = 4;
 // Reference artwork width of the v0.1.12 RTL buffer with A, EN and Y.
 const triBufferWidth = px(11) * 2 / 3;
@@ -81,11 +82,16 @@ function layoutNodes(parts: Part[], nets: WireNet[], portWidths: Map<string, num
     const header = !adapter && !part.signal && !gateKinds.has(kind) && kind !== 'tribuf';
     const titleRows = kind === 'mux' ? 3 : 0;
     const height = Math.max(header ? 8 : 6, (header ? 6 : 4) + slots * (count - 1)) + titleRows;
-    const labelSpace = (side: Terminal['side']) => Math.ceil((12 + Math.max(0, ...sides[side].map(({ pin }) => measure.measureText(pin.name).width))) / grid);
-    const barX = adapter ? labelSpace('left') : undefined;
-    const width = barX !== undefined ? barX + labelSpace('right') : portWidths.get(part.id) ?? (kind === 'tribuf' ? Math.ceil(triBufferWidth / grid)
+    const labelWidth = (side: Terminal['side'], caption: (port: Pick<Slot, 'pin' | 'net'>) => string) =>
+      sides[side].reduce((max, port) => Math.max(max, measure.measureText(caption(port)).width), 0);
+    const adapterSpace = (side: Terminal['side']) => Math.ceil((12 + labelWidth(side, ({ pin }) => pin.name)) / grid);
+    const barX = adapter ? adapterSpace('left') : undefined;
+    const titleWidth = Math.max(7, Math.min(17, Math.ceil((partTitle(part).length * 7 + 22) / grid)));
+    const width = barX !== undefined ? barX + adapterSpace('right') : portWidths.get(part.id) ?? (kind === 'tribuf' ? Math.ceil(triBufferWidth / grid)
       : gateKinds.has(kind) ? gateWidth + (outputInvertedGates.has(kind) ? Math.ceil(2 * bubbleRadius / grid) : 0) : kind === 'mux' ? 7
-      : Math.max(7, Math.min(17, Math.ceil((partTitle(part).length * 7 + 22) / grid))));
+      : kind === 'module' ? Math.max(titleWidth, Math.ceil((pinLabelInset.left + labelWidth('left', pinCaption)
+        + grid + labelWidth('right', pinCaption) + pinLabelInset.right) / grid))
+      : titleWidth);
     const cellType = part.signal || adapter ? undefined : part.type;
     if (cellType) {
       const previous = typeSizes.get(cellType);
@@ -425,7 +431,9 @@ export class Schematic {
           label.append(full);
         }
       } else if (!signal && (!gate || net === undefined)) {
-        display(short(pinCaption(slot), 13), { x: right ? width - 12 : clock ? 19 : 13, y: y + 4 },
+        const caption = pinCaption(slot);
+        display(kind === 'module' ? caption : short(caption, 13),
+          { x: right ? width - pinLabelInset.right : clock ? 19 : pinLabelInset.left, y: y + 4 },
           'schematic-label', right ? 'end' : 'start');
       }
       if (bar === undefined && available?.endpoints.length === 1 && available.aliases.length && !signal && edge !== x) {

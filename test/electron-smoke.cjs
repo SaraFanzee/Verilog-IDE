@@ -794,6 +794,12 @@ app.whenReady().then(async () => {
        wire inverted = ~a;
        wire mixed = inverted ^ b;
        assign y = mixed ~^ c;
+     endmodule
+     module long_ports(input a, output y);
+       child u(.incoming_data_with_a_long_name(a), .outgoing_data_with_a_long_name(y));
+     endmodule
+     module child(input incoming_data_with_a_long_name, output outgoing_data_with_a_long_name);
+       assign outgoing_data_with_a_long_name = ~incoming_data_with_a_long_name;
      endmodule`}]);
   await click('open');
   await wait("document.getElementById('tabs').textContent.includes('tri_test.v')", 'tri-state fixture');
@@ -887,6 +893,26 @@ app.whenReady().then(async () => {
     ['rgb(117, 84, 176)', false, [true, true]],
   ]);
   console.log('OK NOT, XOR and XNOR details follow the critical-path and component border colors');
+  await click('settings');
+  await evaluate("document.getElementById('top').value='long_ports'; document.querySelector('#settings-form button[value=apply]').click()");
+  await buildMode('rtl');
+  await wait("document.querySelector('#schematic svg[aria-label=long_ports] .schematic-node.module')", 'custom module with long ports');
+  const moduleLabels = await evaluate(`(() => {
+    const body = document.querySelector('#schematic .schematic-node.module');
+    const labels = [...body.parentNode.querySelectorAll('.schematic-label')];
+    const [input, output] = labels.map(label => label.getBBox());
+    const box = body.getBBox();
+    return {
+      captions: labels.map(label => label.textContent),
+      fits: box.x < input.x && input.x + input.width + 7 <= output.x
+        && output.x + output.width < box.x + box.width,
+    };
+  })()`);
+  assert.deepEqual(moduleLabels, {
+    captions: ['incoming_data_with_a_long_name', 'outgoing_data_with_a_long_name'],
+    fits: true,
+  });
+  console.log('OK custom module port labels fit with a gap between them');
   await language('en');
   await new Promise(resolve => {
     webContents.once('did-finish-load', resolve);
