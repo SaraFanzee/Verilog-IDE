@@ -800,6 +800,13 @@ app.whenReady().then(async () => {
      endmodule
      module child(input incoming_data_with_a_long_name, output outgoing_data_with_a_long_name);
        assign outgoing_data_with_a_long_name = ~incoming_data_with_a_long_name;
+     endmodule
+     module bus_fanout(input [7:0] a,b, input sel, output reg [7:0] c, output [7:0] temp);
+       assign temp = {a[7:1], 1'b1};
+       always @* case (sel)
+         1'b0: c = a;
+         1'b1: c = b;
+       endcase
      endmodule`}]);
   await click('open');
   await wait("document.getElementById('tabs').textContent.includes('tri_test.v')", 'tri-state fixture');
@@ -913,6 +920,24 @@ app.whenReady().then(async () => {
     fits: true,
   });
   console.log('OK custom module port labels fit with a gap between them');
+  await click('settings');
+  await evaluate("document.getElementById('top').value='bus_fanout'; document.getElementById('optimize').checked=true; document.querySelector('#settings-form button[value=apply]').click()");
+  await buildMode('rtl');
+  await wait("document.querySelector('#schematic svg[aria-label=bus_fanout] .bus-direction')", 'direction markers on bus adapters');
+  const busFanout = await evaluate(`(() => {
+    const parts = [...document.querySelectorAll('#schematic .bus-adapter')];
+    const marker = part => !!part.querySelector('path.bus-direction');
+    const labels = [...document.querySelectorAll('#schematic .wire-label')].map(label => label.textContent);
+    const joins = parts.filter(part => part.dataset.name === '@join').map(part =>
+      [...part.querySelectorAll('.schematic-label')].map(label => label.firstChild.textContent));
+    return {
+      marked: parts.some(part => part.dataset.name === '@split') && parts.every(marker),
+      input: joins.some(captions => captions.includes('a[7:0]') && captions.includes('b[7:0]')),
+      alias: labels.some(label => label.includes('temp[7:1]')),
+    };
+  })()`);
+  assert.deepEqual(busFanout, { marked: true, input: true, alias: false });
+  console.log('OK adapters show direction and the mux receives the original full bus');
   await language('en');
   await new Promise(resolve => {
     webContents.once('did-finish-load', resolve);

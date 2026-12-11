@@ -106,6 +106,50 @@ await test('anonymous adapter labels identify the driving and receiving instance
   assert.equal(joins[0].pins[1].mapping, '$procmux$50.B[14:0] = 15×Y.Y[0]');
 });
 
+await test('complete source buses bypass splitters on the way to a join', async () => {
+  const result = await hdlJob([source(`
+    module top(input [7:0] a, b, input sel, output logic [7:0] c, output [7:0] temp);
+      assign temp = {a[7:1], 1'b1};
+      always_comb case (sel)
+        1'b0: c = a;
+        1'b1: c = b;
+      endcase
+    endmodule
+  `)], options, false);
+  assert(result.ok && result.netlist, result.log);
+  const design = compile(result.netlist, 'top', result.sourceNetlist);
+  const { parts, nets } = diagramConnections(design.scopes[0], design.signals);
+  const mux = parts.findIndex(part => part.type === '$pmux');
+  const joinNet = nets.find(net => net.endpoints.some(end => end.part === mux && parts[mux].pins[end.pin].name === 'B'))!;
+  const join = joinNet.endpoints.find(end => parts[end.part].type === '@join')!;
+  const splitter = parts.findIndex(part => part.type === '@split');
+  assert.deepEqual(parts[join.part].pins.slice(1).map(pin => pin.name), ['a[7:0]', 'b[7:0]']);
+  assert.deepEqual(parts[splitter].pins.map(pin => pin.name), ['a[7:0]', 'a[7:1]']);
+  const trunk = nets.find(net => net.aliases.some(alias => alias.label === 'a'))!;
+  assert.deepEqual(trunk.endpoints.map(end => parts[end.part].pins[end.pin].direction).sort(), ['input', 'input', 'output']);
+  assert(trunk.endpoints.some(end => end.part === join.part));
+  const slice = nets.find(net => net.aliases.some(alias => alias.label === 'temp[7:1]'))!;
+  assert(slice.endpoints.some(end => end.part === splitter));
+  assert(!slice.endpoints.some(end => end.part === join.part));
+  for (const net of nets) {
+    const pins = net.endpoints.map(end => parts[end.part].pins[end.pin]);
+    assert.equal(pins.filter(pin => pin.direction === 'output').length, 1);
+  }
+});
+
+await test('bus adapters preserve real shared and undriven slice connections', () => {
+  const scope: Scope = { id: '["top"]', label: 'top', signalIds: [], parts: [
+    { id: 'a', name: 'a', type: 'input', pins: [{ name: 'a', direction: 'output', bits: [0, 1] }] },
+    { id: 'b', name: 'b', type: 'input', pins: [{ name: 'b', direction: 'output', bits: [0] }] },
+    { id: 'c', name: 'c', type: 'output', pins: [{ name: 'c', direction: 'input', bits: [0, 2] }] },
+    { id: 'd', name: 'd', type: 'output', pins: [{ name: 'd', direction: 'input', bits: [2] }] },
+  ] };
+  const { parts, nets } = diagramConnections(scope, []);
+  assert.deepEqual(parts, scope.parts);
+  assert.deepEqual(nets.find(net => net.localBits.includes(0))?.endpoints.map(end => parts[end.part].name), ['a', 'b', 'c']);
+  assert.deepEqual(nets.find(net => net.localBits.includes(2))?.endpoints.map(end => parts[end.part].name), ['c', 'd']);
+});
+
 await test('child port aliases stay inside the child schematic', async () => {
   const hdl = source(`
     module top(input [7:0] addr, output c);

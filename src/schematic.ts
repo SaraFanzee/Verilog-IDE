@@ -32,7 +32,8 @@ function wireLabel(net: WireNet, a: Point, b: Point) {
   const y = (a.y + b.y) / 2;
   const label = svg('text', { class: 'wire-label', 'data-net': net.signal.id, x, y, 'text-anchor': 'middle', 'dominant-baseline': 'central' });
   if (a.x === b.x) label.setAttribute('transform', `rotate(90 ${x} ${y})`);
-  label.textContent = net.aliases.map(alias => alias.label).join(', ');
+  const inputAlias = net.aliases.find(alias => alias.signal.direction === 'input');
+  label.textContent = inputAlias?.label ?? net.aliases.map(alias => alias.label).join(', ');
   return label;
 }
 const short = (name: string, length: number) => name.length > length ? name.slice(0, length - 1) + '…' : name;
@@ -442,7 +443,11 @@ export class Schematic {
         group.append(wireLabel(available, { x, y }, { x: edge, y }));
       }
     }
-    if (bar !== undefined) group.append(body);
+    if (bar !== undefined) {
+      const top = Math.min(...pinRows) - 11;
+      group.append(body, svg('path', { class: 'gate-detail bus-direction',
+        d: `M ${bar - 3} ${top - 3} l 6 3 -6 3`, 'aria-hidden': 'true' }));
+    }
     if (signal) {
       const label = display('', { x: width / 2, y: height - 9 }, 'schematic-text', 'middle');
       label.addEventListener('contextmenu', event => {
@@ -526,9 +531,9 @@ export class Schematic {
           }
           break;
         }
-        for (const exit of segment.trace.contacts) if (isAdapter(exit.part)) {
+        for (const exit of segment.trace.contacts) if (isAdapter(exit.part) && exit.slot.pin.direction === 'input') {
           for (const trace of traces) if (!seen.has(trace)) {
-            const start = trace.contacts.find(c => c.part === exit.part);
+            const start = trace.contacts.find(c => c.part === exit.part && c.slot.pin.direction === 'output');
             if (start) { seen.add(trace); segments.push({ trace, start, previous: i, exit }); }
           }
         }

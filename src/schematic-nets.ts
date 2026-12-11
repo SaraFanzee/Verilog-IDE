@@ -119,35 +119,56 @@ export function netsForScope(scope: Scope, signals: Signal[]): WireNet[] {
   });
 }
 
-// The simulator keeps the original pins. Only the drawing introduces passive
-// adapters between complete, ordered pin vectors and the shared slice nets.
+// Only the drawing introduces adapters. Their input and output nets stay
+// separate even though both carry values from the same simulation bits.
 export function diagramConnections(scope: Scope, signals: Signal[]) {
   const slices = netsForScope(scope, signals);
   const parts = [...scope.parts];
   const trunks: WireNet[] = [];
   const byPin = new Map<string, WireNet[]>();
-  for (const net of slices) for (const end of net.endpoints) {
-    const list = byPin.get(end.key) ?? [];
-    list.push(net); byPin.set(end.key, list);
+  const pinAt = (end: Endpoint) => parts[end.part].pins[end.pin];
+  const canAdapt = new Set<WireNet>();
+  for (const net of slices) {
+    const outputs = net.endpoints.filter(end => pinAt(end).direction === 'output');
+    // Keep real multidriver, undriven and bidirectional connections explicit.
+    if (outputs.length === 1 && net.endpoints.every(end => pinAt(end).direction !== 'inout')) canAdapt.add(net);
+    for (const end of net.endpoints) {
+      const list = byPin.get(end.key) ?? [];
+      list.push(net);
+      byPin.set(end.key, list);
+    }
   }
+
   const bundles = new Map<string, Endpoint[]>();
   for (const [part, element] of scope.parts.entries()) for (const [pin, port] of element.pins.entries()) {
     const key = part + ':' + pin;
     const nets = byPin.get(key);
-    if (!nets || port.bits.length < 2) continue;
     const bits = port.localBits ?? port.bits;
+    if (!nets || bits.length < 2 || nets.some(net => !canAdapt.has(net))) continue;
     if (nets.length === 1 && nets[0].localBits.length === bits.length
       && nets[0].localBits.every((bit, i) => bit === bits[i])) continue;
     const order = JSON.stringify(bits);
     const group = bundles.get(order) ?? [];
-    group.push({ part, pin, key }); bundles.set(order, group);
+    group.push({ part, pin, key });
+    bundles.set(order, group);
   }
+
   const replaced = new Set<string>();
   const sources = sourceLanes(scope, signals);
+  interface Adapter {
+    first: Endpoint;
+    bits: Bit[];
+    split: boolean;
+    trunk: BusName;
+    hub: Part;
+    endpoint: (pin: number) => Endpoint;
+  }
+  const adapters: Adapter[] = [];
+  const splitByFirstBit = new Map<Bit, { wire: WireNet; trunk: BusName }>();
   for (const ends of bundles.values()) {
-    const driver = ends.find(end => parts[end.part].pins[end.pin].direction === 'output');
+    const driver = ends.find(end => pinAt(end).direction === 'output');
     const first = driver ?? ends[0];
-    const original = parts[first.part].pins[first.pin];
+    const original = pinAt(first);
     const terminalName = portName(parts[first.part], original);
     const bits = original.localBits ?? original.bits;
     const split = !!driver;
@@ -162,20 +183,48 @@ export function diagramConnections(scope: Scope, signals: Signal[]) {
     const index = parts.length;
     const endpoint = (pin: number) => ({ part: index, pin, key: index + ':' + pin });
     const trunk: BusName = aliases[0] ? { ...aliases[0].signal, name: aliases[0].label } : { name: terminalName, width: bits.length };
-    const hub: Part = { id: JSON.stringify(['@adapter', scope.id, index]), name: split ? '@split' : '@join',
-      type: split ? '@split' : '@join', pins: [{ name: selection(trunk, bits.length - 1, 0), bits: original.bits, direction: split ? 'input' : 'output' }] };
+    const type = split ? '@split' : '@join';
+    const hub: Part = { id: JSON.stringify(['@adapter', scope.id, index]), name: type, type,
+      pins: [{ name: selection(trunk, bits.length - 1, 0), bits: original.bits, direction: split ? 'input' : 'output' }] };
+    const wire = { signal, localBits: bits, aliases, endpoints: [...ends, endpoint(0)] };
     parts.push(hub);
-    trunks.push({ signal, localBits: bits, aliases, endpoints: [...ends, endpoint(0)] });
+    trunks.push(wire);
+    adapters.push({ first, bits, split, trunk, hub, endpoint });
     ends.forEach(end => replaced.add(end.key));
+    if (split && bits.every(bit => typeof bit === 'number') && new Set(bits).size === bits.length) {
+      splitByFirstBit.set(bits[0], { wire, trunk });
+    }
+  }
+
+  // Connect consumers before expanding splitters, so a whole-bus fanout can
+  // bypass the splitter and leave only the slices that somebody actually uses.
+  for (const { first, bits, split, trunk, hub, endpoint } of [
+    ...adapters.filter(adapter => !adapter.split), ...adapters.filter(adapter => adapter.split),
+  ]) {
     const positions = new Map<Bit, number[]>();
     bits.forEach((bit, i) => {
       const list = positions.get(bit) ?? [];
-      list.push(i); positions.set(bit, list);
+      list.push(i);
+      positions.set(bit, list);
     });
-    const branches: { lanes: number[]; values: Bit[]; net?: WireNet }[] = [];
+    const branches: { lanes: number[]; values: Bit[]; net?: WireNet; caption?: string }[] = [];
+    const bypassed = new Set<Bit>();
+    if (!split) {
+      for (const [i, bit] of bits.entries()) {
+        const source = splitByFirstBit.get(bit);
+        if (!source) continue;
+        const { wire, trunk: sourceBus } = source;
+        if (!wire.localBits.every((lane, offset) => lane === bits[i + offset] && positions.get(lane)?.length === 1)) continue;
+        const lanes = wire.localBits.map((_, offset) => i + offset).reverse();
+        wire.localBits.forEach(lane => bypassed.add(lane));
+        branches.push({ lanes, values: wire.localBits, net: wire, caption: selection(sourceBus, sourceBus.width - 1, 0) });
+      }
+    }
     for (const net of byPin.get(first.key)!) {
+      if (split && !net.endpoints.some(end => !replaced.has(end.key))) continue;
       const values = net.localBits;
       const lanes = values.flatMap(bit => positions.get(bit)!).sort((a, b) => b - a);
+      if (values.every(bit => bypassed.has(bit))) continue;
       branches.push({ lanes, values, net });
     }
     for (let i = bits.length - 1; i >= 0;) {
@@ -184,20 +233,31 @@ export function diagramConnections(scope: Scope, signals: Signal[]) {
       while (i >= 0 && typeof bits[i] !== 'number') lanes.push(i--);
       branches.push({ lanes, values: lanes.toReversed().map(i => bits[i]) });
     }
-    for (const { lanes, values, net } of branches.sort((a, b) => b.lanes[0] - a.lanes[0])) {
+    for (const { lanes, values, net, caption } of branches.sort((a, b) => b.lanes[0] - a.lanes[0])) {
       const order = split && net ? values.toReversed().flatMap(bit => positions.get(bit)!.toReversed()) : lanes;
       const selected = laneExpression(order.map(index => ({ bus: trunk, index })));
-      let name: string;
-      if (net) {
-        name = laneExpression(order.map(i => sources.get(bits[i])!));
-      } else {
-        const digits = values.toReversed().join('').replace(/^0+(?=[01])/, '');
-        name = values.length + "'b" + digits;
-      }
-      hub.pins.push({ name: split && net ? selected : name, bits: net?.signal.bits ?? values, direction: split ? 'output' : 'input', mapping: selected + ' = ' + name });
+      const name = caption ?? (net
+        ? laneExpression(order.map(i => sources.get(bits[i])!))
+        : values.length + "'b" + values.toReversed().join('').replace(/^0+(?=[01])/, ''));
+      hub.pins.push({ name: split && net ? selected : name, bits: net?.signal.bits ?? values,
+        direction: split ? 'output' : 'input', mapping: selected + ' = ' + name });
       net?.endpoints.push(endpoint(hub.pins.length - 1));
     }
   }
-  const nets = slices.map(net => ({ ...net, endpoints: net.endpoints.filter(end => !replaced.has(end.key)) }));
-  return { parts, nets: [...nets, ...trunks] };
+  const visible: Part[] = [];
+  const partIndices = new Map<number, number>();
+  for (const [index, part] of parts.entries()) {
+    if (part.type === '@split' && part.pins.length === 1) continue;
+    partIndices.set(index, visible.length);
+    visible.push(part);
+  }
+  const sliceNets = slices.map(net => ({ ...net, endpoints: net.endpoints.filter(end => !replaced.has(end.key)) }));
+  const nets = [...sliceNets, ...trunks].map(net => ({
+    ...net,
+    endpoints: net.endpoints.filter(end => partIndices.has(end.part)).map(end => {
+      const part = partIndices.get(end.part)!;
+      return { ...end, part, key: part + ':' + end.pin };
+    }),
+  })).filter(net => net.endpoints.length);
+  return { parts: visible, nets };
 }
