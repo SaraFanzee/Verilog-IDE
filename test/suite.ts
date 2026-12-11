@@ -106,6 +106,37 @@ await test('anonymous adapter labels identify the driving and receiving instance
   assert.equal(joins[0].pins[1].mapping, '$procmux$50.B[14:0] = 15×Y.Y[0]');
 });
 
+await test('child port aliases stay inside the child schematic', async () => {
+  const hdl = source(`
+    module top(input [7:0] addr, output c);
+      A a(.addr(addr), .c(c));
+    endmodule
+    module A(input [7:0] addr, output c);
+      assign c = addr[0];
+    endmodule
+  `);
+  for (const mode of ['rtl', 'gate'] as const) {
+    const result = await hdlJob([hdl], { ...options, mode }, false);
+    assert(result.ok && result.netlist, result.log);
+    const design = compile(result.netlist, 'top', result.sourceNetlist);
+    const [top, child] = design.scopes;
+    const signalsFor = (scope: Scope) => design.signals.filter(s => scope.signalIds.includes(s.id));
+    const { parts, nets } = diagramConnections(top, signalsFor(top));
+    const wire = (name: string) => nets.find(net => net.aliases.some(alias => alias.label === name))!;
+    const contacts = (name: string) => wire(name).endpoints.map(({ part, pin }) =>
+      parts[part].name + '.' + parts[part].pins[pin].name).sort();
+    assert.equal(parts.length, top.parts.length, mode + ' adds no redundant bus splitter');
+    assert.deepEqual(contacts('addr'), ['a.addr', 'addr.addr']);
+    assert.deepEqual(contacts('c'), ['a.c', 'c.c']);
+    assert.equal(wire('addr').signal.bits?.[0], wire('c').signal.bits?.[0], 'wire values share the simulation bit');
+
+    const inner = diagramConnections(child, signalsFor(child));
+    assert(inner.parts.some(part => part.type === '@split'), 'the child keeps the internal bit selection');
+    assert(inner.nets.some(net => net.aliases.some(alias => alias.label === 'c')
+      && net.aliases.some(alias => alias.label === 'addr[0]')));
+  }
+});
+
 await test('$buf forwards each bit of a Yosys RTL buffer', () => {
   const evaluate = makeCell({ id: 'buf', name: 'buf', type: '$buf', parameters: { WIDTH: '100' }, pins: [
     { name: 'A', direction: 'input', bits: [0, 1, 2, 3] },

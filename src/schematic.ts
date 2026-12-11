@@ -49,8 +49,10 @@ interface LayoutNode { box: Box; ports: Slot[]; kind: string; part: Part; barX?:
 interface WireShape { shapes: SVGElement[]; bits: Bit[]; title: SVGTitleElement; signal?: Signal; aliases?: Signal[] }
 type WireMenu = (signal: Signal, x: number, y: number, aliases?: Signal[]) => void;
 function exactAliases(net: WireNet) {
-  const bits = net.signal.bits!;
-  return net.aliases.map(a => a.signal).filter(s => s.bits?.length === bits.length && s.bits.every((bit, i) => bit === bits[i]));
+  return net.aliases.map(a => a.signal).filter(signal => {
+    const bits = signal.localBits ?? signal.bits;
+    return bits?.length === net.localBits.length && bits.every((bit, i) => bit === net.localBits[i]);
+  });
 }
 interface Contact { part: Part; slot: Slot; point: Point }
 interface Trace { route: Route; contacts: Contact[] }

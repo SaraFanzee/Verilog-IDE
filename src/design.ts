@@ -7,6 +7,8 @@ export interface Signal {
   id: string;
   name: string;
   bits?: Bit[];
+  /** Netlist bits within the owning scope, before cross-scope alias resolution. */
+  localBits?: Bit[];
   width: number;
   direction?: Direction;
   clock: boolean;
@@ -18,6 +20,7 @@ export interface Signal {
 export interface Pin {
   name: string;
   bits: Bit[];
+  localBits?: Bit[];
   direction: Direction;
   /** Bit assignment shown on a schematic adapter's pin. */
   mapping?: string;
@@ -102,11 +105,11 @@ export function compile(netlist: Netlist, top: string, source?: Netlist): Design
       const bits = mapBits(port.bits);
       const editable = path.length === 1 && (port.direction === 'input' || port.direction === 'inout');
       const clock = editable && port.direction === 'input' && bits.length === 1 && clockName.test(name);
-      signals.set(id, { id, name: [...path.slice(1), name].join('.'), bits, width: bits.length, direction: port.direction, editable, clock, signed: !!port.signed, offset: port.offset, upto: !!port.upto });
+      signals.set(id, { id, name: [...path.slice(1), name].join('.'), bits, localBits: port.bits, width: bits.length, direction: port.direction, editable, clock, signed: !!port.signed, offset: port.offset, upto: !!port.upto });
       scope.signalIds.push(id);
       scope.parts.push({
         id, name, type: clock ? 'clock' : port.direction, signal: id,
-        pins: [{ name, bits, direction: port.direction === 'input' ? 'output' : port.direction === 'output' ? 'input' : 'inout' }],
+        pins: [{ name, bits, localBits: port.bits, direction: port.direction === 'input' ? 'output' : port.direction === 'output' ? 'input' : 'inout' }],
       });
     }
     for (const [name, net] of Object.entries(mod.netnames)) {
@@ -117,7 +120,7 @@ export function compile(netlist: Netlist, top: string, source?: Netlist): Design
         if (typeof bit === 'number' && (value === '0' || value === '1')) initial.set(bit, value);
       });
       if (!visible(name, net.hide_name) || signals.has(id)) continue;
-      signals.set(id, { id, name: [...path.slice(1), name].join('.'), bits: mapBits(net.bits), width: net.bits.length, editable: false, clock: false, signed: !!net.signed, offset: net.offset, upto: !!net.upto });
+      signals.set(id, { id, name: [...path.slice(1), name].join('.'), bits: mapBits(net.bits), localBits: net.bits, width: net.bits.length, editable: false, clock: false, signed: !!net.signed, offset: net.offset, upto: !!net.upto });
       scope.signalIds.push(id);
     }
     for (const [name, net] of Object.entries(source?.modules[moduleName]?.netnames ?? {})) {
@@ -128,7 +131,7 @@ export function compile(netlist: Netlist, top: string, source?: Netlist): Design
     for (const [name, cell] of Object.entries(mod.cells)) {
       const childModule = netlist.modules[cell.type];
       const pins = Object.entries(cell.connections).map(([port, bits]) => ({
-        name: port, bits: mapBits(bits), direction: cell.port_directions?.[port] ?? childModule?.ports[port]?.direction ?? 'input',
+        name: port, bits: mapBits(bits), localBits: bits, direction: cell.port_directions?.[port] ?? childModule?.ports[port]?.direction ?? 'input',
       }));
       const part: Part = { id: signalId([...path, '@' + name]), name, pins, type: cell.type, parameters: cell.parameters };
       scope.parts.push(part);
