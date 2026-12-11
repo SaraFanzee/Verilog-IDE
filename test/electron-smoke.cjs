@@ -808,6 +808,15 @@ app.whenReady().then(async () => {
          1'b1: c = b;
        endcase
      endmodule
+     module binary_select(input [7:0] d0, d1, d2, d3, input [1:0] sel, output [7:0] y);
+       wire [3:0][7:0] data = {d3, d2, d1, d0};
+       assign y = data[sel];
+     endmodule
+     module feedback_loop(input a, b, output y);
+       wire w;
+       assign w = y ^ a;
+       assign y = w & b;
+     endmodule
      module through_path(input [7:0] a, b, output [5:0] y);
        wire [7:0] res, mem_addr;
        path_alu alu(a, b, res);
@@ -840,7 +849,7 @@ app.whenReady().then(async () => {
       const boxes = labels.map(l => l.getBBox());
       if ('${kind}' === 'tribuf') {
         const names = labels.map(l => l.firstChild.textContent).sort().join(',');
-        if (!['A,EN,Y','A,E,Y'].includes(names)) return names;
+        if (names !== 'A,Y') return names;
         const triangle = body.getBBox(), width = triangle.width * matrix.a;
         const tip = new DOMPoint(triangle.x + triangle.width, triangle.y + triangle.height / 2).matrixTransform(matrix);
         const output = boxes[labels.findIndex(l => l.firstChild.textContent === 'Y')];
@@ -874,7 +883,14 @@ app.whenReady().then(async () => {
   })()`), 'repeated component types count once per instance');
   assert(await evaluate("[...document.querySelectorAll('.schematic-node.tribuf')].every(body => body.parentNode.querySelector('title').textContent.includes('$_TBUF_'))"));
   await checkSymbolBounds('tribuf');
-  console.log('OK RTL and gate tri-state symbols have the same reference size; MUX title and shortened literal fit');
+  const topControl = `[...document.querySelectorAll('#schematic .part')].filter(p => p.querySelector('.schematic-node.mux, .schematic-node.tribuf')).every(part => {
+    const controls = [...part.querySelectorAll('.control-caption')];
+    return controls.length && controls.every(control => [...part.querySelectorAll('.symbol-pin')].some(pin =>
+      pin.y1.baseVal.value === 0 && pin.y2.baseVal.value > 0 && pin.x1.baseVal.value === pin.x2.baseVal.value
+      && pin.x1.baseVal.value + 4 === Number(control.getAttribute('x'))));
+  })`;
+  assert(await evaluate(topControl));
+  console.log('OK tri-state symbols preserve their size and route their controls from above');
   await click('settings');
   await evaluate("document.getElementById('top').value='gate_outlines'; document.getElementById('optimize').checked=false; document.querySelector('#settings-form button[value=apply]').click()");
   await buildMode('rtl');
@@ -962,16 +978,34 @@ app.whenReady().then(async () => {
         && style.fill === labelStyle.fill && parseFloat(style.fontSize) < parseFloat(labelStyle.fontSize);
     };
     const labels = [...document.querySelectorAll('#schematic .wire-label')].map(label => label.textContent);
-    const joins = parts.filter(part => part.dataset.name === '@join').map(part =>
-      [...part.querySelectorAll('.schematic-label')].map(label => label.firstChild.textContent));
+    const mux = document.querySelector('.schematic-node.mux').parentElement;
+    const candidates = [...mux.querySelectorAll('.mux-caption')].map(label => label.firstChild.textContent);
     return {
       marked: parts.some(part => part.dataset.name === '@split') && parts.every(marker),
-      input: joins.some(captions => captions.includes('a[7:0]') && captions.includes('b[7:0]')),
+      input: candidates.includes('B0') && candidates.includes('B1'),
       alias: labels.some(label => label.includes('temp[7:1]')),
     };
   })()`);
   assert.deepEqual(busFanout, { marked: true, input: true, alias: false });
-  console.log('OK adapters show direction and the mux receives the original full bus');
+  assert(await evaluate(topControl));
+  console.log('OK adapters show direction and PMUX candidates have independent input pins');
+  await click('settings');
+  await evaluate("document.getElementById('top').value='binary_select'; document.querySelector('#settings-form button[value=apply]').click()");
+  await buildMode('rtl');
+  await wait("document.querySelector('#schematic svg[aria-label=binary_select] .schematic-node.mux')", 'binary-select mux');
+  assert(await evaluate(topControl));
+  assert.deepEqual(await evaluate(`[...document.querySelector('.schematic-node.mux').parentElement.querySelectorAll('.mux-caption')]
+    .map(label => label.firstChild.textContent).filter(name => /^D[0-3]$/.test(name))`), ['D0','D1','D2','D3']);
+  await checkWires('binary-select mux with a vertical control');
+  await click('settings');
+  await evaluate("document.getElementById('top').value='feedback_loop'; document.querySelector('#settings-form button[value=apply]').click()");
+  await buildMode('rtl');
+  await wait("document.querySelector('#schematic svg[aria-label=feedback_loop]')", 'combinational feedback schematic');
+  await click('critical-path');
+  const feedback = await evaluate(`document.querySelector('#critical-delay .feedback-detail')?.textContent`);
+  assert(feedback?.includes('环路') && feedback.includes(' → ') && feedback.includes('受影响终点 y'), feedback);
+  await click('critical-path');
+  console.log('OK feedback diagnostics display the loop and the affected endpoint');
   await click('settings');
   await evaluate("document.getElementById('top').value='through_path'; document.querySelector('#settings-form button[value=apply]').click()");
   await buildMode('rtl');

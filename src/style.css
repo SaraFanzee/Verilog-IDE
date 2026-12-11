@@ -292,7 +292,8 @@ dialog p { margin: 0; }
 .workspace[data-editor="hidden"] .split-actions { left: 50%; transform: translateY(-50%); }
 .diagram-legend { display: flex; align-items: center; flex-wrap: wrap; border-top: 1px solid var(--line); }
 .diagram-legend #legend { border-top: 0; flex-wrap: wrap; }
-#critical-delay { margin-left: auto; padding: 3px 8px; color: var(--critical-color); font-variant-numeric: tabular-nums; }
+#critical-delay { margin-left: auto; min-width: 0; padding: 3px 8px; color: var(--critical-color); font-variant-numeric: tabular-nums; }
+.feedback-detail { display: block; max-height: 5em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .critical-wires { pointer-events: none; }
 .critical-wires path { fill: none; stroke-linejoin: round; }
 .critical-wires path, .part .critical-pin { stroke: var(--critical-color); stroke-width: 2.6px; vector-effect: non-scaling-stroke; }

@@ -172,6 +172,8 @@ const messages = {
   stepChanged: ["仿真间隔已变更，输入激励已重置。", "Time step changed. Input stimuli were reset."],
   timingUpdated: ["已更新时间设置。", "Timing settings updated."],
   feedbackPath: ["组合反馈影响终点，无法确定最长延迟", "Combinational feedback reaches an endpoint, so the longest delay cannot be determined."],
+  feedbackLoop: ["环路 {path}", "Loop {path}"],
+  feedbackEndpoint: ["受影响终点 {name}", "Affected endpoint {name}"],
   noPath: ["当前层级没有可计时的数据路径", "There is no timed data path in this scope."],
   toolTimeout: ["HDL 工具超过 45 秒，已终止。", "The HDL tool was stopped after 45 seconds."],
   toolLogTruncated: ["HDL 工具输出超过 200 万字符，日志仅保留开头和末尾。", "HDL tool output exceeded 2 million characters. Only the beginning and end of the log are shown."],

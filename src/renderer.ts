@@ -576,6 +576,14 @@ function refreshCriticalPath() {
     schematic.setCriticalPath(result.path);
   } else {
     label.textContent = label.title = translate(result.message);
+    if (result.feedback) {
+      const detail = document.createElement('span');
+      detail.className = 'feedback-detail';
+      detail.textContent = t('feedbackLoop', { path: result.feedback.loop.join(' → ') }) + '\n'
+        + t('feedbackEndpoint', { name: result.feedback.endpoint });
+      label.title += '\n' + detail.textContent;
+      label.append(detail);
+    }
     schematic.setCriticalPath();
   }
 }

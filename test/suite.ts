@@ -106,7 +106,7 @@ await test('anonymous adapter labels identify the driving and receiving instance
   assert.equal(joins[0].pins[1].mapping, '$procmux$50.B[14:0] = 15×Y.Y[0]');
 });
 
-await test('complete source buses bypass splitters on the way to a join', async () => {
+await test('mux candidates keep complete source buses while a side branch takes a slice', async () => {
   const result = await hdlJob([source(`
     module top(input [7:0] a, b, input sel, output logic [7:0] c, output [7:0] temp);
       assign temp = {a[7:1], 1'b1};
@@ -120,20 +120,42 @@ await test('complete source buses bypass splitters on the way to a join', async 
   const design = compile(result.netlist, 'top', result.sourceNetlist);
   const { parts, nets } = diagramConnections(design.scopes[0], design.signals);
   const mux = parts.findIndex(part => part.type === '$pmux');
-  const joinNet = nets.find(net => net.endpoints.some(end => end.part === mux && parts[mux].pins[end.pin].name === 'B'))!;
-  const join = joinNet.endpoints.find(end => parts[end.part].type === '@join')!;
+  const candidate = (name: string) => nets.find(net => net.endpoints.some(end => end.part === mux && parts[mux].pins[end.pin].name === name))!;
   const splitter = parts.findIndex(part => part.type === '@split');
-  assert.deepEqual(parts[join.part].pins.slice(1).map(pin => pin.name), ['a[7:0]', 'b[7:0]']);
+  assert.deepEqual(parts[mux].pins.filter(pin => pin.modelPin === 'B').map(pin => pin.name), ['B0', 'B1']);
+  assert(candidate('B0').endpoints.some(end => parts[end.part].name === 'b'));
+  assert(candidate('B1').endpoints.some(end => parts[end.part].name === 'a'));
   assert.deepEqual(parts[splitter].pins.map(pin => pin.name), ['a[7:0]', 'a[7:1]']);
   const trunk = nets.find(net => net.aliases.some(alias => alias.label === 'a'))!;
   assert.deepEqual(trunk.endpoints.map(end => parts[end.part].pins[end.pin].direction).sort(), ['input', 'input', 'output']);
-  assert(trunk.endpoints.some(end => end.part === join.part));
+  assert.equal(trunk, candidate('B1'));
   const slice = nets.find(net => net.aliases.some(alias => alias.label === 'temp[7:1]'))!;
   assert(slice.endpoints.some(end => end.part === splitter));
-  assert(!slice.endpoints.some(end => end.part === join.part));
+  assert(!slice.endpoints.some(end => end.part === mux));
   for (const net of nets) {
     const pins = net.endpoints.map(end => parts[end.part].pins[end.pin]);
     assert.equal(pins.filter(pin => pin.direction === 'output').length, 1);
+  }
+});
+
+await test('channel fallback and grid routing use vertical leads at top and bottom ports', () => {
+  const boxes = [{ x: 4, y: 4, width: 6, height: 6 }, { x: 22, y: 18, width: 6, height: 6 }];
+  const group = [
+    { part: 0, at: { point: { x: 3, y: 6 }, side: 'bottom' as const }, direction: 'output' as const },
+    { part: 1, at: { point: { x: 3, y: 0 }, side: 'top' as const }, direction: 'input' as const },
+  ];
+  const absolute = (placement: typeof boxes) => group.map(({ part, at }) =>
+    ({ side: at.side, point: { x: placement[part].x + at.point.x, y: placement[part].y + at.point.y } }));
+  const fallback = optimizeLayout(routeChannels(boxes, [group]));
+  const primary = optimizeLayout({ boxes, routes: routeNets(40, 35, boxes, [absolute(boxes)]), width: 40, height: 35 });
+  for (const layout of [primary, fallback]) {
+    const [start, end] = absolute(layout.boxes).map(at => at.point);
+    const path = routeBranch(layout.routes[0], start, end);
+    assert(path.length >= 3);
+    assert.equal(path[1].x, start.x);
+    assert(path[1].y > start.y);
+    assert.equal(path.at(-2)?.x, end.x);
+    assert(path.at(-2)!.y < end.y);
   }
 });
 
@@ -421,7 +443,12 @@ await test('critical path traverses hierarchy, stops at storage and follows dela
   // Inject combinational feedback into the XOR driving a capture input.
   const xor = design.cells.find(c => c.type === '$xor')!;
   xor.pins.find(p => p.name === 'A')!.bits = xor.pins.find(p => p.name === 'Y')!.bits;
-  assert('message' in criticalPath(design, root, new Map()));
+  const feedback = criticalPath(design, root, new Map());
+  assert('message' in feedback && feedback.feedback);
+  const { loop, endpoint } = feedback.feedback;
+  assert.equal(loop[0], loop.at(-1));
+  assert(loop.includes(xor.name + '.A') && loop.includes(xor.name + '.Y'));
+  assert.equal(endpoint, 'fast');
 });
 
 await test('critical wire follows the selected fanout branch', () => {

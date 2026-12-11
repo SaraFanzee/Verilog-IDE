@@ -22,6 +22,8 @@ export interface Pin {
   bits: Bit[];
   localBits?: Bit[];
   direction: Direction;
+  /** Original netlist port for a schematic-only projection. */
+  modelPin?: string;
   /** Bit assignment shown on a schematic adapter's pin. */
   mapping?: string;
 }

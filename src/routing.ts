@@ -1,7 +1,10 @@
 import { LocalizedError, message } from './i18n';
+import type { Direction } from './protocol';
 export interface Point { x: number; y: number }
 export interface Box extends Point { width: number; height: number }
-export interface Terminal { point: Point; side: 'left' | 'right' }
+export interface Terminal { point: Point; side: 'left' | 'right' | 'top' | 'bottom' }
+export interface RoutedEndpoint { part: number; at: Terminal; direction?: Direction }
+const sideDirection = { right: 0, bottom: 1, left: 2, top: 3 };
 export interface Route { segments: [Point, Point][]; joints: Point[] }
 
 const key = (point: Point) => point.x + ',' + point.y;
@@ -148,7 +151,7 @@ export function routeNets(width: number, height: number, boxes: Box[], nets: Ter
     });
   }
   const starts = nets.map((terminals, index) => terminals.map(terminal => {
-    const direction = terminal.side === 'right' ? 0 : 2;
+    const direction = sideDirection[terminal.side];
     const anchor = key(terminal.point);
     const start = anchor + offsets[direction];
     reservations.set(start, index);
@@ -289,7 +292,7 @@ function assignLanes(spans: Span[]) {
   return ends.length;
 }
 
-type Endpoint = { part: number; at: Terminal };
+type Endpoint = RoutedEndpoint;
 export function routeChannels(boxes: Box[], groups: Endpoint[][], kinds: string[] = []) {
   const margin = 4;
   // Recover the layered order from ELK. Overwide ranks are folded locally
@@ -316,7 +319,7 @@ export function routeChannels(boxes: Box[], groups: Endpoint[][], kinds: string[
   // Sweep in both directions and keep the order with the shortest net spans.
   const neighbours = boxes.map(() => [] as { part: number; weight: number }[]);
   for (const group of groups) {
-    const source = group.find(end => end.at.side === 'right') ?? group[0];
+    const source = group.find(end => end.direction === 'output') ?? group[0];
     if (!source) continue;
     for (const end of group) if (end.part !== source.part) {
       const weight = 1 / Math.sqrt(group.length - 1);
@@ -360,8 +363,14 @@ export function routeChannels(boxes: Box[], groups: Endpoint[][], kinds: string[
   const rowHeights = Array<number>(rows).fill(0);
   type PinRow = { y: number; net: number };
   const pins = boxes.map(() => ({ left: [] as PinRow[], right: [] as PinRow[] }));
+  const exits = Array.from({ length: rows }, () => ({ top: [] as Endpoint[], bottom: [] as Endpoint[] }));
   groups.forEach((group, net) => {
-    if (group.length > 1) for (const { part, at } of group) pins[part][at.side].push({ y: at.point.y, net });
+    if (group.length < 2) return;
+    for (const end of group) {
+      const { part, at } = end;
+      if (at.side === 'top' || at.side === 'bottom') exits[location[part].row][at.side].push(end);
+      else pins[part][at.side].push({ y: at.point.y, net });
+    }
   });
 
   // Adjacent pin stubs must never share a row within the same channel.
@@ -398,7 +407,7 @@ export function routeChannels(boxes: Box[], groups: Endpoint[][], kinds: string[
   const plans = groups.map(group => {
     const byGap = new Map<number, Endpoint[]>();
     if (group.length > 1) for (const end of group) {
-      const gap = location[end.part].column + (end.at.side === 'right' ? 1 : 0);
+      const gap = location[end.part].column + (end.at.side === 'left' ? 0 : 1);
       if (!byGap.has(gap)) byGap.set(gap, []);
       byGap.get(gap)!.push(end);
     }
@@ -412,16 +421,20 @@ export function routeChannels(boxes: Box[], groups: Endpoint[][], kinds: string[
   });
   const rowTop: number[] = [];
   const gutterY: number[] = [];
+  const exitY = new Map<Endpoint, number>();
   let height = margin;
   for (let row = 0; row < rows; row++) {
+    // Each vertical terminal turns in a gutter clear of every symbol in its row.
+    for (const end of exits[row].top) exitY.set(end, height++);
     rowTop.push(height);
     height += rowHeights[row] + 2;
+    for (const end of exits[row].bottom) exitY.set(end, height++);
     gutterY.push(height);
     height += assignLanes(bridges[row]) + 3;
   }
   placed.forEach((box, i) => { box.y += rowTop[location[i].row]; });
   for (const { trunks, bridge, row } of plans) for (const trunk of trunks) {
-    const ys = trunk.ends.map(e => placed[e.part].y + e.at.point.y);
+    const ys = trunk.ends.map(e => exitY.get(e) ?? placed[e.part].y + e.at.point.y);
     if (bridge) ys.push(gutterY[row] + bridge.lane);
     trunk.lo = Math.min(...ys);
     trunk.hi = Math.max(...ys);
@@ -450,9 +463,12 @@ export function routeChannels(boxes: Box[], groups: Endpoint[][], kinds: string[
       if (bridgeY !== undefined && ((i > 0 && i < xs.length - 1) || (lo < bridgeY && bridgeY < hi))) {
         joints.push({ x, y: bridgeY });
       }
-      for (const { part, at } of ends) {
-        const y = placed[part].y + at.point.y;
+      for (const end of ends) {
+        const { part, at } = end;
+        const pinY = placed[part].y + at.point.y;
+        const y = exitY.get(end) ?? pinY;
         const pinX = placed[part].x + at.point.x;
+        if (y !== pinY) segments.push([{ x: pinX, y: Math.min(y, pinY) }, { x: pinX, y: Math.max(y, pinY) }]);
         segments.push([{ x: Math.min(x, pinX), y }, { x: Math.max(x, pinX), y }]);
         if (lo < y && y < hi) joints.push({ x, y });
       }

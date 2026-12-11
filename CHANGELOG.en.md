@@ -2,6 +2,13 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## v1.0.3
+
+- Support vertical wire connections at top and bottom schematic ports. Multiplexer and tri-state buffer control pins now connect from above.
+- Show each `$bmux` and `$pmux` data candidate on its own schematic pin. The synthesized netlist and simulation still use Yosys's packed ports.
+- Restore critical-path highlighting through module feedthroughs. If combinational feedback reaches an endpoint, show the closed loop and the affected endpoint.
+- Center and shrink the `>` marker on splitter and joiner symbols and match its color to the port labels.
+
 ## v1.0.2
 
 - Fix splitter and joiner wiring in schematics. Connect ports that need the full bus directly to the bus, and route only the required slices through the splitter. Prefer the original input name on shared branches so an output alias does not appear to be the source.

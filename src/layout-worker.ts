@@ -4,14 +4,14 @@ import ELK from 'elkjs/lib/elk-api.js';
 import type { ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk-api';
 import { routeChannels, routeNets } from './routing';
 import { optimizeLayout, refineLayout } from './optimize-layout';
-import type { Box, Route, Terminal } from './routing';
+import type { Box, Route, RoutedEndpoint } from './routing';
 
 export interface LayoutRequest {
   boxes: Box[];
   kinds: string[];
   nodes: ElkNode[];
   edges: ElkExtendedEdge[];
-  groups: { part: number; at: Terminal }[][];
+  groups: RoutedEndpoint[][];
 }
 
 export type LayoutResult = { width: number; height: number; boxes: Box[]; routes: Route[] } | { error: Message | string };

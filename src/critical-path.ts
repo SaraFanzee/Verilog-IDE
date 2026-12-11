@@ -13,7 +13,7 @@ export interface CriticalPath {
   steps: string[];
   parts: Set<string>;
 }
-type Analysis = { path: CriticalPath } | { message: Message };
+type Analysis = { path: CriticalPath } | { message: Message; feedback?: { loop: string[]; endpoint: string } };
 interface Edge { to: number; cost: number; contact: Contact }
 
 // A shared input group avoids building a quadratic graph for wide RTL operators.
@@ -136,7 +136,32 @@ export function criticalPath(design: Design, scope: Scope, delays: Map<string, n
       if (--pending[edge.to] === 0) queue.push(edge.to);
     }
   }
-  if (sinks.some(s => pending[s.bit])) return { message: message('feedbackPath') };
+  const label = (contact: Contact) => {
+    const names = JSON.parse(contact.part.id) as string[];
+    names[names.length - 1] = contact.part.name;
+    return names.slice(1).join('.') + (contact.part.signal ? '' : '.' + contact.pin);
+  };
+  const blocked = sinks.find(sink => pending[sink.bit]);
+  if (blocked) {
+    // Every unprocessed node has an unprocessed predecessor. Walking back
+    // from this endpoint reaches a cycle that actually blocks the endpoint.
+    const predecessor: ({ from: number; contact: Contact } | undefined)[] = [];
+    graph.forEach((edges, from) => {
+      if (!pending[from]) return;
+      for (const edge of edges) if (pending[edge.to]) predecessor[edge.to] = { from, contact: edge.contact };
+    });
+    const seen = new Map<number, number>();
+    const contacts: Contact[] = [];
+    let node = blocked.bit;
+    while (!seen.has(node)) {
+      seen.set(node, contacts.length);
+      const edge = predecessor[node]!;
+      contacts.push(edge.contact);
+      node = edge.from;
+    }
+    const loop = contacts.slice(seen.get(node)).reverse().filter(contact => contact.pin).map(label);
+    return { message: message('feedbackPath'), feedback: { loop: [...loop, loop[0]], endpoint: label(blocked.contact) } };
+  }
   let best: typeof sinks[number] | undefined;
   for (const sink of sinks) {
     if (!prev[sink.bit] || prev[sink.bit]?.contact.part === sink.contact.part && sink.contact.part.type === 'inout') continue;
@@ -144,11 +169,6 @@ export function criticalPath(design: Design, scope: Scope, delays: Map<string, n
   }
   if (!best) return { message: message('noPath') };
   const links: PathLink[] = [];
-  const label = (contact: Contact) => {
-    const names = JSON.parse(contact.part.id) as string[];
-    names[names.length - 1] = contact.part.name;
-    return names.slice(1).join('.') + (contact.part.signal ? '' : '.' + contact.pin);
-  };
   const steps = [label(best.contact)];
   const parts = new Set<string>();
   let bit = best.bit;

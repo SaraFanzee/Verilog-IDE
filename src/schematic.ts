@@ -39,7 +39,12 @@ function wireLabel(net: WireNet, a: Point, b: Point) {
 const short = (name: string, length: number) => name.length > length ? name.slice(0, length - 1) + '…' : name;
 const isAdapter = (part: Part) => part.type === '@join' || part.type === '@split';
 const partTitle = (part: Part) => part.signal || part.child || isAdapter(part) ? part.name : part.type.replace(/^\$_?/, '').replace(/_$/, '').toUpperCase();
-const pinSide = (pin: Part['pins'][number]) => pin.direction === 'output' ? 'right' : 'left';
+const pinSide = (kind: string, pin: Part['pins'][number]): Terminal['side'] => {
+  if (pin.direction === 'output') return 'right';
+  if (kind === 'mux' && /^[STUV]$/.test(pin.name) || kind === 'tribuf' && /^(EN|E)$/.test(pin.name)) return 'top';
+  return 'left';
+};
+const elkSide = { left: 'WEST', right: 'EAST', top: 'NORTH', bottom: 'SOUTH' };
 interface Slot { net?: number; pin: Part['pins'][number]; at: Terminal; stub?: SVGLineElement }
 function pinCaption({ pin, net }: Pick<Slot, 'pin' | 'net'>) {
   const constant = net === undefined && pin.bits.every(bit => typeof bit !== 'number')
@@ -73,9 +78,9 @@ function layoutNodes(parts: Part[], nets: WireNet[], portWidths: Map<string, num
   const typeSizes = new Map<string, { width: number; height: number }>();
   const specs = parts.map((part, index) => {
     const kind = symbolKind(part);
-    const sides: Record<Terminal['side'], { net?: number; pin: Slot['pin'] }[]> = { left: [], right: [] };
+    const sides: Record<Terminal['side'], { net?: number; pin: Slot['pin'] }[]> = { left: [], right: [], top: [], bottom: [] };
     part.pins.forEach((pin, p) => {
-      const list = sides[pinSide(pin)];
+      const list = sides[pinSide(kind, pin)];
       const connections = byPin.get(`${index}:${p}`);
       list.push(...(connections?.length ? connections.map(net => ({ net, pin })) : [{ pin }]));
     });
@@ -91,7 +96,8 @@ function layoutNodes(parts: Part[], nets: WireNet[], portWidths: Map<string, num
     const barX = adapter ? adapterSpace('left') : undefined;
     const titleWidth = Math.max(7, Math.min(17, Math.ceil((partTitle(part).length * 7 + 22) / grid)));
     const width = barX !== undefined ? barX + adapterSpace('right') : portWidths.get(part.id) ?? (kind === 'tribuf' ? Math.ceil(triBufferWidth / grid)
-      : gateKinds.has(kind) ? gateWidth + (outputInvertedGates.has(kind) ? Math.ceil(2 * bubbleRadius / grid) : 0) : kind === 'mux' ? 7
+      : gateKinds.has(kind) ? gateWidth + (outputInvertedGates.has(kind) ? Math.ceil(2 * bubbleRadius / grid) : 0) : kind === 'mux' ? Math.max(7, 2 * Math.max(sides.top.length, sides.bottom.length) + 3,
+        Math.ceil((partTitle(part).length * 7 + 22) / grid))
       : kind === 'module' ? Math.max(titleWidth, Math.ceil((pinLabelInset.left + labelWidth('left', pinCaption)
         + grid + labelWidth('right', pinCaption) + pinLabelInset.right) / grid))
       : titleWidth);
@@ -105,23 +111,27 @@ function layoutNodes(parts: Part[], nets: WireNet[], portWidths: Map<string, num
   const nodes = specs.map((spec): LayoutNode => {
     const { part, kind, sides, slots, barX, titleRows, cellType } = spec;
     const { width, height } = (cellType && typeSizes.get(cellType)) || spec;
-    const ports = (['left', 'right'] as const).flatMap(side => sides[side].map((port, i, list): Slot => ({
-      ...port, at: { side, point: { x: side === 'left' ? 0 : width, y: Math.floor((height + titleRows - slots * (list.length - 1)) / 2) + i * slots } },
-    })));
+    const ports = (['left', 'right', 'top', 'bottom'] as const).flatMap(side => sides[side].map((port, i, list): Slot => {
+      const vertical = side === 'top' || side === 'bottom';
+      const point = vertical
+        ? { x: Math.floor((width - 2 * (list.length - 1)) / 2) + 2 * i, y: side === 'top' ? 0 : height }
+        : { x: side === 'left' ? 0 : width, y: Math.floor((height + titleRows - slots * (list.length - 1)) / 2) + i * slots };
+      return { ...port, at: { side, point } };
+    }));
     return { box: { x: 0, y: 0, width, height }, ports, kind, part, barX };
   });
   const elkNodes: ElkNode[] = nodes.map(({ box, ports }, index) => ({
     id: 'n' + index, width: box.width, height: box.height, layoutOptions: { 'elk.portConstraints': 'FIXED_POS' },
     ports: ports.map(({ at }, i) => ({ id: `n${index}p${i}`, x: at.point.x, y: at.point.y, width: 0, height: 0,
-      layoutOptions: { 'elk.port.side': at.side === 'left' ? 'WEST' : 'EAST' } })),
+      layoutOptions: { 'elk.port.side': elkSide[at.side] } })),
   }));
-  const ends = nets.map(() => [] as { part: number; port: number; at: Terminal }[]);
-  nodes.forEach(({ ports }, part) => ports.forEach(({ net, at }, port) => {
-    if (net !== undefined) ends[net].push({ part, port, at });
+  const ends = nets.map(() => [] as { part: number; port: number; at: Terminal; direction: Slot['pin']['direction'] }[]);
+  nodes.forEach(({ ports }, part) => ports.forEach(({ net, at, pin }, port) => {
+    if (net !== undefined) ends[net].push({ part, port, at, direction: pin.direction });
   }));
   const edges: ElkExtendedEdge[] = [];
   for (const endpoints of ends) {
-    const source = endpoints.find(end => end.at.side === 'right') ?? endpoints[0];
+    const source = endpoints.find(end => end.direction === 'output') ?? endpoints[0];
     for (const target of endpoints) if (source.part !== target.part) {
       edges.push({ id: 'e' + edges.length, sources: [`n${source.part}p${source.port}`], targets: [`n${target.part}p${target.port}`] });
     }
@@ -352,7 +362,7 @@ export class Schematic {
     const gate = gateKinds.has(kind);
     // Keep terminals on the integer routing grid; scale the artwork exactly.
     const sx = gate ? 1.5 : kind === 'mux' ? .75 : 1;
-    const baseWidth = gate ? px(gateWidth) / sx : kind === 'tribuf' ? triBufferWidth : kind === 'mux' ? 72 : width;
+    const baseWidth = gate ? px(gateWidth) / sx : kind === 'tribuf' ? triBufferWidth : kind === 'mux' ? (width - 2) / sx : width;
     const inset = gate ? 0 : (width - baseWidth * sx) / 2;
     const localX = (x: number) => inset + x * sx;
     const transform = `translate(${inset} 0) scale(${sx} 1)`;
@@ -379,7 +389,7 @@ export class Schematic {
     if (kind === 'mux') {
       display(partTitle(part), { x: width / 2, y: 28 }, 'schematic-text mux-caption', 'middle');
     } else if (bar === undefined && !gate && kind !== 'tribuf') {
-      const outputs = kind === 'register' ? ports.filter(port => port.at.side === 'right') : [];
+      const outputs = kind === 'register' ? ports.filter(port => port.pin.direction === 'output') : [];
       const names = [...new Set(outputs.flatMap(port => port.net === undefined ? [] : nets[port.net].aliases
         .filter(alias => !alias.signal.direction).map(alias => alias.label)))];
       display(short(partTitle(part), Math.floor((width - (kind === 'clock' ? 35 : 21)) / 7)), { x: kind === 'clock' ? 29 : 14, y: 15 }, 'schematic-text');
@@ -388,6 +398,7 @@ export class Schematic {
     for (const slot of ports) {
       const { pin, at, net } = slot;
       const right = at.side === 'right';
+      const vertical = at.side === 'top' || at.side === 'bottom';
       const x = px(at.point.x);
       const y = px(at.point.y);
       const available = net === undefined ? undefined : nets[net];
@@ -397,8 +408,10 @@ export class Schematic {
         : (gate || kind === 'tribuf' ? localX(shape.inputAt(y)) : kind === 'mux' ? localX(9) : signal ? 0 : 9));
       const clock = kind === 'register' && /^(C|CLK)$/.test(pin.name);
       const inputBubble = !right && pin.name === 'B' && ['andnot', 'ornot'].includes(kind);
-      const edge = inputBubble ? end - 6 : end;
-      const line = { x1: x, y1: y, x2: edge, y2: y };
+      const edge = vertical ? x : inputBubble ? end - 6 : end;
+      const roof = vertical ? shape.roofAt((x - inset) / sx) : 0;
+      const edgeY = !vertical ? y : at.side === 'top' ? roof : height - roof;
+      const line = { x1: x, y1: y, x2: edge, y2: edgeY };
       if (bits.length > 1) group.append(svg('line', { class: 'bus-outline', ...line }));
       const stub = svg('line', { class: bits.length > 1 ? 'symbol-pin bus-wire' : 'symbol-pin', ...line, 'stroke-width': 1.35 });
       group.append(stub);
@@ -408,13 +421,20 @@ export class Schematic {
       const pinTitle = svg('title');
       stub.append(pinTitle);
       this.wires.push({ shapes: [stub], bits, title: pinTitle, signal: available?.signal });
-      if (available && edge !== x) {
+      if (available && (edge !== x || edgeY !== y)) {
         stub.addEventListener('contextmenu', event => { event.preventDefault(); event.stopPropagation(); this.onWire(available.signal, event.clientX, event.clientY); });
       }
       if (bar !== undefined) {
         const label = display(pin.name, { x: bar + (right ? 6 : -6), y: y - 3 }, 'schematic-label', right ? 'start' : 'end');
         if (pin.mapping) {
           const detail = svg('title'); detail.textContent = pin.mapping; label.append(detail);
+        }
+      } else if (vertical) {
+        const side = at.side === 'top' ? 1 : -1;
+        const caption = pinCaption(slot);
+        const visible = display(pin.name, { x: x + 4, y: (y + edgeY) / 2 + 4 * side }, 'schematic-label control-caption');
+        if (caption !== pin.name) {
+          const detail = svg('title'); detail.textContent = caption; visible.append(detail);
         }
       } else if (kind === 'tribuf' || kind === 'mux') {
         const caption = pinCaption(slot);
@@ -441,8 +461,8 @@ export class Schematic {
           { x: right ? width - pinLabelInset.right : clock ? 19 : pinLabelInset.left, y: y + 4 },
           'schematic-label', right ? 'end' : 'start');
       }
-      if (bar === undefined && available?.endpoints.length === 1 && available.aliases.length && !signal && edge !== x) {
-        group.append(wireLabel(available, { x, y }, { x: edge, y }));
+      if (bar === undefined && available?.endpoints.length === 1 && available.aliases.length && !signal && (edge !== x || edgeY !== y)) {
+        group.append(wireLabel(available, { x, y }, { x: edge, y: edgeY }));
       }
     }
     if (bar !== undefined) {
@@ -511,7 +531,7 @@ export class Schematic {
       const carries = (trace: Trace, local: number) =>
         trace.net.localBits.some((lane, i) => lane === local && trace.net.signal.bits?.[i] === bit);
       const matches = (end: Contact, contact: typeof from, direction: 'input' | 'output') =>
-        end.part === contact.part && (contact.pin ? end.slot.pin.name === contact.pin : end.slot.pin.direction === direction || end.slot.pin.direction === 'inout');
+        end.part.id === contact.part.id && (contact.pin ? (end.slot.pin.modelPin ?? end.slot.pin.name) === contact.pin : end.slot.pin.direction === direction || end.slot.pin.direction === 'inout');
       const segments: { trace: Trace; start: Contact; previous?: number; exit?: Contact }[] = [];
       const seen = new Set<Trace>();
       for (const trace of traces) {

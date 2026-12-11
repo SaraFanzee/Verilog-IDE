@@ -183,9 +183,25 @@ export function netsForScope(scope: Scope, signals: Signal[]): WireNet[] {
   });
 }
 
-// Only the drawing introduces adapters. Their input and output nets stay
-// separate even though both carry values from the same simulation bits.
+function muxCandidates(part: Part): Part {
+  const packed = part.type === '$bmux' ? 'A' : part.type === '$pmux' ? 'B' : undefined;
+  if (!packed) return part;
+  const input = part.pins.find(pin => pin.name === packed);
+  const width = part.pins.find(pin => pin.name === 'Y')?.bits.length;
+  if (!input || !width || input.bits.length % width) return part;
+  const candidates: Pin[] = [];
+  for (let start = 0; start < input.bits.length; start += width) {
+    candidates.push({ ...input, modelPin: input.name,
+      name: (packed === 'A' ? 'D' : 'B') + start / width,
+      bits: input.bits.slice(start, start + width), localBits: input.localBits?.slice(start, start + width) });
+  }
+  return { ...part, pins: part.pins.flatMap(pin => pin === input ? candidates : [pin]) };
+}
+
+// Only the drawing introduces candidate pins and adapters. Their input and
+// output nets stay separate even when they use the same simulation bits.
 export function diagramConnections(scope: Scope, signals: Signal[]) {
+  scope = { ...scope, parts: scope.parts.map(muxCandidates) };
   const slices = netsForScope(scope, signals);
   const parts = [...scope.parts];
   const trunks: WireNet[] = [];
