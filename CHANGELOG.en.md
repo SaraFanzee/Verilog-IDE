@@ -2,6 +2,11 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## v1.0.2
+
+- Fix splitter and joiner wiring in schematics. Connect ports that need the full bus directly to the bus, and route only the required slices through the splitter. Prefer the original input name on shared branches so an output alias does not appear to be the source.
+- Add a right-pointing `>` marker to splitter and joiner symbols. Critical-path highlighting follows each adapter from input to output.
+
 ## v1.0.1
 
 - Size custom module symbols to fit the widest port label on each side, keeping full input and output names visible without overlap.
