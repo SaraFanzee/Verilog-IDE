@@ -2,6 +2,11 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## v1.0.1
+
+- Size custom module symbols to fit the widest port label on each side, keeping full input and output names visible without overlap.
+- Fix an extra wire in the parent schematic that connected a child module’s output back to its input bus when the child forwarded a selected bit. The bit selection remains visible inside the child module.
+
 ## v1.0.0
 
 - Open the language menu from the title bar icon to switch between Simplified Chinese and English.
