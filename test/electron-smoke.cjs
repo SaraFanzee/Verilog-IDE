@@ -807,6 +807,24 @@ app.whenReady().then(async () => {
          1'b0: c = a;
          1'b1: c = b;
        endcase
+     endmodule
+     module through_path(input [7:0] a, b, output [5:0] y);
+       wire [7:0] res, mem_addr;
+       path_alu alu(a, b, res);
+       path_lsu lsu(res, mem_addr);
+       path_memory data_memory(mem_addr, y);
+     endmodule
+     module path_alu(input [7:0] a, b, output [7:0] res);
+       assign res = a ^ b;
+     endmodule
+     module path_lsu(input [7:0] addr, output [7:0] mem_addr);
+       path_alignment alignment(addr, mem_addr);
+     endmodule
+     module path_alignment(input [7:0] addr, output [7:0] aligned);
+       assign aligned = {addr[7:2], 2'b00};
+     endmodule
+     module path_memory(input [7:0] addr, output [5:0] y);
+       assign y = addr[7:2] ^ 6'b101010;
      endmodule`}]);
   await click('open');
   await wait("document.getElementById('tabs').textContent.includes('tri_test.v')", 'tri-state fixture');
@@ -954,6 +972,34 @@ app.whenReady().then(async () => {
   })()`);
   assert.deepEqual(busFanout, { marked: true, input: true, alias: false });
   console.log('OK adapters show direction and the mux receives the original full bus');
+  await click('settings');
+  await evaluate("document.getElementById('top').value='through_path'; document.querySelector('#settings-form button[value=apply]').click()");
+  await buildMode('rtl');
+  await wait("document.querySelector('#schematic svg[aria-label=through_path] .part[data-name=data_memory]')", 'hierarchical path through an address slice');
+  await click('critical-path');
+  const addressPath = await evaluate(`(() => {
+    const contact = (partName, pinName) => {
+      const part = document.querySelector('.part[data-name="' + partName + '"]');
+      const label = [...part.querySelectorAll('.schematic-label')].find(node => node.textContent === pinName);
+      const right = label.getAttribute('text-anchor') === 'end';
+      const pin = [...part.querySelectorAll('.critical-pin')].find(pin =>
+        (pin.x1.baseVal.value > 0) === right && pin.y1.baseVal.value + 4 === Number(label.getAttribute('y')));
+      if (!pin) return;
+      const group = part.transform.baseVal.getItem(0).matrix;
+      return { x: group.e + pin.x1.baseVal.value, y: group.f + pin.y1.baseVal.value };
+    };
+    const matches = (point, contact) => Math.abs(point.x - contact.x) < .01 && Math.abs(point.y - contact.y) < .01;
+    const painted = (from, to) => !!from && !!to && [...document.querySelectorAll('#schematic .critical-wires path')].some(path => {
+      const start = path.getPointAtLength(0);
+      const end = path.getPointAtLength(path.getTotalLength());
+      return matches(start, from) && matches(end, to);
+    });
+    return [painted(contact('alu', 'res'), contact('lsu', 'addr')),
+      painted(contact('lsu', 'mem_addr'), contact('data_memory', 'addr'))];
+  })()`);
+  assert.deepEqual(addressPath, [true, true], 'highlight both routed nets across hierarchical address forwarding');
+  await click('critical-path');
+  console.log('OK critical path follows both wires across a nested module feedthrough');
   await language('en');
   await new Promise(resolve => {
     webContents.once('did-finish-load', resolve);

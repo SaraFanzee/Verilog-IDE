@@ -556,7 +556,7 @@ function showScope() {
   }));
   const scope = design.scopes.find(item => item.id === scopes.at(-1))!;
   const ids = new Set(scope.signalIds);
-  void schematic.show(scope, design.signals.filter(signal => ids.has(signal.id)));
+  void schematic.show(scope, design.signals.filter(signal => ids.has(signal.id)), design.scopes);
   refreshCriticalPath();
 }
 

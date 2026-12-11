@@ -6,7 +6,7 @@ import type { Logic, Part, Radix, Scope, Signal } from './design';
 import type { Bit } from './protocol';
 import type { Box, Point, Route, Terminal } from './routing';
 import type { LayoutRequest, LayoutResult } from './layout-worker';
-import { diagramConnections } from './schematic-nets';
+import { diagramConnections, diagramFeedthroughs } from './schematic-nets';
 import type { WireNet } from './schematic-nets';
 import { gateKinds, outputInvertedGates, symbolKind, symbolShape } from './symbols';
 import type { CriticalPath } from './critical-path';
@@ -56,7 +56,7 @@ function exactAliases(net: WireNet) {
   });
 }
 interface Contact { part: Part; slot: Slot; point: Point }
-interface Trace { route: Route; contacts: Contact[] }
+interface Trace { route: Route; contacts: Contact[]; net: WireNet }
 function valueTitle(value: Logic[], radix: Radix) {
   const decimalUnknown = (radix === 'int' || radix === 'uint') && value.some(v => v === 'x' || v === 'z');
   return formatValue(value, radix) + ' (' + radixShort[radix] + (decimalUnknown ? ', ' + t('showingBinary') : '') + ')';
@@ -143,10 +143,11 @@ export class Schematic {
   private highlights = '';
   private critical?: CriticalPath;
   private traces = new Map<number, Trace[]>();
+  private feedthroughs: ReturnType<typeof diagramFeedthroughs> = new Map();
   private overlay?: SVGGElement;
   private wires: WireShape[] = [];
   private labels: { shape: SVGTextElement; signal: Signal; title: SVGTitleElement }[] = [];
-  private current?: { scope: Scope; signals: Signal[] };
+  private current?: { scope: Scope; signals: Signal[]; scopes: Scope[] };
   private portWidths = new Map<string, number>();
   private portRadices = new Map<string, Radix>();
   private groups: { shape: SVGGElement; part: Part }[] = [];
@@ -200,9 +201,9 @@ export class Schematic {
     return Math.max(7, Math.ceil((digits * 8 + 28) / grid), Math.ceil((name.length * 8 + (signal.clock ? 39 : 26)) / grid));
   }
 
-  show(scope: Scope, signals: Signal[], resizedPort?: string) {
+  show(scope: Scope, signals: Signal[], scopes: Scope[], resizedPort?: string) {
     const keepDrawing = !!resizedPort && !!this.drawing;
-    this.current = { scope, signals };
+    this.current = { scope, signals, scopes };
     this.portWidths.clear(); this.portRadices.clear();
     for (const signal of signals) if (signal.direction) {
       const radix = this.radixFor(signal);
@@ -241,6 +242,7 @@ export class Schematic {
       const oldPosition = oldPort?.shape.transform.baseVal.getItem(0).matrix;
       this.wires = []; this.labels = []; this.groups = [];
       this.traces.clear();
+      this.feedthroughs = diagramFeedthroughs(scope, scopes);
       this.view = { width: px(data.width), height: px(data.height) };
       const drawing = svg('svg', { 'aria-label': scope.label });
       const labels = svg('g', { class: 'net-labels' });
@@ -250,7 +252,7 @@ export class Schematic {
           part: nodes[part].part, slot: nodes[part].ports[port],
           point: { x: data.boxes[part].x + at.point.x, y: data.boxes[part].y + at.point.y },
         }));
-        const trace = { route, contacts };
+        const trace = { route, contacts, net: nets[index] };
         for (const bit of new Set(nets[index].signal.bits)) if (typeof bit === 'number') {
           const list = this.traces.get(bit) ?? [];
           list.push(trace); this.traces.set(bit, list);
@@ -473,7 +475,7 @@ export class Schematic {
       return width > prior || (changed && width < prior);
     });
     if (resized && this.current) {
-      this.show(this.current.scope, this.current.signals, resized.id);
+      this.show(this.current.scope, this.current.signals, this.current.scopes, resized.id);
     }
     const read = (bits: Bit[]) => bits.map(bit => typeof bit === 'number' ? values[bit] ?? 'x' : bit);
     for (const { shapes, bits, title, signal, aliases } of this.wires) {
@@ -506,6 +508,8 @@ export class Schematic {
     if (!path || !this.overlay) return;
     for (const { bit, from, to } of path.links) {
       const traces = this.traces.get(bit) ?? [];
+      const carries = (trace: Trace, local: number) =>
+        trace.net.localBits.some((lane, i) => lane === local && trace.net.signal.bits?.[i] === bit);
       const matches = (end: Contact, contact: typeof from, direction: 'input' | 'output') =>
         end.part === contact.part && (contact.pin ? end.slot.pin.name === contact.pin : end.slot.pin.direction === direction || end.slot.pin.direction === 'inout');
       const segments: { trace: Trace; start: Contact; previous?: number; exit?: Contact }[] = [];
@@ -524,7 +528,7 @@ export class Schematic {
             const { start, trace } = current;
             start.slot.stub?.classList.add('critical-pin');
             end.slot.stub?.classList.add('critical-pin');
-            if (isAdapter(start.part)) start.slot.stub?.parentElement?.classList.add('critical-part');
+            if (isAdapter(start.part) || start.part.child) start.slot.stub?.parentElement?.classList.add('critical-part');
             const points = routeBranch(trace.route, start.point, end.point);
             if (points.length) this.overlay.append(svg('path', { d: points.map((p, j) => `${j ? 'L' : 'M'} ${px(p.x)} ${px(p.y)}`).join(' ') }));
             if (current.previous === undefined) break;
@@ -533,9 +537,14 @@ export class Schematic {
           }
           break;
         }
-        for (const exit of segment.trace.contacts) if (isAdapter(exit.part) && exit.slot.pin.direction === 'input') {
+        for (const exit of segment.trace.contacts) {
+          if (exit.slot.pin.direction !== 'input') continue;
+          const adapter = isAdapter(exit.part);
+          const lanes = this.feedthroughs.get(exit.slot.pin)?.filter(lane => carries(segment.trace, lane.from));
+          if (!adapter && !lanes?.length) continue;
           for (const trace of traces) if (!seen.has(trace)) {
-            const start = trace.contacts.find(c => c.part === exit.part && c.slot.pin.direction === 'output');
+            const start = trace.contacts.find(c => c.part === exit.part && c.slot.pin.direction === 'output'
+              && (adapter || lanes?.some(lane => lane.output === c.slot.pin && carries(trace, lane.to))));
             if (start) { seen.add(trace); segments.push({ trace, start, previous: i, exit }); }
           }
         }

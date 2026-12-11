@@ -1,4 +1,4 @@
-import type { Part, Scope, Signal } from './design';
+import type { Part, Pin, Scope, Signal } from './design';
 import type { Bit } from './protocol';
 
 export interface Endpoint { part: number; pin: number; key: string }
@@ -43,6 +43,70 @@ function laneExpression(lanes: Lane[]) {
 }
 
 const signalBits = (signal: Signal) => signal.localBits ?? signal.bits;
+const pinBits = (pin: Pin) => pin.localBits ?? pin.bits;
+
+interface PortLane { name: string; index: number }
+interface PortFeedthrough { input: PortLane; output: PortLane }
+interface Feedthrough { from: number; output: Pin; to: number }
+
+// Recover zero-logic paths inside module symbols from their own netlists.
+// Resolved simulation bits alone cannot tell which instance forwarded a lane.
+export function diagramFeedthroughs(scope: Scope, scopes: Scope[]) {
+  const byId = new Map(scopes.map(child => [child.id, child]));
+  function visitInstances(parent: Scope, add: (input: Pin, from: number, output: Pin, to: number) => void) {
+    for (const part of parent.parts) {
+      const child = part.child && byId.get(part.child);
+      if (!child) continue;
+      const pins = new Map(part.pins.map(pin => [pin.name, pin]));
+      for (const lane of portFeedthroughs(child)) {
+        const input = pins.get(lane.input.name);
+        const output = pins.get(lane.output.name);
+        if (!input || !output) continue;
+        const from = pinBits(input)[lane.input.index];
+        const to = pinBits(output)[lane.output.index];
+        if (typeof from === 'number' && typeof to === 'number') add(input, from, output, to);
+      }
+    }
+  }
+  function portFeedthroughs(child: Scope): PortFeedthrough[] {
+    const forward = new Map<number, Set<number>>();
+    visitInstances(child, (_, from, _output, to) => {
+      const targets = forward.get(from) ?? new Set();
+      targets.add(to);
+      forward.set(from, targets);
+    });
+    const outputs = new Map<number, PortLane[]>();
+    const inputs: { bit: number; lane: PortLane }[] = [];
+    for (const part of child.parts) if (part.signal) for (const pin of part.pins) {
+      pinBits(pin).forEach((bit, index) => {
+        if (typeof bit !== 'number') return;
+        const lane = { name: pin.name, index };
+        if (pin.direction === 'output') inputs.push({ bit, lane });
+        if (pin.direction === 'input') {
+          const lanes = outputs.get(bit) ?? [];
+          lanes.push(lane);
+          outputs.set(bit, lanes);
+        }
+      });
+    }
+    const connections: PortFeedthrough[] = [];
+    for (const { bit, lane } of inputs) {
+      const reachable = new Set([bit]);
+      for (const target of reachable) {
+        for (const next of forward.get(target) ?? []) reachable.add(next);
+        for (const output of outputs.get(target) ?? []) connections.push({ input: lane, output });
+      }
+    }
+    return connections;
+  }
+  const connections = new Map<Pin, Feedthrough[]>();
+  visitInstances(scope, (input, from, output, to) => {
+    const lanes = connections.get(input) ?? [];
+    lanes.push({ from, output, to });
+    connections.set(input, lanes);
+  });
+  return connections;
+}
 
 function sourceLanes(scope: Scope, signals: Signal[]) {
   const lanes = new Map<Bit, Lane>();
@@ -54,7 +118,7 @@ function sourceLanes(scope: Scope, signals: Signal[]) {
     add({ ...s, name: title(s) }, signalBits(s));
   }
   for (const direction of ['output', 'inout', 'input']) for (const part of scope.parts) for (const pin of part.pins) {
-    if (pin.direction === direction) add({ name: portName(part, pin), width: pin.bits.length }, pin.localBits ?? pin.bits);
+    if (pin.direction === direction) add({ name: portName(part, pin), width: pin.bits.length }, pinBits(pin));
   }
   return lanes;
 }
@@ -81,7 +145,7 @@ export function netsForScope(scope: Scope, signals: Signal[]): WireNet[] {
   for (const [part, element] of scope.parts.entries()) for (const [index, pin] of element.pins.entries()) {
     const endpoint = { part, pin: index, key: `${part}:${index}` };
     const seen = new Set<number>();
-    (pin.localBits ?? pin.bits).forEach((bit, i) => {
+    pinBits(pin).forEach((bit, i) => {
       if (typeof bit !== 'number' || seen.has(bit)) return;
       seen.add(bit);
       resolved.set(bit, pin.bits[i]);
@@ -143,7 +207,7 @@ export function diagramConnections(scope: Scope, signals: Signal[]) {
   for (const [part, element] of scope.parts.entries()) for (const [pin, port] of element.pins.entries()) {
     const key = part + ':' + pin;
     const nets = byPin.get(key);
-    const bits = port.localBits ?? port.bits;
+    const bits = pinBits(port);
     if (!nets || bits.length < 2 || nets.some(net => !canAdapt.has(net))) continue;
     if (nets.length === 1 && nets[0].localBits.length === bits.length
       && nets[0].localBits.every((bit, i) => bit === bits[i])) continue;
@@ -170,7 +234,7 @@ export function diagramConnections(scope: Scope, signals: Signal[]) {
     const first = driver ?? ends[0];
     const original = pinAt(first);
     const terminalName = portName(parts[first.part], original);
-    const bits = original.localBits ?? original.bits;
+    const bits = pinBits(original);
     const split = !!driver;
     const aliases = signals.filter(s => {
       const local = signalBits(s);
