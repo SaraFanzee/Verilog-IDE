@@ -423,8 +423,55 @@ dialog h2 { font-size: 17px; }
 dialog label { display: block; color: var(--muted); }
 dialog label > select, dialog label > input:not([type="checkbox"]), dialog textarea { display: block; width: 100%; margin-top: 5px; }
 dialog p { margin: 0; }
-.dialog-grid, .check-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
+.dialog-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
 .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+#settings-dialog { width: min(476px, 94vw); padding: 0; background: #141b25; border-color: #384658; border-radius: 10px; }
+#settings-form {
+  grid-template-rows: auto auto minmax(0, 366px) auto; gap: 0; max-height: 90vh; line-height: 1.45;
+}
+#settings-form :is(h2, [role="tablist"], .dialog-actions) { background: var(--surface); }
+#settings-form :where(h2, .directory-heading, #add-include, .settings-flags label, .command-hint) {
+  display: flex; align-items: center; gap: 8px;
+}
+#settings-form h2 { font-size: 14px; padding: 15px 16px 9px; }
+#settings-form svg {
+  width: 16px; height: 16px; flex: none; stroke: var(--accent); stroke-width: 2; fill: none;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+#settings-form [role="tablist"] { display: flex; gap: 2px; padding: 0 9px; border-bottom: 1px solid var(--line); }
+#settings-form [role="tab"] {
+  min-height: 41px; padding: 0 12px; outline-offset: -3px; border: none; border-radius: 0; color: var(--muted); background: transparent;
+}
+#settings-form [role="tab"][aria-selected="true"] { box-shadow: inset 0 -2px var(--accent); color: var(--accent); }
+#settings-form button:not(.primary):hover { background: #253144; }
+#settings-form section { padding: 16px; overflow: auto; }
+#settings-form label { color: #dce4ee; }
+#settings-form .dialog-grid { grid-template-columns: minmax(167px, 1.15fr) minmax(0, 1fr); }
+#settings-form :is(input:not([type="checkbox"]), select, textarea) {
+  min-height: 34px; min-width: 0; margin-top: 6px; padding: 6px 8px; border-color: #364358;
+}
+#settings-form textarea { font: 13px/1.6 var(--mono); resize: vertical; }
+#settings-form ::placeholder { color: #8ea1ba; }
+.settings-flags { margin-top: 14px; }
+.settings-flags label { justify-content: space-between; min-height: 39px; cursor: pointer; border-top: 1px solid var(--line); }
+.settings-flags input {
+  appearance: none; flex: none; width: 30px; height: 17px; margin: 0; padding: 3px; border: 0;
+  background: #49576b; border-radius: 12px; cursor: pointer;
+}
+.settings-flags input::before { content: ""; display: block; width: 11px; height: 11px; background: var(--text); border-radius: 50%; }
+.settings-flags input:checked { background: var(--accent); }
+.settings-flags input:checked::before { margin-left: auto; background: #112b26; }
+#settings-form .command-hint {
+  align-items: flex-start; margin-top: 10px; padding: 9px 10px; min-height: 54px; background: var(--input);
+  color: var(--muted); font: 12px/1.55 var(--mono); border-radius: 5px; overflow-wrap: anywhere;
+}
+.directory-heading { justify-content: space-between; }
+#settings-form #add-include { gap: 5px; min-height: 32px; background: var(--surface); }
+#input-settings > label { margin-top: 17px; }
+#input-settings code { font: 12px var(--mono); color: var(--accent); }
+#settings-form .dialog-actions { padding: 12px 16px; gap: 8px; border-top: 1px solid var(--line); }
+#settings-form .dialog-actions button { min-height: 32px; padding-inline: 15px; }
+#settings-cancel { background: var(--surface); border-color: #394557; }
 @media (max-width: 1050px) {
   .wave-panel .panel-header { gap: 6px; }
 }
@@ -459,7 +506,6 @@ dialog p { margin: 0; }
 #range-end { left: 100%; }
 .wave-nav { padding-inline: 10px; gap: 16px; }
 .wave-nav #wave-range { margin-inline: 9px; }
-#settings-dialog { max-height: 90vh; }
 
 .inspector .with-tabs button { padding-inline: 5px; }
 #memory-pane { display: flex; flex-direction: column; min-height: 0; padding: 7px; gap: 6px; }

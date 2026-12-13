@@ -15,6 +15,7 @@ import { criticalPath } from './critical-path';
 import type { Duration } from './simulation';
 import { Waveform } from './wave';
 import { bindModulePath, createTab, fileKind } from './source-editor';
+import { bindSynthesisSettings } from './synthesis-settings';
 import { bindWorkspace } from './workspace';
 
 declare global {
@@ -34,17 +35,8 @@ const languageMenu = el('language-options');
 const languageChoices = languageMenu.querySelectorAll('button');
 const modes = ['rtl', 'gate'] as const;
 let selectedMode: BuildOptions['mode'] = 'rtl';
-const options = (): BuildOptions => ({
-  standard: select('standard').value as BuildOptions['standard'],
-  top: input('top').value.trim(),
-  mode: selectedMode,
-  hierarchy: input('hierarchy').checked,
-  optimize: input('optimize').checked,
-  abc: input('abc').checked,
-  observe: input('observe').checked,
-  extraCommands: lines('extra-commands'), includes: lines('includes'), defines: lines('defines'), parameters: lines('parameters'),
-});
-function lines(id: string) { return el<HTMLTextAreaElement>(id).value.split(/\r?\n/).map(line => line.trim()).filter(Boolean); }
+const settings = bindSynthesisSettings(inputsChanged);
+const options = (): BuildOptions => ({ ...settings.options, mode: selectedMode });
 
 const sample = `module counter (
     input  logic       clk,
@@ -371,7 +363,7 @@ function queueLint() {
     applyDiagnostics([]);
     return;
   }
-  if (!input('live-lint').checked) {
+  if (!settings.liveLint) {
     lintStatus(message('lintOff'));
     applyDiagnostics([]);
     return;
@@ -381,7 +373,7 @@ function queueLint() {
 }
 
 async function lint() {
-  if (!input('live-lint').checked) return;
+  if (!settings.liveLint) return;
   if (lintBusy) { lintQueued = true; return; }
   lintBusy = true;
   const started = revision;
@@ -1122,52 +1114,6 @@ on('open', 'click', () => {
 on('save', 'click', () => { void save(); });
 editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => { void save(); });
 editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyS, () => { void save(true); });
-const optionHints: Record<string, MessageKey> = {
-  'mode-rtl': 'rtlHint',
-  'mode-gate': 'gateHint',
-  standard: 'standardHint',
-  top: 'topHint',
-  hierarchy: 'hierarchyHint',
-  optimize: 'optimizeHint',
-  observe: 'observeHint',
-  abc: 'abcHint',
-  'live-lint': 'lintHint',
-  includes: 'includesHint',
-  defines: 'definesHint',
-  parameters: 'parametersHint',
-  'extra-commands': 'commandsHint',
-};
-function renderOptionHints() {
-  for (const [id, hint] of Object.entries(optionHints)) {
-    el(id).title = t(hint);
-    const label = el(id).closest('label');
-    if (label) label.title = t(hint);
-  }
-}
-on('settings', 'click', () => {
-  const form = el<HTMLFormElement>('settings-form');
-  const settingsBefore = JSON.stringify(options());
-  const checked = input('live-lint').checked;
-  const values = [...form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('input,textarea,select')]
-    .map(control => ({ control, value: control.value, checked: control instanceof HTMLInputElement && control.checked }));
-  const panel = dialog('settings-dialog');
-  panel.returnValue = '';
-  form.onsubmit = event => {
-    if ((event.submitter as HTMLButtonElement)?.value === 'apply'
-      && (settingsBefore !== JSON.stringify(options()) || checked !== input('live-lint').checked)) inputsChanged();
-  };
-  panel.addEventListener('close', () => {
-    if (panel.returnValue !== 'apply') for (const saved of values) {
-      saved.control.value = saved.value;
-      if (saved.control instanceof HTMLInputElement) saved.control.checked = saved.checked;
-    }
-  }, { once: true });
-  panel.showModal();
-});
-on('add-include', 'click', () => { void (async () => {
-  const path = await window.desktop.directory();
-  if (path) el<HTMLTextAreaElement>('includes').value = [...lines('includes'), path].join('\n');
-})(); });
 function setModeTab(mode: BuildOptions['mode']) {
   const focusTab = document.activeElement?.closest('.mode-tabs');
   selectedMode = mode;
@@ -1305,7 +1251,6 @@ function renderLanguage() {
       element.setAttribute(name, t(element.getAttribute(`data-i18n-${name}`) as MessageKey));
     }
   }
-  renderOptionHints();
   problems.language();
   status(statusContent, el('notice').dataset.tone === 'error');
   lintStatus(lintContent);

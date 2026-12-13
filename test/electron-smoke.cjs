@@ -360,7 +360,41 @@ app.whenReady().then(async () => {
   assert.equal(await evaluate("document.getElementById('settings').getBoundingClientRect().width"), 24);
   assert(await evaluate("!!document.querySelector('.diagram-panel .panel-header [role=tablist] #mode-rtl[aria-selected=true] + #mode-gate[aria-selected=false]')"));
   await click('settings');
-  await evaluate("document.getElementById('extra-commands').value='check'; document.querySelector('#settings-form button[value=apply]').click()");
+  const settingsTab = "document.querySelector('#settings-form [aria-selected=true]').id";
+  const settingsOpen = "document.getElementById('settings-dialog').open";
+  assert.equal(await evaluate(settingsTab), 'general-tab');
+  assert.equal(await value('settings-save'), '保存');
+  assert(await evaluate("document.getElementById('general-settings').scrollHeight <= document.getElementById('general-settings').clientHeight"), 'general settings fit without scrolling');
+  assert.match(await value('option-hint'), /--std 1800-2023/);
+  await click('abc');
+  assert.match(await value('option-hint'), /ABC/);
+  await evaluate("document.getElementById('general-tab').focus()");
+  await key('Right');
+  await wait(settingsTab + " === 'inputs-tab'", 'settings keyboard navigation');
+  await evaluate("document.getElementById('defines').value='WIDTH=8'");
+  await click('commands-tab');
+  await evaluate("document.getElementById('extra-commands').value='check'");
+  await click('general-tab');
+  await evaluate("document.getElementById('top').value='invalid module'");
+  await click('inputs-tab');
+  await click('settings-save');
+  assert(await evaluate(settingsOpen + " && document.activeElement.id === 'top'"));
+  assert.equal(await evaluate(settingsTab), 'general-tab');
+  await click('settings-cancel');
+  await click('settings');
+  assert(await evaluate("['defines', 'top', 'extra-commands'].every(id => !document.getElementById(id).value) && !document.getElementById('abc').checked"));
+  await click('commands-tab');
+  await evaluate("document.getElementById('extra-commands').value='check'");
+  await click('settings-save');
+  assert.equal(await evaluate(settingsOpen), false);
+  await click('settings');
+  await click('commands-tab');
+  assert.equal(await evaluate("document.getElementById('extra-commands').value"), 'check');
+  await evaluate("document.getElementById('extra-commands').value='discard'");
+  await key('Escape');
+  await wait('!' + settingsOpen, 'Escape cancels setting changes');
+  assert.deepEqual(synthesisModes, []);
+  console.log('OK synthesis settings tabs, contextual hints, validation, cancel and save without synthesis');
   await click('synthesize');
   await wait("document.querySelector('#schematic svg') && document.getElementById('preview').textContent.includes('100 ns')", 'synthesis and waveform');
   await click('mode-rtl');
@@ -779,7 +813,7 @@ app.whenReady().then(async () => {
     ipcMain.handle('open', async () => files);
     await click('open'); await wait("document.getElementById('tabs').textContent.includes('Lab6_2.v')", 'ALU fixtures');
     await click('settings');
-    await evaluate("document.getElementById('top').value='ALU'; document.querySelector('#settings-form button[value=apply]').click()");
+    await evaluate("document.getElementById('top').value='ALU'; document.getElementById('settings-save').click()");
     await buildMode('rtl');
     await wait("document.querySelector('#schematic svg[aria-label=ALU] .bus-adapter')", 'ALU adapters');
     assert.equal(await evaluate("document.querySelectorAll('.part[data-name=src1] .symbol-pin').length"), 1);
@@ -917,7 +951,7 @@ app.whenReady().then(async () => {
   await wait("document.getElementById('tabs').textContent.includes('tri_test.v')", 'tri-state fixture');
   assert.equal(await evaluate("document.querySelector('#tabs [aria-selected=true]').dataset.kind"), 'V');
   await click('settings');
-  await evaluate("document.getElementById('top').value='tri_test'; document.getElementById('extra-commands').value='tribuf'; document.querySelector('#settings-form button[value=apply]').click()");
+  await evaluate("document.getElementById('top').value='tri_test'; document.getElementById('extra-commands').value='tribuf'; document.getElementById('settings-save').click()");
   await buildMode('rtl');
   await wait("document.querySelectorAll('#schematic svg[aria-label=tri_test] .schematic-node.tribuf').length === 3", 'tri-state buffers');
   async function checkSymbolBounds(kind) {
@@ -951,7 +985,7 @@ app.whenReady().then(async () => {
     await click('diagram-in');
   }
   await click('settings');
-  await evaluate("document.getElementById('top').value='tri_gate'; document.getElementById('extra-commands').value=''; document.querySelector('#settings-form button[value=apply]').click()");
+  await evaluate("document.getElementById('top').value='tri_gate'; document.getElementById('extra-commands').value=''; document.getElementById('settings-save').click()");
   await buildMode('gate');
   await wait("document.querySelectorAll('#schematic svg[aria-label=tri_gate] .schematic-node.tribuf').length === 3", 'three separately mapped TBUFs');
   await click('show-parts');
@@ -971,7 +1005,7 @@ app.whenReady().then(async () => {
   assert(await evaluate(topControl));
   console.log('OK tri-state symbols preserve their size and route their controls from above');
   await click('settings');
-  await evaluate("document.getElementById('top').value='gate_outlines'; document.getElementById('optimize').checked=false; document.querySelector('#settings-form button[value=apply]').click()");
+  await evaluate("document.getElementById('top').value='gate_outlines'; document.getElementById('optimize').checked=false; document.getElementById('settings-save').click()");
   await buildMode('rtl');
   await wait("document.querySelector('#schematic svg[aria-label=gate_outlines] .schematic-node.xnor')", 'NOT, XOR and XNOR in one path');
   assert(await evaluate(`(() => {
@@ -1014,7 +1048,7 @@ app.whenReady().then(async () => {
   ]);
   console.log('OK NOT, XOR and XNOR details follow the critical-path and component border colors');
   await click('settings');
-  await evaluate("document.getElementById('top').value='long_ports'; document.querySelector('#settings-form button[value=apply]').click()");
+  await evaluate("document.getElementById('top').value='long_ports'; document.getElementById('settings-save').click()");
   await buildMode('rtl');
   await wait("document.querySelector('#schematic svg[aria-label=long_ports] .schematic-node.module')", 'custom module with long ports');
   const moduleLabels = await evaluate(`(() => {
@@ -1034,7 +1068,7 @@ app.whenReady().then(async () => {
   });
   console.log('OK custom module port labels fit with a gap between them');
   await click('settings');
-  await evaluate("document.getElementById('top').value='bus_fanout'; document.getElementById('optimize').checked=true; document.querySelector('#settings-form button[value=apply]').click()");
+  await evaluate("document.getElementById('top').value='bus_fanout'; document.getElementById('optimize').checked=true; document.getElementById('settings-save').click()");
   await buildMode('rtl');
   await wait("document.querySelector('#schematic svg[aria-label=bus_fanout] .bus-direction')", 'direction markers on bus adapters');
   const busFanout = await evaluate(`(() => {
@@ -1069,7 +1103,7 @@ app.whenReady().then(async () => {
   assert(await evaluate(topControl));
   console.log('OK adapters show direction and PMUX candidates have independent input pins');
   await click('settings');
-  await evaluate("document.getElementById('top').value='binary_select'; document.querySelector('#settings-form button[value=apply]').click()");
+  await evaluate("document.getElementById('top').value='binary_select'; document.getElementById('settings-save').click()");
   await buildMode('rtl');
   await wait("document.querySelector('#schematic svg[aria-label=binary_select] .schematic-node.mux')", 'binary-select mux');
   assert(await evaluate(topControl));
@@ -1077,7 +1111,7 @@ app.whenReady().then(async () => {
     .map(label => label.firstChild.textContent).filter(name => /^D[0-3]$/.test(name))`), ['D0','D1','D2','D3']);
   await checkWires('binary-select mux with a vertical control');
   await click('settings');
-  await evaluate("document.getElementById('top').value='feedback_loop'; document.querySelector('#settings-form button[value=apply]').click()");
+  await evaluate("document.getElementById('top').value='feedback_loop'; document.getElementById('settings-save').click()");
   await buildMode('rtl');
   await wait("document.querySelector('#schematic svg[aria-label=feedback_loop]')", 'combinational feedback schematic');
   await click('critical-path');
@@ -1086,7 +1120,7 @@ app.whenReady().then(async () => {
   await click('critical-path');
   console.log('OK feedback diagnostics display the loop and the affected endpoint');
   await click('settings');
-  await evaluate("document.getElementById('top').value='through_path'; document.querySelector('#settings-form button[value=apply]').click()");
+  await evaluate("document.getElementById('top').value='through_path'; document.getElementById('settings-save').click()");
   await buildMode('rtl');
   await wait("document.querySelector('#schematic svg[aria-label=through_path] .part[data-name=data_memory]')", 'hierarchical path through an address slice');
   await click('show-signals');
@@ -1153,7 +1187,7 @@ app.whenReady().then(async () => {
   assert.equal(await value('scope-name'), 'through_path');
   console.log('OK critical path follows both wires across a nested module feedthrough');
   await click('settings');
-  await evaluate("document.getElementById('top').value='memory_test'; document.querySelector('#settings-form button[value=apply]').click()");
+  await evaluate("document.getElementById('top').value='memory_test'; document.getElementById('settings-save').click()");
   await wait("document.getElementById('build-state').classList.contains('stale')", 'stale synthesis in status bar');
   await buildMode('rtl');
   await wait("document.querySelector('#schematic svg[aria-label=memory_test]')", 'memory schematic');
@@ -1213,6 +1247,7 @@ app.whenReady().then(async () => {
   await wait(editMenu, 'English editor context menu');
   const englishActions = await evaluate(`[...${editMenu}.querySelectorAll('.action-label')].map(el => el.textContent.trim())`);
   assert(englishActions.includes('Cut') && englishActions.includes('Undo') && englishActions.includes('Command Palette'));
+  assert.equal(await value('settings-save'), 'Save');
   console.log('OK bilingual workbench, narrow layouts, saved locale and English Monaco menu');
   await key('Escape');
   ipcMain.removeHandler('open');
@@ -1240,7 +1275,10 @@ endmodule` },
   await click('diagnostic-tab');
   const errorRow = '#diagnostics [data-severity=error]';
   assert.match(await evaluate("document.querySelector('#diagnostics [data-severity=error] small').textContent"), /counter.sv.*Ln 9, Col 14/);
+  // Wait for the newly expanded panel and Monaco's resized viewport to be painted.
+  await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))");
   await pressAt(errorRow);
+  await wait("document.querySelector('#diagnostics [data-severity=error][aria-current]')", 'diagnostic row selected');
   await wait("document.getElementById('source-filename').textContent === 'counter.sv' && document.querySelector('.monaco-editor textarea:focus')", 'diagnostic jumps to its file');
   await wait("document.querySelector('.line-numbers.active-line-number')?.textContent.trim() === '9'", 'Monaco selects the right line');
   const rawLog = await value('log');

@@ -119,8 +119,8 @@
               <div class="diagram-heading">
                 <h2 data-i18n="schematic"></h2>
                 <div class="mode-tabs" role="tablist" data-i18n-aria-label="synthLevel">
-                  <button id="mode-rtl" role="tab" aria-controls="schematic" aria-selected="true" data-i18n="rtl"></button>
-                  <button id="mode-gate" role="tab" aria-controls="schematic" aria-selected="false" tabindex="-1" data-i18n="gate"></button>
+                  <button id="mode-rtl" data-i18n-title="rtlHint" role="tab" aria-controls="schematic" aria-selected="true" data-i18n="rtl"></button>
+                  <button id="mode-gate" data-i18n-title="gateHint" role="tab" aria-controls="schematic" aria-selected="false" tabindex="-1" data-i18n="gate"></button>
                 </div>
               </div>
               <div id="scope-path"></div>
@@ -203,25 +203,48 @@
     <span id="source-language" hidden></span>
   </footer>
   <div id="signal-menu" class="signal-menu" role="menu" hidden></div>
-  <dialog id="settings-dialog">
-    <form method="dialog" id="settings-form">
-      <h2 data-i18n="synthAndLint"></h2>
-      <div class="dialog-grid">
-        <label><span data-i18n="languageStandard"></span><select id="standard"><option value="1800-2023">SystemVerilog 2023</option><option value="1800-2017">SystemVerilog 2017</option><option value="1364-2005">Verilog 2005</option></select></label>
-        <label><span data-i18n="topModule"></span><input id="top" data-i18n-placeholder="autoTop" pattern="[a-zA-Z0-9_$]+"></label>
+  <dialog id="settings-dialog" aria-labelledby="settings-title">
+    <form method="dialog" id="settings-form" autocomplete="off">
+      <h2 id="settings-title">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h4m4 0h10M3 12h10m4 0h4M3 18h6m4 0h8"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="11" cy="18" r="2"/></svg>
+        <span data-i18n="synthAndLint"></span>
+      </h2>
+      <div role="tablist" aria-labelledby="settings-title">
+        <button type="button" id="general-tab" role="tab" aria-controls="general-settings" aria-selected="true" data-i18n="generalSettings"></button>
+        <button type="button" id="inputs-tab" role="tab" aria-controls="input-settings" aria-selected="false" tabindex="-1" data-i18n="inputSettings"></button>
+        <button type="button" id="commands-tab" role="tab" aria-controls="command-settings" aria-selected="false" tabindex="-1" data-i18n="commandSettings"></button>
       </div>
-      <div class="check-grid">
-        <label><input id="hierarchy" type="checkbox" checked> <span data-i18n="preserveHierarchy"></span></label>
-        <label><input id="optimize" type="checkbox" checked> <span data-i18n="rtlOptimization"></span></label>
-        <label><input id="observe" type="checkbox" checked> <span data-i18n="preserveProbes"></span></label>
-        <label><input id="abc" type="checkbox"> <span data-i18n="abcMapping"></span></label>
-        <label><input id="live-lint" type="checkbox" checked> <span data-i18n="liveLint"></span></label>
+      <section id="general-settings" role="tabpanel" aria-labelledby="general-tab">
+        <div class="dialog-grid">
+          <label><span data-i18n="languageStandard"></span><select id="standard"><option value="1800-2023">SystemVerilog 2023</option><option value="1800-2017">SystemVerilog 2017</option><option value="1364-2005">Verilog 2005</option></select></label>
+          <label><span data-i18n="topModule"></span><input id="top" data-i18n-placeholder="autoTop" pattern="[a-zA-Z0-9_$]+" spellcheck="false"></label>
+        </div>
+        <div class="settings-flags">
+          <label><span data-i18n="preserveHierarchy"></span><input id="hierarchy" type="checkbox" role="switch" checked></label>
+          <label><span data-i18n="preserveProbes"></span><input id="observe" type="checkbox" role="switch" checked></label>
+          <label><span data-i18n="rtlOptimization"></span><input id="optimize" type="checkbox" role="switch" checked></label>
+          <label><span data-i18n="abcMapping"></span><input id="abc" type="checkbox" role="switch"></label>
+          <label><span data-i18n="liveLint"></span><input id="live-lint" type="checkbox" role="switch" checked></label>
+        </div>
+        <aside class="command-hint"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 5 7 7-7 7m9 0h7"/></svg><span id="option-hint" aria-live="polite"></span></aside>
+      </section>
+      <section id="input-settings" role="tabpanel" aria-labelledby="inputs-tab" hidden>
+        <div class="directory-heading">
+          <label for="includes" data-i18n-title="includesHint"><span data-i18n="includeDirs"></span> <code>-I</code></label>
+          <button type="button" id="add-include"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18V5h6l2 2h8v3 M3 19l3-9h16l-3 9z"/></svg><span data-i18n="browse"></span></button>
+        </div>
+        <textarea id="includes" rows="2" spellcheck="false" data-i18n-title="includesHint" data-i18n-placeholder="directoryPerLine"></textarea>
+        <label data-i18n-title="definesHint"><span data-i18n="macros"></span> <code>-D</code><textarea id="defines" rows="2" spellcheck="false" data-i18n-placeholder="macroExample"></textarea></label>
+        <label data-i18n-title="parametersHint"><span data-i18n="parameterOverrides"></span> <code>-G</code><textarea id="parameters" rows="2" spellcheck="false" data-i18n-placeholder="parameterExample"></textarea></label>
+      </section>
+      <section id="command-settings" role="tabpanel" aria-labelledby="commands-tab" hidden>
+        <label><span data-i18n="extraYosys"></span><textarea id="extra-commands" rows="10" spellcheck="false" aria-describedby="commands-hint" data-i18n-placeholder="extraYosysExample"></textarea></label>
+        <aside class="command-hint"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 5 7 7-7 7m9 0h7"/></svg><span id="commands-hint" data-i18n="commandsHint"></span></aside>
+      </section>
+      <div class="dialog-actions">
+        <button type="button" id="settings-cancel" data-i18n="cancel"></button>
+        <button type="submit" id="settings-save" class="primary" value="save" data-i18n="save"></button>
       </div>
-      <label><span data-i18n="includeDirs"></span> <button type="button" id="add-include" data-i18n="browse"></button><textarea id="includes" rows="2" data-i18n-placeholder="directoryPerLine"></textarea></label>
-      <label><span data-i18n="macros"></span><textarea id="defines" rows="2" data-i18n-placeholder="macroExample"></textarea></label>
-      <label><span data-i18n="parameterOverrides"></span><textarea id="parameters" rows="2" data-i18n-placeholder="parameterExample"></textarea></label>
-      <label data-i18n-title="extraYosysHint"><span data-i18n="extraYosys"></span><textarea id="extra-commands" rows="2" spellcheck="false" data-i18n-placeholder="extraYosysExample"></textarea></label>
-      <div class="dialog-actions"><button value="cancel" formnovalidate data-i18n="cancel"></button><button value="apply" class="primary" data-i18n="apply"></button></div>
     </form>
   </dialog>
   <dialog id="color-dialog"><form method="dialog">
