@@ -145,6 +145,7 @@ export class Schematic {
   private view = { width: 1, height: 1 };
   private layout?: Worker;
   private zoom = 1;
+  private fittedZoom = 1;
   private manualView = false;
   private shift = { x: 0, y: 0 };
   private lastValues: Logic[] = [];
@@ -163,7 +164,12 @@ export class Schematic {
   private portRadices = new Map<string, Radix>();
   private groups: { shape: SVGGElement; part: Part }[] = [];
 
-  constructor(private host: HTMLElement, private onPart: (part: Part, alternate: boolean) => void, private onWire: WireMenu) {
+  constructor(
+    private host: HTMLElement,
+    private onPart: (part: Part, alternate: boolean) => void,
+    private onWire: WireMenu,
+    private onZoom: (ratio?: number) => void,
+  ) {
     new ResizeObserver(() => this.resize()).observe(host);
     host.addEventListener('wheel', event => {
       if (!this.drawing || event.deltaY === 0) return;
@@ -229,6 +235,7 @@ export class Schematic {
     if (!keepDrawing) {
       this.host.replaceChildren(placeholder);
       this.drawing = undefined;
+      this.onZoom();
       this.wires = []; this.labels = []; this.groups = [];
       this.overlay = undefined; this.traces.clear();
     }
@@ -241,6 +248,8 @@ export class Schematic {
     const fail = (error: Message | string) => {
       done();
       this.layoutError = error;
+      this.drawing = undefined;
+      this.onZoom();
       this.host.replaceChildren(placeholder);
       this.refreshLanguage();
     };
@@ -592,6 +601,8 @@ export class Schematic {
     if (!this.drawing) return;
     this.manualView = false;
     this.zoom = Math.min(1.35, (this.host.clientWidth || 600) / this.view.width, (this.host.clientHeight || 400) / this.view.height);
+    this.fittedZoom = this.zoom;
+    this.onZoom(1);
     this.shift = { x: (this.host.clientWidth - this.view.width * this.zoom) / 2, y: (this.host.clientHeight - this.view.height * this.zoom) / 2 };
     this.resize();
   }
@@ -603,6 +614,7 @@ export class Schematic {
     const ratio = next / this.zoom;
     this.shift = { x: anchor.x - (anchor.x - this.shift.x) * ratio, y: anchor.y - (anchor.y - this.shift.y) * ratio };
     this.zoom = next;
+    this.onZoom(next / this.fittedZoom);
     this.resize();
   }
 

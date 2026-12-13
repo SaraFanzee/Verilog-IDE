@@ -159,7 +159,13 @@ let builtMode: BuildOptions['mode'] | undefined;
 const watchedSignals = () => [...watched].flatMap(id => probes.get(id) ?? design?.signals.find(signal => signal.id === id) ?? []);
 const radixFor = (signal: Signal): Radix => displayRadices.get(signal.id) ?? (signal.width === 1 ? 'bin' : 'hex');
 const viewEnd = () => Math.min(end, viewStart + viewSpan);
-const schematic = new Schematic(el('schematic'), handlePart, (signal, x, y, aliases) => signalMenu(signal, x, y, false, aliases));
+const schematic = new Schematic(el('schematic'), handlePart,
+  (signal, x, y, aliases) => signalMenu(signal, x, y, false, aliases),
+  ratio => {
+    for (const id of ['diagram-out', 'diagram-in', 'diagram-fit']) button(id).disabled = ratio === undefined;
+    el('diagram-scale').textContent = ratio === undefined ? '—' : ratio < .01 ? '<1%' : Math.round(ratio * 100) + '%';
+  },
+);
 const waveform = new Waveform(el('wave'), el('wave-scroll'), handleWave, zoomWave, openRadixMenu, signal => {
   setWatched(signal, false);
   renderInspector();
@@ -751,13 +757,16 @@ function renderInspector() {
 
 function showScope() {
   if (!design) return;
-  el('scope-path').replaceChildren(...scopes.map((id, index) => {
+  const path = el('scope-path');
+  path.replaceChildren(...scopes.map((id, index) => {
     const element = document.createElement(index === scopes.length - 1 ? 'span' : 'button');
     element.textContent = (JSON.parse(id) as string[]).at(-1)!;
     element.title = element.textContent;
     if (element instanceof HTMLButtonElement) element.onclick = () => { scopes = scopes.slice(0, index + 1); showScope(); };
+    else element.setAttribute('aria-current', 'location');
     return element;
   }));
+  path.scrollLeft = path.scrollWidth;
   const scope = design.scopes.find(item => item.id === scopes.at(-1))!;
   el('scope-name').textContent = el('scope-name').title = scope.label;
   const ids = new Set(scope.signalIds);
@@ -1045,17 +1054,6 @@ el<HTMLFormElement>('clock-form').onsubmit = event => {
   dialog('clock-dialog').close();
 };
 
-function renderPalette() {
-  const names = { '0': t('logicLow'), '1': t('logicHigh'), x: t('logicUnknown'), z: t('logicHighZ') };
-  const entries = Object.entries(palette) as [Logic, string][];
-  el('legend').replaceChildren(...entries.map(([state, color]) => {
-    const key = document.createElement('span');
-    const dot = document.createElement('i');
-    dot.className = 'legend-dot'; dot.style.backgroundColor = color;
-    key.append(dot, names[state]);
-    return key;
-  }));
-}
 const componentColors = [
   ['input', 'inputColor', '#5b8fb2', '#1b374d'], ['output', 'output', '#bb8b56', '#4a3220'],
   ['inout', 'inoutColor', '#5c9c90', '#203d38'], ['other', 'otherColor', '#445368', '#1c2633'],
@@ -1086,6 +1084,7 @@ componentControls.push(
   diagramColorControl('--diagram-background', () => t('canvasColor'), '#121820'),
 );
 function showPalette() {
+  const names = { '0': t('logicLow'), '1': t('logicHigh'), x: t('logicUnknown'), z: t('logicHighZ') };
   el('color-controls').replaceChildren(...(Object.keys(palette) as Logic[]).map(state => {
     const label = document.createElement('label');
     const control = document.createElement('input');
@@ -1093,9 +1092,9 @@ function showPalette() {
     control.oninput = () => {
       palette[state] = control.value;
       try { localStorage.setItem('verilog-palette', JSON.stringify(palette)); } catch { /* Session palette remains available. */ }
-      renderPalette(); draw();
+      draw();
     };
-    label.append(state.toUpperCase(), control);
+    label.append(names[state], control);
     return label;
   }));
   el('color-controls').append(...componentControls.map(control => control.label));
@@ -1271,7 +1270,6 @@ function renderLanguage() {
   el('signal-menu').hidden = true;
   renderTabs();
   renderInspector();
-  renderPalette();
   for (const control of componentControls) control.refresh();
   refreshCriticalPath();
   schematic.refreshLanguage();

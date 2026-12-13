@@ -122,24 +122,31 @@
         <div class="diagram-row">
           <section class="diagram-panel panel" data-i18n-aria-label="synthSchematic">
             <div class="panel-header">
-              <div class="diagram-heading">
-                <h2 data-i18n="schematic"></h2>
-                <div class="mode-tabs" role="tablist" data-i18n-aria-label="synthLevel">
-                  <button id="mode-rtl" data-i18n-title="rtlHint" role="tab" aria-controls="schematic" aria-selected="true" data-i18n="rtl"></button>
-                  <button id="mode-gate" data-i18n-title="gateHint" role="tab" aria-controls="schematic" aria-selected="false" tabindex="-1" data-i18n="gate"></button>
-                </div>
+              <div class="mode-tabs" role="tablist" data-i18n-aria-label="synthLevel">
+                <button id="mode-rtl" data-i18n-title="rtlHint" role="tab" aria-controls="schematic" aria-selected="true">RTL</button>
+                <button id="mode-gate" data-i18n-title="gateHint" role="tab" aria-controls="schematic" aria-selected="false" tabindex="-1" data-i18n="gateTab"></button>
               </div>
-              <div id="scope-path"></div>
+              <nav id="scope-path" data-i18n-aria-label="scopePath"></nav>
               <div class="diagram-actions">
-                <button id="critical-path" class="toggle-button" aria-pressed="false" disabled data-i18n="criticalPath"></button>
-                <button id="diagram-out" class="icon-button" data-i18n-title="diagramOut" data-i18n-aria-label="diagramOut"><svg class="button-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10"/></svg></button>
-                <button id="diagram-fit" class="fit-view" data-i18n-title="diagramFit" data-i18n-aria-label="diagramFit"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6V3h3 M10 3h3v3 M13 10v3h-3 M6 13H3v-3"/></svg></button>
-                <button id="diagram-in" class="icon-button" data-i18n-title="diagramIn" data-i18n-aria-label="diagramIn"><svg class="button-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M8 3v10"/></svg></button>
-                <button id="colors" class="palette-icon" data-i18n-title="colors" data-i18n-aria-label="colors"><img src="color-disc-icon.png" alt=""></button>
+                <button id="critical-path" aria-pressed="false" disabled data-i18n-title="criticalPath" data-i18n-aria-label="criticalPath">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/><path d="M9 18h9a3 3 0 0 0 0-6H6a3 3 0 0 1 0-6h9"/></svg>
+                  <span data-i18n="criticalPath"></span>
+                </button>
+                <button id="colors" data-i18n-title="colors" data-i18n-aria-label="colors" aria-haspopup="dialog">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22a10 10 0 1 1 10-10c0 3-2 5-5 5h-2a1.5 1.5 0 0 0-1.3 2.3A1.8 1.8 0 0 1 12 22Z"/><circle cx="6.5" cy="12" r=".7"/><circle cx="9" cy="7.5" r=".7"/><circle cx="14" cy="7" r=".7"/><circle cx="17.5" cy="11" r=".7"/></svg>
+                </button>
               </div>
             </div>
             <div id="schematic" role="tabpanel" aria-labelledby="mode-rtl"><div class="empty" data-i18n="emptySchematic"></div></div>
-            <div class="diagram-legend"><div id="legend" data-i18n-aria-label="logicColors"></div><output id="critical-delay" hidden></output></div>
+            <div class="diagram-footer">
+              <output id="critical-delay" hidden></output>
+              <div class="diagram-zoom" role="group" data-i18n-aria-label="diagramZoom">
+                <button id="diagram-out" disabled data-i18n-title="diagramOut" data-i18n-aria-label="diagramOut"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+                <output id="diagram-scale" data-i18n-aria-label="diagramZoom" data-i18n-title="zoomRelative">—</output>
+                <button id="diagram-in" disabled data-i18n-title="diagramIn" data-i18n-aria-label="diagramIn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg></button>
+                <button id="diagram-fit" disabled data-i18n-title="diagramFit" data-i18n-aria-label="diagramFit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V5a2 2 0 0 1 2-2h4 M15 3h4a2 2 0 0 1 2 2v4 M21 15v4a2 2 0 0 1-2 2h-4 M9 21H5a2 2 0 0 1-2-2v-4"/></svg></button>
+              </div>
+            </div>
           </section>
           <div class="splitter vertical" id="inspect-split" aria-hidden="true"></div>
           <aside class="inspector panel" data-i18n-aria-label="inspector">

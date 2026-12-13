@@ -184,14 +184,13 @@ app.whenReady().then(async () => {
   await click('editor-full');
   assert.equal(Menu.getApplicationMenu(), null);
   assert.deepEqual(await evaluate("[...document.querySelectorAll('.editor-panel .panel-header .file-actions button')].map(button => button.id)"), ['new', 'open', 'save']);
-  for (const prefix of ['diagram', 'wave']) {
-    const id = prefix + '-fit';
-    assert.deepEqual(await evaluate(`(() => {
-      const button = document.getElementById('${id}');
-      return [button.previousElementSibling.id, button.nextElementSibling.id, !!button.querySelector('svg path'), !!button.getAttribute('aria-label')];
-    })()`), [prefix + '-out', prefix + '-in', true, true]);
-  }
-  assert(await evaluate("document.querySelector('#colors img').naturalWidth > 0 && document.getElementById('colors').getAttribute('aria-label') === '配色'"));
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.diagram-zoom > *')].map(control => control.id)"),
+    ['diagram-out', 'diagram-scale', 'diagram-in', 'diagram-fit']);
+  assert(await evaluate("document.querySelector('#wave-out + #wave-fit + #wave-in') !== null"));
+  assert(await evaluate("['diagram-fit', 'wave-fit', 'colors'].every(id => { const b = document.getElementById(id); return b.querySelector('svg path') && b.getAttribute('aria-label'); })"));
+  assert(await evaluate("[...document.querySelectorAll('.diagram-zoom button')].every(b => b.disabled)"));
+  assert.equal(await value('diagram-scale'), '—');
+  assert.equal(await evaluate("document.getElementById('colors').getAttribute('aria-label')"), '配色');
   assert.equal(await evaluate("document.querySelector('.appbar').getBoundingClientRect().height"), 44);
   if (process.platform === 'win32') {
     await wait("navigator.windowControlsOverlay?.visible", 'native window controls are visible');
@@ -404,6 +403,13 @@ app.whenReady().then(async () => {
   assert(await evaluate("Math.abs(document.querySelector('.editor-panel').clientWidth / document.getElementById('workspace').clientWidth - .25) < .01"));
   assert.equal(await value('scope-name'), 'counter');
   assert.equal(await value('build-level'), 'RTL行为级');
+  assert.equal(await value('mode-rtl'), 'RTL');
+  assert.equal(await value('diagram-scale'), '100%');
+  await click('diagram-in');
+  assert.equal(await value('diagram-scale'), '125%');
+  await click('diagram-out');
+  assert.equal(await value('diagram-scale'), '100%');
+  assert(await evaluate("document.querySelector('#critical-delay').hidden && !!document.querySelector('.diagram-actions #critical-path + #colors')"));
   assert.equal(await value('simulation-label'), '已暂停');
   assert.equal(await value('simulation-time'), await value('time-readout'));
   assert(await evaluate("!document.getElementById('active-file').hasAttribute('data-dirty')"));
@@ -518,7 +524,7 @@ app.whenReady().then(async () => {
   assert(await evaluate(headersFit), 'editor buttons and centered module name at minimum window width');
   assert(await evaluate(sameRow));
   const clippedButtons = `(() => {
-    const controls = [...document.querySelectorAll('.panel-header button, .transport button, .part-actions button, .diagnostic-bar button')]
+    const controls = [...document.querySelectorAll('.panel-header button, .diagram-zoom button, .transport button, .part-actions button, .diagnostic-bar button')]
       .filter(button => button.getClientRects().length);
     const outside = (inner, outer) => inner.left < outer.left - 1 || inner.right > outer.right + 1
       || inner.top < outer.top - 1 || inner.bottom > outer.bottom + 1;
@@ -598,6 +604,8 @@ app.whenReady().then(async () => {
   await click('rewind');
   await click('colors');
   assert.equal(await evaluate("document.querySelectorAll('#color-controls input').length"), 15);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('#color-controls label')].slice(0,4).map(l=>l.textContent)"),
+    ['0 · 低电平', '1 · 高电平', 'X · 不确定', 'Z · 高阻']);
   assert(await evaluate(`(() => {
     const controls = [...document.querySelectorAll('#color-controls label')];
     const input = controls.find(label => label.textContent === '输入（含时钟）填充').querySelector('input');
@@ -701,6 +709,12 @@ app.whenReady().then(async () => {
   })()`), 'component count is the sum of instances');
   await click('critical-path');
   assert.equal(await evaluate("document.getElementById('critical-path').getAttribute('aria-pressed')"), 'true');
+  assert(await evaluate(`(() => {
+    const bounds = id => document.querySelector(id).getBoundingClientRect();
+    const delay = bounds('#critical-delay'), zoom = bounds('.diagram-zoom'), canvas = bounds('#schematic');
+    return delay.width > 0 && delay.top >= canvas.bottom && delay.left < canvas.left + 15
+      && delay.right < zoom.left && zoom.right >= canvas.right - 10 && zoom.top >= canvas.bottom;
+  })()`), 'critical delay and zoom controls occupy opposite ends below the drawing');
   const timing = await value('critical-delay');
   assert.match(timing, /[1-9]\d* (ps|ns)/);
   assert(await evaluate("document.querySelectorAll('.critical-wires path').length >= 2 && document.querySelectorAll('.critical-part').length >= 2"));
@@ -724,7 +738,9 @@ app.whenReady().then(async () => {
   assert(reducedStrokes.busWidth < 1 && reducedStrokes.busWidth < fittedStrokes.busWidth);
   assert.equal(reducedStrokes.busPins, fittedStrokes.busPins);
   assert.deepEqual(reducedStrokes.strokes, fittedStrokes.strokes);
+  assert.equal(await value('diagram-scale'), '11%');
   await click('diagram-fit');
+  assert.equal(await value('diagram-scale'), '100%');
   await click('colors');
   assert(await evaluate(`(() => {
     const controls = [...document.querySelectorAll('#color-controls label')];
@@ -789,11 +805,14 @@ app.whenReady().then(async () => {
   const width = Number((await evaluate(viewport)).split(' ')[2]);
   await evaluate("document.getElementById('schematic').dispatchEvent(new WheelEvent('wheel',{deltaY:-100,clientX:500,clientY:400,cancelable:true}))");
   assert(Number((await evaluate(viewport)).split(' ')[2]) < width);
+  assert.equal(await value('diagram-scale'), '115%');
   const pan = await evaluate(viewport);
   webContents.sendInputEvent({ type: 'mouseDown', x: 520, y: 270, button: 'left', clickCount: 1 });
   webContents.sendInputEvent({ type: 'mouseMove', x: 560, y: 300, modifiers: ['leftButtonDown'] });
   webContents.sendInputEvent({ type: 'mouseUp', x: 560, y: 300, button: 'left', clickCount: 1 });
   await wait(`${viewport} !== ${JSON.stringify(pan)}`, 'left-button panning');
+  assert.equal(await value('diagram-scale'), '115%');
+  console.log('OK schematic header and footer, relative zoom, mouse wheel, panning, fit and palette');
   await mkdir('.test-output', { recursive: true });
   await writeFile('.test-output/workbench.png', (await webContents.capturePage()).toPNG());
   await click('editor-hide');
