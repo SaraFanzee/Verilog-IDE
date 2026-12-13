@@ -11,13 +11,43 @@ export interface Change<T> { time: number; value: T }
 interface Event { cell: number; values: Record<string, Vector>; token: number }
 interface Snapshot {
   values: Logic[];
-  drivers: Map<number, Logic>[];
+  drivers: (Logic | Map<number, Logic>)[];
   memory: CellMemory[];
   pending: Map<number, Event[]>;
   requested: string[];
   tokens: number[];
 }
-const allX = (width: number): Vector => Array<Logic>(width).fill('x');
+
+// Single-driver bits only need the pending logic level. Keep it separate from
+// values so every zero-delay cell in a batch reads the same settled signals.
+function driveBit(state: Snapshot, bit: number, driver: number, value: Logic) {
+  const current = state.drivers[bit];
+  if (typeof current === 'string') {
+    if (current === value) return false;
+    state.drivers[bit] = value;
+  } else {
+    if (current.get(driver) === value) return false;
+    current.set(driver, value);
+  }
+  return true;
+}
+
+// Cell models replace output vectors. Deposits also copy Q before writing,
+// so snapshots may share the vectors and the corresponding immutable events.
+function copyState(state: Snapshot): Snapshot {
+  const pending = new Map<number, Event[]>();
+  for (const [time, events] of state.pending) pending.set(time, events.slice());
+  return {
+    values: state.values.slice(),
+    drivers: state.drivers.map(d => typeof d === 'string' ? d : new Map(d)),
+    // All sequential cells have initialized their state by the end of tick 0.
+    // Combinational cells never write to their empty memory objects.
+    memory: state.memory.map(m => m.state ? { ...m } : m),
+    requested: state.requested.slice(),
+    tokens: state.tokens.slice(),
+    pending,
+  };
+}
 
 function upperBound<T>(changes: Change<T>[], time: number) {
   let low = 0;
@@ -35,12 +65,15 @@ export class Simulation {
   private readonly storage = new Map<number, {cell: number; lane: number}>();
   private readonly traces: Change<Logic>[][];
   private readonly inputs: Signal[];
+  private readonly sharedBits: number[] = [];
   private readonly clocks: number[] = [];
   private inputsAtTime?: Map<number, number[]>;
   private readonly timeline = new Map<string, Change<Vector>[]>();
   private readonly clockPeriods = new Map<string, number>();
   private delays: Record<string, number> = {};
+  private readonly defaults = new Map<string, number>();
   private readonly checkpoints = new Map<number, Snapshot>();
+  private unchangedSnapshot?: Snapshot;
   private readonly dependents: number[][];
   private readonly models: ReturnType<typeof makeCell>[];
   private state: Snapshot;
@@ -49,10 +82,20 @@ export class Simulation {
   constructor(readonly design: Design, public timing: Timing) {
     this.traces = Array.from({ length: design.bitCount }, () => []);
     this.inputs = design.signals.filter(signal => signal.editable);
-    this.inputs.forEach((signal, index) => { if (signal.clock) this.clocks.push(index); });
+    const counts = new Uint8Array(design.bitCount);
+    const countDriver = (bit: Bit) => {
+      if (typeof bit !== 'number' || counts[bit] >= 2) return;
+      if (++counts[bit] === 2) this.sharedBits.push(bit);
+    };
+    this.inputs.forEach((signal, index) => {
+      if (signal.clock) this.clocks.push(index);
+      signal.bits!.forEach(countDriver);
+    });
+    for (const { bit } of design.constants) countDriver(bit);
     this.models = design.cells.map(makeCell);
     this.dependents = Array.from({ length: design.bitCount }, () => []);
     for (const [index, cell] of design.cells.entries()) {
+      for (const pin of cell.pins) if (pin.direction === 'output') pin.bits.forEach(countDriver);
       if (design.memories?.length) cell.pins.find(p => p.name === 'Q')?.bits.forEach((bit, lane) => {
         if (typeof bit === 'number') this.storage.set(bit, { cell: index, lane });
       });
@@ -66,15 +109,16 @@ export class Simulation {
     const { cells, bitCount } = this.design;
     const state: Snapshot = {
       values: Array<Logic>(bitCount).fill('z'),
-      drivers: Array.from({ length: bitCount }, () => new Map()),
+      drivers: Array<Logic>(bitCount).fill('z'),
       memory: cells.map(cell => {
         const output = cell.pins.find(pin => pin.name === 'Q' && pin.direction === 'output');
         return output ? { state: output.bits.map(bit => typeof bit === 'number' ? this.design.initial.get(bit) ?? 'x' : bit) } : {};
       }),
       pending: new Map(), requested: cells.map(() => ''), tokens: cells.map(() => 0),
     };
+    for (const bit of this.sharedBits) state.drivers[bit] = new Map();
     const seed = (bit: Bit, driver: number, value: Logic) => {
-      if (typeof bit === 'number') state.drivers[bit].set(driver, value);
+      if (typeof bit === 'number') driveBit(state, bit, driver, value);
     };
     for (const [index, { bit, value }] of this.design.constants.entries()) seed(bit, -1 - this.inputs.length - index, value);
     for (const [index, cell] of cells.entries()) for (const pin of cell.pins) if (pin.direction === 'output') {
@@ -107,7 +151,13 @@ export class Simulation {
     this.invalidate(0);
   }
 
-  delay(type: string) { return this.delays[type] ?? defaultDelay(type); }
+  delay(type: string) {
+    const known = this.delays[type] ?? this.defaults.get(type);
+    if (known !== undefined) return known;
+    const delay = defaultDelay(type);
+    this.defaults.set(type, delay);
+    return delay;
+  }
 
   reuseInputs(previous: Simulation) {
     this.inputsAtTime = undefined;
@@ -125,9 +175,8 @@ export class Simulation {
 
   private inputAt(signal: Signal, time: number): Vector {
     if (signal.clock) return [Math.floor(time / ((this.clockPeriods.get(signal.id) ?? this.timing.period) / 2)) % 2 ? '1' : '0'];
-    const initial = signal.direction === 'inout' ? Array<Logic>(signal.width).fill('z') : allX(signal.width).fill('0');
     const changes = this.timeline.get(signal.id);
-    return changes?.[upperBound(changes, time) - 1]?.value ?? initial;
+    return changes?.[upperBound(changes, time) - 1]?.value ?? Array<Logic>(signal.width).fill(signal.direction === 'inout' ? 'z' : '0');
   }
 
   edit(id: string, time: number, value: Vector, duration: Duration) {
@@ -168,7 +217,8 @@ export class Simulation {
     let checkpoint = -1;
     for (const time of this.checkpoints.keys()) if (time < start && time > checkpoint) checkpoint = time;
     const saved = this.checkpoints.get(checkpoint);
-    this.state = saved ? structuredClone(saved) : this.initialState();
+    this.state = saved ? copyState(saved) : this.initialState();
+    this.unchangedSnapshot = saved;
     for (const time of this.checkpoints.keys()) if (time > checkpoint) this.checkpoints.delete(time);
     for (const trace of this.traces) trace.length = upperBound(trace, start - 1);
     for (let time = checkpoint + 1; time < start; time++) this.tick(time, false);
@@ -183,11 +233,22 @@ export class Simulation {
       this.tick(time);
       this.computed = time;
       if ((time + 1) % checkpointInterval === 0) {
-        this.checkpoints.set(time, structuredClone(this.state));
+        // Several checkpoint boundaries can pass with no circuit activity.
+        this.unchangedSnapshot ??= copyState(this.state);
+        this.checkpoints.set(time, this.unchangedSnapshot);
         if (this.checkpoints.size > capacity) this.checkpoints.delete(this.checkpoints.keys().next().value!);
       }
     }
     return this.computed;
+  }
+
+  private clockEdgeAt(time: number) {
+    for (const index of this.clocks) {
+      const half = (this.clockPeriods.get(this.inputs[index].id) ?? this.timing.period) / 2;
+      // Nonintegral periods use inputAt's original sampled-clock semantics.
+      if (!Number.isSafeInteger(half) || half <= 0 || time % half === 0) return true;
+    }
+    return false;
   }
 
   private tick(time: number, record = true) {
@@ -212,7 +273,8 @@ export class Simulation {
     const updates = this.inputsAtTime.get(time);
     const due = this.state.pending.get(time);
     let edits = this.deposits.get(time);
-    if (!refreshInputs && !updates && !this.clocks.length && !due && !edits) return;
+    if (!refreshInputs && !updates && !due && !edits && !this.clockEdgeAt(time)) return;
+    this.unchangedSnapshot = undefined;
     const state = this.state;
     const changed = new Set<number>();
     const dirty = new Set<number>();
@@ -220,10 +282,7 @@ export class Simulation {
     const readBit = (bit: Bit) => typeof bit === 'number' ? state.values[bit] : bit;
     const drive = (bits: Bit[], values: Vector, driver: number) => bits.forEach((bit, i) => {
       if (typeof bit !== 'number') return;
-      const next = values[i] ?? 'x';
-      if (state.drivers[bit].get(driver) === next) return;
-      state.drivers[bit].set(driver, next);
-      touched.add(bit);
+      if (driveBit(state, bit, driver, values[i] ?? 'x')) touched.add(bit);
     });
     const settle = () => {
       for (const bit of touched) {
@@ -271,8 +330,11 @@ export class Simulation {
           const memory = this.design.memories!.find(m => m.id === edit.id)!;
           memory.words[edit.index]!.forEach((bit, i) => {
             const {cell, lane} = this.storage.get(bit as number)!;
+            if (!written.has(cell)) {
+              state.memory[cell].state = state.memory[cell].state!.slice();
+              written.add(cell);
+            }
             state.memory[cell].state![lane] = edit.value[i];
-            written.add(cell);
           });
         }
         for (const cell of written) {
@@ -362,7 +424,8 @@ export class Simulation {
   }
 }
 
-function resolveDrivers(drivers: Map<number, Logic>): Logic {
+function resolveDrivers(drivers: Logic | Map<number, Logic>): Logic {
+  if (typeof drivers === 'string') return drivers;
   let value: Logic = 'z';
   for (const driver of drivers.values()) {
     if (driver === 'z') continue;

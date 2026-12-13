@@ -10,11 +10,12 @@ const logic = (bit?: Logic): Logic => bit === '0' || bit === '1' ? bit : 'x';
 const inv = (bit: Logic): Logic => bit === '0' ? '1' : bit === '1' ? '0' : 'x';
 const and = (a: Logic, b: Logic): Logic => a === '0' || b === '0' ? '0' : a === '1' && b === '1' ? '1' : 'x';
 const or = (a: Logic, b: Logic): Logic => a === '1' || b === '1' ? '1' : a === '0' && b === '0' ? '0' : 'x';
-const xor = (a: Logic, b: Logic): Logic => [a, b].some(bit => logic(bit) === 'x') ? 'x' : a === b ? '0' : '1';
+const xor = (a: Logic, b: Logic): Logic => logic(a) === 'x' || logic(b) === 'x' ? 'x' : a === b ? '0' : '1';
 const truth = (a: Vector): Logic => a.reduce(or, '0');
 const choose = (a: Logic, b: Logic, s: Logic): Logic => s === '0' ? a : s === '1' ? b : a === b ? a : 'x';
 const mux = (a: Vector, b: Vector, s: Logic) => a.map((bit, index) => choose(bit, b[index] ?? 'x', s));
-const extend = (bits: Vector, width: number, signed = false) => Array.from({ length: width }, (_, index) => bits[index] ?? (signed ? bits.at(-1) ?? '0' : '0'));
+const extend = (bits: Vector, width: number, signed = false) =>
+  bits.length === width ? bits : Array.from({ length: width }, (_, index) => bits[index] ?? (signed ? bits.at(-1) ?? '0' : '0'));
 const fromBig = (value: bigint, width: number): Vector =>
   [...BigInt.asUintN(width, value).toString(2).padStart(width, '0')].reverse() as Vector;
 function toBig(bits: Vector, signed: boolean) {

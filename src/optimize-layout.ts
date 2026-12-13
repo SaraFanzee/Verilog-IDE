@@ -70,14 +70,14 @@ class Obstacles {
 
 // First try a direct connection, then both one-elbow paths, then doglegs
 // using existing tracks. Detours are kept when a shorter path is obstructed.
-function* shortcuts(path: Point[]): Generator<Point[]> {
+function* shortcuts(path: Point[], doglegs = true): Generator<Point[]> {
   const a = path[0], b = path.at(-1)!;
   if (a.x === b.x || a.y === b.y) yield [a, b];
   else {
     yield [a, { x: a.x, y: b.y }, b];
     yield [a, { x: b.x, y: a.y }, b];
   }
-  if (path.length <= 3) return;
+  if (!doglegs || path.length <= 3) return;
   for (const axis of ['x', 'y'] as const) {
     const other = axis === 'x' ? 'y' : 'x';
     if (a[other] === b[other]) continue;
@@ -102,7 +102,9 @@ function optimizePath(path: Point[], spans: Extent[], obstacles: Obstacles) {
       const removed = spans.slice(first, last);
       removed.forEach(s => obstacles.remove(s));
       let replacement: Point[] | undefined;
-      const candidates = Array.from(shortcuts(old), points => ({ points, length: pathLength(points) }))
+      // A two-bend path at Manhattan distance cannot improve with two bends.
+      const doglegs = old.length > 4 || length > distance(start, end);
+      const candidates = Array.from(shortcuts(old, doglegs), points => ({ points, length: pathLength(points) }))
         .filter(c => c.length <= length && (c.points.length < old.length || c.length < length))
         .sort((a, b) => a.points.length - b.points.length || a.length - b.length);
       for (const { points: candidate } of candidates) {
@@ -239,6 +241,7 @@ function optimizeRound(layout: Layout) {
   let changes = 0;
   for (const { path, spans } of branches) changes += optimizePath(path, spans, obstacles);
   const joints = layout.routes.map(({ joints }, index) => {
+    if (!joints.length) return joints;
     const incident = new Map<string, Branch[]>();
     for (const branch of nets[index]) for (const end of [branch.path[0], branch.path.at(-1)!]) {
       const id = pointKey(end);
@@ -282,13 +285,24 @@ interface Pin { part: number; at: Terminal }
 const externalKinds = new Set(['input', 'output', 'clock', 'inout']);
 const rectangle = (box: Box) => bounds(box, { x: box.x + box.width, y: box.y + box.height });
 
-function measureRoutes(routes: Route[]) {
-  const paths = routes.map(routePaths);
-  const tracks = paths.flatMap((net, index) => net.flatMap(path => spansFor(path).map(span => ({ span, index }))));
+function measureNet(route: Route, index: number) {
+  const paths = routePaths(route);
+  const tracks = paths.flatMap(path => spansFor(path).map(span => ({ span, index })));
   const horizontal = tracks.filter(({ span }) => span.top === span.bottom);
   const vertical = tracks.filter(({ span }) => span.left === span.right);
+  const score = paths.reduce((total, path) => total + pathLength(path) + 5 * (path.length - 2), 0);
+  return { route, paths, horizontal, vertical, score };
+}
+
+function measureRoutes(routes: Route[], previous?: ReturnType<typeof measureNet>[]) {
+  // Local trials replace only the rerouted nets. Preserve track order when
+  // rescoring crossings so that ties in the next trial are resolved as before.
+  const nets = routes.map((route, index) =>
+    previous?.[index]?.route === route ? previous[index] : measureNet(route, index));
+  const horizontal = nets.flatMap(net => net.horizontal);
+  const vertical = nets.flatMap(net => net.vertical);
   const crossings = new Map<number, Set<number>>();
-  let score = paths.flat().reduce((total, path) => total + pathLength(path) + 5 * (path.length - 2), 0);
+  let score = nets.reduce((sum, net) => sum + net.score, 0);
   for (const h of horizontal) for (const v of vertical) {
     if (h.index === v.index || h.span.left >= v.span.left || h.span.right <= v.span.left
       || v.span.top >= h.span.top || v.span.bottom <= h.span.top) continue;
@@ -298,7 +312,7 @@ function measureRoutes(routes: Route[]) {
       crossings.get(a)!.add(b);
     }
   }
-  return { paths, crossings, score };
+  return { nets, paths: nets.map(net => net.paths), crossings, score };
 }
 
 function roomFor(box: Box, part: number, layout: Layout) {
@@ -332,7 +346,7 @@ export function refineLayout(initial: Layout, groups: Pin[][], kinds: string[], 
     } catch {
       return false;
     }
-    const candidate = measureRoutes(routes);
+    const candidate = measureRoutes(routes, quality.nets);
     if (candidate.score >= quality.score) return false;
     quality = candidate;
     layout = { ...layout, boxes, routes };

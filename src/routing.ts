@@ -147,28 +147,31 @@ export function routeNets(width: number, height: number, boxes: Box[], nets: Ter
   const key = ({ x, y }: Point) => y * stride + x;
   const point = (key: number) => ({ x: key % stride, y: Math.floor(key / stride) });
   const offsets = [1, stride, -1, -stride];
-  const occupied = new Map<number, number>();
-  const blocked = new Set<number>();
+  const sparse = new Map<number, number>();
   const reservations = new Map<number, number>();
   // Cache obstacle, reservation and direction flags for the inner search loop.
   // Large canvases retain sparse lookups.
   const area = stride * (height + 1);
   const grid = area > 0 && area <= 1_000_000 && Number.isInteger(area) ? new Uint8Array(area) : undefined;
-  const obstacle = 16, reservedPin = 32;
+  const wire = 15, obstacle = 16, reservedPin = 32;
+  const flagsAt = (at: number) => grid?.[at] ?? sparse.get(at) ?? 0;
+  const mark = (at: number, flags: number) => {
+    if (grid?.[at] !== undefined) grid[at] |= flags;
+    else sparse.set(at, (sparse.get(at) ?? 0) | flags);
+  };
   let searches = 0;
   const checkTime = () => {
     if ((++searches & 511) === 0 && performance.now() > deadline) throw new LocalizedError(message('routingTimeout'));
   };
   for (const box of boxes) {
     for (let y = box.y; y <= box.y + box.height; y++) {
-      for (let x = box.x; x <= box.x + box.width; x++) blocked.add(y * stride + x);
+      for (let x = box.x; x <= box.x + box.width; x++) mark(y * stride + x, obstacle);
     }
   }
   if (reroute) {
     const selected = new Set(reroute.order);
     reroute.routes.forEach((route, index) => {
       if (selected.has(index)) return;
-      const mark = (at: number, mask: number) => occupied.set(at, (occupied.get(at) ?? 0) | mask);
       for (const [a, b] of route.segments) {
         const direction = a.x === b.x ? (a.y < b.y ? 1 : 3) : (a.x < b.x ? 0 : 2);
         const step = offsets[direction];
@@ -187,18 +190,13 @@ export function routeNets(width: number, height: number, boxes: Box[], nets: Ter
     const anchor = key(terminal.point);
     const start = anchor + offsets[direction];
     reservations.set(start, index);
+    mark(start, reservedPin);
     return { anchor, start, direction };
   }));
 
-  if (grid) {
-    for (const at of blocked) grid[at] = obstacle;
-    for (const at of reservations.keys()) grid[at] |= reservedPin;
-    for (const [at, mask] of occupied) grid[at] |= mask;
-  }
-
   function route(terminals: typeof starts[number], index: number): Route {
     if (reroute && terminals.length > 1 && terminals.some(({ start }) =>
-      blocked.has(start) || occupied.has(start) || reservations.get(start) !== index)) {
+      flagsAt(start) & (obstacle | wire) || reservations.get(start) !== index)) {
       throw new LocalizedError(message('pinClearance'));
     }
     const tree = new Map<number, number>();
@@ -212,20 +210,6 @@ export function routeNets(width: number, height: number, boxes: Box[], nets: Ter
       put(to, directions[(direction + 2) % 4]);
     };
     const distance = (a: Point, b: Point) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
-    function nearest(start: number, previous?: { result?: Point; best: number }) {
-      const origin = point(start);
-      let result = previous?.result;
-      let best = previous?.best ?? Infinity;
-      for (const value of added) {
-        if (blocked.has(value) || occupied.has(value)) continue;
-        const at = point(value);
-        const length = distance(origin, at);
-        if (length >= best) continue;
-        result = at;
-        best = length;
-      }
-      return { result, best };
-    }
     function connect(start: number, direction: number, target: Point) {
       const estimate = (at: Point) => distance(at, target);
       const origin = start * 4 + direction;
@@ -237,7 +221,7 @@ export function routeNets(width: number, height: number, boxes: Box[], nets: Ter
         if (visited.get(next.id) !== next.cost) continue;
         const at = Math.floor(next.id / 4);
         const arrival = next.id % 4;
-        const foreign = grid?.[at] !== undefined ? grid[at] & 15 : occupied.get(at) ?? 0;
+        const foreign = flagsAt(at) & wire;
         if (!foreign && tree.has(at)) {
           for (let current = next; current.previous; current = current.previous) {
             link(Math.floor(current.previous.id / 4), Math.floor(current.id / 4), current.id % 4);
@@ -250,13 +234,10 @@ export function routeNets(width: number, height: number, boxes: Box[], nets: Ter
           if ((step === 0 && x >= width - 1) || (step === 1 && y >= height - 1)
             || (step === 2 && x <= 1) || (step === 3 && y <= 1)) continue;
           const target = at + offsets[step];
-          const flags = grid?.[target];
-          if (flags === undefined ? blocked.has(target) : flags & obstacle) continue;
-          if (flags === undefined || flags & reservedPin) {
-            const reserved = reservations.get(target);
-            if (reserved !== undefined && (reserved !== index || !tree.has(target))) continue;
-          }
-          const mask = flags === undefined ? occupied.get(target) ?? 0 : flags & 15;
+          const flags = flagsAt(target);
+          if (flags & obstacle) continue;
+          if ((flags & reservedPin) && (reservations.get(target) !== index || !tree.has(target))) continue;
+          const mask = flags & wire;
           if (mask && mask !== (step % 2 === 0 ? vertical : horizontal)) continue;
           if (mask && tree.has(target)) continue;
           const state = target * 4 + step;
@@ -272,31 +253,40 @@ export function routeNets(width: number, height: number, boxes: Box[], nets: Ter
     if (terminals.length < 2) return { segments: [], joints: [] };
     const [first, ...rest] = terminals;
     link(first.anchor, first.start, first.direction);
-    const pending = new Set(rest);
-    const estimates = new Map<number, ReturnType<typeof nearest>>();
-    while (pending.size) {
-      let connected = false;
-      const candidates = [...pending].map(terminal => {
-        const estimate = nearest(terminal.start, estimates.get(terminal.start));
-        estimates.set(terminal.start, estimate);
-        return { ...estimate, terminal };
-      }).sort((a, b) => a.best - b.best);
-      added.length = 0;
-      for (const { terminal, result } of candidates) {
-        if (!result || !connect(terminal.start, terminal.direction, result)) continue;
-        link(terminal.anchor, terminal.start, terminal.direction);
-        pending.delete(terminal);
-        connected = true;
-        break;
+    const pending = rest.map(terminal => ({
+      terminal, origin: point(terminal.start), best: Infinity, result: undefined as Point | undefined,
+    }));
+    while (pending.length) {
+      // Only the newly added tree points can improve a candidate's distance.
+      // Equal distances keep the earlier point and terminal in insertion order.
+      let nearest = pending[0];
+      for (const value of added) {
+        if (flagsAt(value) & (obstacle | wire)) continue;
+        const at = point(value);
+        for (const candidate of pending) {
+          const length = distance(candidate.origin, at);
+          if (length >= candidate.best) continue;
+          candidate.result = at;
+          candidate.best = length;
+        }
       }
+      added.length = 0;
+      for (const candidate of pending) if (candidate.best < nearest.best) nearest = candidate;
+      const tryConnect = ({ terminal, result }: typeof nearest) =>
+        result && connect(terminal.start, terminal.direction, result);
+      // Most searches succeed on the nearest terminal. Sort only on failure.
+      const connected = tryConnect(nearest) ? nearest : pending.filter(c => c !== nearest)
+        .sort((a, b) => a.best - b.best).find(tryConnect);
       if (!connected) throw new LocalizedError(message('routingChannels'));
+      const { terminal } = connected;
+      link(terminal.anchor, terminal.start, terminal.direction);
+      pending.splice(pending.indexOf(connected), 1);
     }
 
     const segments: Route['segments'] = [];
     const joints: Point[] = [];
     for (const [at, mask] of tree) {
-      occupied.set(at, (occupied.get(at) ?? 0) | mask);
-      if (grid) grid[at] |= mask;
+      mark(at, mask);
       if (directions.filter(direction => mask & direction).length >= 3) joints.push(point(at));
       for (const [direction, group] of [[0, horizontal], [1, vertical]] as const) {
         if (!(mask & directions[direction]) || mask === group) continue;

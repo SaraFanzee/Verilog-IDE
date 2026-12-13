@@ -58,8 +58,15 @@ function calculate() {
     const target = Math.max(request.view.cursor, request.view.end);
     // Resolve the cursor first so the schematic can respond while the preview fills.
     const limit = Math.min(256, Math.max(1, Math.floor(80_000 / Math.max(1, simulation.design.bitCount))));
-    if (simulation.computed < request.view.cursor) simulation.advance(request.view.cursor, limit);
-    else if (simulation.computed < target) simulation.advance(target, limit);
+    // Coalesce cheap batches rather than waiting for a separate timer per
+    // batch. Still yield on a new request's first frame and at the cursor.
+    const goal = simulation.computed < request.view.cursor ? request.view.cursor : target;
+    const deadline = performance.now() + 8;
+    while (simulation.computed < goal) {
+      const before = simulation.computed;
+      simulation.advance(goal, limit);
+      if (simulation.computed === before || postedVersion !== request.version || performance.now() >= deadline) break;
+    }
     const cursorReady = simulation.computed >= request.view.cursor;
     if (postedVersion !== request.version || (cursorReady && !postedCursor) || simulation.computed >= target || performance.now() - lastPost > 110) {
       worker.postMessage(frame(request));

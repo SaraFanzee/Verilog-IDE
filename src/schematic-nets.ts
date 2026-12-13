@@ -114,8 +114,8 @@ function sourceLanes(scope: Scope, signals: Signal[]) {
     if (typeof bit === 'number' && !lanes.has(bit)) lanes.set(bit, { bus, index });
   });
   // Prefer input names over aliases created by assignments to output ports.
-  for (const s of [...signals].sort((a, b) => Number(b.direction === 'input') - Number(a.direction === 'input'))) {
-    add({ ...s, name: title(s) }, signalBits(s));
+  for (const input of [true, false]) for (const s of signals) {
+    if ((s.direction === 'input') === input) add({ ...s, name: title(s) }, signalBits(s));
   }
   for (const direction of ['output', 'inout', 'input']) for (const part of scope.parts) for (const pin of part.pins) {
     if (pin.direction === direction) add({ name: portName(part, pin), width: pin.bits.length }, pinBits(pin));
@@ -123,11 +123,35 @@ function sourceLanes(scope: Scope, signals: Signal[]) {
   return lanes;
 }
 
-function alias(signal: Signal, bits: Bit[]) {
+function lanePositions(bits: Bit[]) {
+  const positions = new Map<Bit, number[]>();
+  bits.forEach((bit, i) => {
+    const list = positions.get(bit);
+    if (list) list.push(i);
+    else positions.set(bit, [i]);
+  });
+  return positions;
+}
+
+type LaneIndex = Map<Signal, Map<Bit, number[]>>;
+
+function alias(signal: Signal, bits: Bit[], members: Set<Bit>, lanes: LaneIndex) {
   const local = signalBits(signal)!;
   if (local.length === bits.length && local.every((bit, index) => bit === bits[index])) return title(signal);
-  const members = new Set(bits);
-  const indices = local.flatMap((bit, i) => members.has(bit) ? [i] : []).reverse();
+  const indices: number[] = [];
+  // Scan short declarations directly. For narrow slices of a wider bus,
+  // share one index across all slices of the same declaration.
+  if (local.length <= 4 * bits.length) {
+    for (let i = local.length - 1; i >= 0; i--) if (members.has(local[i])) indices.push(i);
+  } else {
+    let positions = lanes.get(signal);
+    if (!positions) {
+      positions = lanePositions(local);
+      lanes.set(signal, positions);
+    }
+    for (const bit of bits) for (const index of positions.get(bit) ?? []) indices.push(index);
+    indices.sort((a, b) => b - a);
+  }
   const numbers = indices.map(index => (signal.offset ?? 0) + (signal.upto ? signal.width - 1 - index : index));
   if (numbers.length === 1 && signal.width === 1) return title(signal);
   const range = indices.every((index, i) => !i || index === indices[i - 1] - 1);
@@ -164,19 +188,21 @@ export function netsForScope(scope: Scope, signals: Signal[]): WireNet[] {
     if (!groups.has(key)) groups.set(key, { endpoints, bits: [] });
     groups.get(key)!.bits.push(bit);
   }
+  const lanes: LaneIndex = new Map();
   return [...groups.values()].map(({ endpoints, bits }) => {
     const names = [...new Set(bits.flatMap(bit => namesByBit.get(bit) ?? []))];
     const members = new Set<Bit>(bits);
     const exact = names.find(signal => {
       const local = signalBits(signal)!;
-      return local.length === bits.length && new Set(local).size === bits.length && local.every(bit => members.has(bit));
+      return local.length === bits.length && (local.every((bit, i) => bit === bits[i])
+        || new Set(local).size === bits.length && local.every(bit => members.has(bit)));
     });
     const localBits = exact ? signalBits(exact)! : bits;
-    const aliases = names.map(signal => ({ label: alias(signal, localBits), signal }));
+    const aliases = names.map(signal => ({ label: alias(signal, localBits, members, lanes), signal }));
     const netName = aliases[0]?.label ?? `net ${bits[0]}`;
-    const id = JSON.stringify(['@wire', scope.id, localBits]);
     const signal = exact ?? {
-      id, name: scope.id === JSON.stringify([scope.label]) ? netName : `${scope.label} / ${netName}`,
+      id: JSON.stringify(['@wire', scope.id, localBits]),
+      name: scope.id === JSON.stringify([scope.label]) ? netName : `${scope.label} / ${netName}`,
       bits: bits.map(bit => resolved.get(bit)!), width: bits.length, clock: false, editable: false, signed: false,
     };
     return { endpoints, signal, localBits, aliases };
@@ -219,7 +245,7 @@ export function diagramConnections(scope: Scope, signals: Signal[]) {
     }
   }
 
-  const bundles = new Map<string, Endpoint[]>();
+  const bundles = new Map<string, { ends: Endpoint[]; aliases: WireNet['aliases'] }>();
   for (const [part, element] of scope.parts.entries()) for (const [pin, port] of element.pins.entries()) {
     const key = part + ':' + pin;
     const nets = byPin.get(key);
@@ -228,11 +254,17 @@ export function diagramConnections(scope: Scope, signals: Signal[]) {
     if (nets.length === 1 && nets[0].localBits.length === bits.length
       && nets[0].localBits.every((bit, i) => bit === bits[i])) continue;
     const order = JSON.stringify(bits);
-    const group = bundles.get(order) ?? [];
-    group.push({ part, pin, key });
-    bundles.set(order, group);
+    if (!bundles.has(order)) bundles.set(order, { ends: [], aliases: [] });
+    bundles.get(order)!.ends.push({ part, pin, key });
   }
 
+  const emptySplitter = (part: Part) => part.type === '@split' && part.pins.length === 1;
+  if (!bundles.size && !parts.some(emptySplitter)) return { parts, nets: slices };
+  // Match whole buses by ordered local bits once, keeping declaration order.
+  for (const signal of signals) {
+    const bits = signalBits(signal);
+    if (bits && bits.length > 1) bundles.get(JSON.stringify(bits))?.aliases.push({ signal, label: title(signal) });
+  }
   const replaced = new Set<string>();
   const sources = sourceLanes(scope, signals);
   interface Adapter {
@@ -245,17 +277,13 @@ export function diagramConnections(scope: Scope, signals: Signal[]) {
   }
   const adapters: Adapter[] = [];
   const splitByFirstBit = new Map<Bit, { wire: WireNet; trunk: BusName }>();
-  for (const ends of bundles.values()) {
+  for (const { ends, aliases } of bundles.values()) {
     const driver = ends.find(end => pinAt(end).direction === 'output');
     const first = driver ?? ends[0];
     const original = pinAt(first);
     const terminalName = portName(parts[first.part], original);
     const bits = pinBits(original);
     const split = !!driver;
-    const aliases = signals.filter(s => {
-      const local = signalBits(s);
-      return local?.length === bits.length && local.every((bit, i) => bit === bits[i]);
-    }).map(signal => ({ signal, label: title(signal) }));
     const signal = aliases[0]?.signal ?? {
       id: JSON.stringify(['@wire', scope.id, bits]), name: scope.label + ' / ' + terminalName,
       bits: original.bits, width: bits.length, clock: false, editable: false, signed: false,
@@ -281,12 +309,7 @@ export function diagramConnections(scope: Scope, signals: Signal[]) {
   for (const { first, bits, split, trunk, hub, endpoint } of [
     ...adapters.filter(adapter => !adapter.split), ...adapters.filter(adapter => adapter.split),
   ]) {
-    const positions = new Map<Bit, number[]>();
-    bits.forEach((bit, i) => {
-      const list = positions.get(bit) ?? [];
-      list.push(i);
-      positions.set(bit, list);
-    });
+    const positions = lanePositions(bits);
     const branches: { lanes: number[]; values: Bit[]; net?: WireNet; caption?: string }[] = [];
     const bypassed = new Set<Bit>();
     if (!split) {
@@ -327,7 +350,7 @@ export function diagramConnections(scope: Scope, signals: Signal[]) {
   const visible: Part[] = [];
   const partIndices = new Map<number, number>();
   for (const [index, part] of parts.entries()) {
-    if (part.type === '@split' && part.pins.length === 1) continue;
+    if (emptySplitter(part)) continue;
     partIndices.set(index, visible.length);
     visible.push(part);
   }

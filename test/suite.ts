@@ -815,3 +815,84 @@ await test('merged bus traces agree with point reads across coincident edits and
   assert.deepEqual(sim.wave(bits, 13, 89), samples.filter(({ value }, i) =>
     !i || value.join('') !== samples[i - 1].value.join('')));
 });
+
+await test('bus aliases preserve declaration order and repeated local lanes after resolution', () => {
+  const localBits = Array.from({ length: 10 }, (_, i) => i + 10);
+  const bits = localBits.map(bit => bit % 5);
+  const scope: Scope = { id: '["top"]', label: 'top', signalIds: [], parts: [
+    { id: 'src', name: 'src', type: 'input', pins: [{ name: 'src', direction: 'output', bits, localBits }] },
+    { id: 'dst', name: 'dst', type: 'output', pins: [{ name: 'dst', direction: 'input', bits: [0, 1], localBits: [10, 16] }] },
+  ] };
+  const signal = (name: string, lanes: number[]) => ({
+    id: JSON.stringify(['top', name]), name, bits: lanes.map(bit => bit % 5), localBits: lanes, width: lanes.length,
+    offset: 5, upto: true, editable: false, clock: false, signed: false,
+  });
+  const { nets } = diagramConnections(scope, [
+    signal('data', localBits), signal('copy', localBits), signal('mixed', [10,11,12,13,16,15,16,17,18,19,10,10]),
+  ]);
+  const labels = (part: number) => nets.find(n => n.endpoints.some(e => e.part === part))!.aliases.map(a => a.label);
+  assert.deepEqual(labels(0), ['data', 'copy']);
+  assert.deepEqual(labels(1), ['data[8,14]', 'copy[8,14]', 'mixed[5,6,10,12,16]']);
+});
+
+await test('equidistant fanout sinks retain terminal order in dense and sparse routing', () => {
+  for (const ys of [[5, 15], [15, 5]]) {
+    const terminals: Terminal[] = [{ side: 'right', point: { x: 4, y: 10 } }];
+    for (const y of ys) terminals.push({ side: 'left', point: { x: 24, y } });
+    const [route] = routeNets(34, 25, [], [terminals]);
+    assert.deepEqual(route.joints, [{ x: 23, y: ys[0] }]);
+    assert.deepEqual(routeNets(34, 30000, [], [terminals]), [route]);
+  }
+});
+
+await test('rewind restores pending Q, clock state and shared drivers after a deposit', () => {
+  const memory: Memory = { id: 'ram', name: 'ram', label: 'ram', module: 'top', start: 0, width: 1,
+    rom: false, initial: [['0']], ports: [], writable: [true], words: [[2]] };
+  const make = () => {
+    const sim = new Simulation({
+      root: 'top', scopes: [], bitCount: 4, initial: new Map([[2, '0']]), memories: [memory],
+      constants: [{ bit: 3, value: '1' }],
+      signals: ['clk', 'd', 'bus'].map((id, i) => ({ id, name: id, bits: [i === 2 ? 3 : i], width: 1,
+        editable: true, signed: false, clock: i === 0, direction: i === 2 ? 'inout' : 'input' })),
+      cells: [{ id: 'ff', name: 'ff', type: '$dff', parameters: { CLK_POLARITY: '1' }, pins: [
+        { name: 'CLK', bits: [0], direction: 'input' }, { name: 'D', bits: [1], direction: 'input' },
+        { name: 'Q', bits: [2], direction: 'output' },
+      ] }],
+    }, { period: 60, end: 190 });
+    sim.setDelay('$dff', 40);
+    sim.edit('d', 0, ['1'], 'end');
+    sim.edit('bus', 15, ['0'], 'end');
+    sim.edit('bus', 80, ['z'], 'end');
+    return sim;
+  };
+  const sim = make();
+  // At checkpoints 31 and 63 the rising edge has queued Q=1 for time 70.
+  sim.replaceDeposits([{ id: 'ram', index: 0, time: 66, value: ['0'] }]);
+  while (sim.computed < 190) sim.advance(190, 7);
+  assert.deepEqual(sim.value([2, 3], 70), ['0', 'x']);
+  sim.replaceDeposits([]);
+  sim.advance(190);
+  assert.deepEqual(sim.value([2, 3], 70), ['1', 'x']);
+  assert.deepEqual(sim.value([2, 3], 80), ['1', '1']);
+  const fresh = make();
+  fresh.advance(190);
+  assert.deepEqual(sim.wave([0, 1, 2, 3], 0, 190), fresh.wave([0, 1, 2, 3], 0, 190));
+});
+
+await test('idle checkpoints replay independent clocks and step restores at their exact times', () => {
+  const design = {
+    root: 'top', scopes: [], bitCount: 3, initial: new Map(), cells: [], constants: [],
+    signals: ['slow', 'fast', 'data'].map((id, i) => ({ id, name: id, bits: [i], width: 1,
+      editable: true, signed: false, clock: i < 2 })),
+  };
+  const sim = new Simulation(design, { period: 400, end: 440 });
+  sim.setClock('fast', 256);
+  sim.advance(440);
+  sim.edit('data', 99, ['1'], 'step');
+  sim.advance(440);
+  const samples = sim.wave([0, 1, 2], 0, 440);
+  assert.deepEqual(samples.map(({ time, value }) => [time, value.join('')]), [
+    [0, '000'], [99, '001'], [100, '000'], [128, '010'], [200, '110'],
+    [256, '100'], [384, '110'], [400, '010'],
+  ]);
+});
