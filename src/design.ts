@@ -158,7 +158,13 @@ export function compile(netlist: Netlist, top: string, source?: Netlist): Design
   for (const signal of signals.values()) if (signal.bits) signal.bits = canonical(signal.bits);
   for (const constant of constants) constant.bit = find(constant.bit);
   // Initialization attributes belong to the resolved net even when it is aliased.
-  for (const m of memories) m.words = m.words.map(word => word && canonical(word));
+  for (const m of memories) {
+    m.words = m.words.map(word => word && canonical(word));
+    for (const port of m.ports) {
+      port.address = canonical(port.address);
+      port.enable = canonical(port.enable);
+    }
+  }
   if (memories.length) checkStorage(memories, cells, [...constants.map(c => c.bit),
     ...[...signals.values()].filter(s => s.editable).flatMap(s => s.bits ?? []).filter(b => typeof b === 'number')]);
   return { memories, root: scopes[0].id, scopes, signals: [...signals.values()], cells, constants, initial: new Map([...initial].map(([bit, value]) => [find(bit), value])), bitCount: parents.length };

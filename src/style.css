@@ -371,3 +371,12 @@ dialog p { margin: 0; }
 .mem-log { max-height: 115px; padding: 5px; }
 .mem-log button { min-height: 22px; padding: 1px 6px; }
 #memory-change textarea { font: 14px var(--mono); }
+.mem-key { color: var(--dim); font-size: 11px; }
+.mem-grid td.changed:not(.unknown,.modified) { color: #83e5a3; }
+.mem-grid .reading { box-shadow: inset 3px 0 #62abff; }
+.mem-grid .writing { border-bottom: 2px solid #ffa658; }
+.mem-grid [data-register]::before { content: attr(data-register); float: left; margin-right: 12px; color: var(--muted); }
+.bank-order { color: var(--muted); overflow-wrap: anywhere; max-height: 80px; overflow: auto; }
+.bank-order:empty { display: none; }
+.mem-grid tr td:first-child { width: 110px; }
+.mem-grid td[data-index] { scroll-margin: 34px 4px 4px 116px; }

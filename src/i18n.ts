@@ -173,7 +173,7 @@ const messages = {
   invalidPeriodField: ["时钟周期：请输入范围内的有效值。", "Clock period: Enter a valid value within the allowed range."],
   invalidEndField: ["结束时间：请输入范围内的有效值。", "End time: Enter a valid value within the allowed range."],
   timingApplied: ["时间设置已生效。", "Timing settings applied."],
-  stepChanged: ["仿真间隔已变更，输入激励已重置。", "Time step changed. Input stimuli were reset."],
+  stepChanged: ["仿真间隔已变更，输入激励和存储器写入记录已重置。", "Time step changed. Input stimuli and memory deposits were reset."],
   timingUpdated: ["已更新时间设置。", "Timing settings updated."],
   feedbackPath: ["组合反馈影响终点，无法确定最长延迟", "Combinational feedback reaches an endpoint, so the longest delay cannot be determined."],
   feedbackLoop: ["环路 {path}", "Loop {path}"],

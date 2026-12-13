@@ -12,6 +12,7 @@ export interface Memory {
   initial: Vector[];
   words: (Bit[] | undefined)[];
   writable: boolean[];
+  ports: { write: boolean; address: Bit[]; enable: Bit[] }[];
 }
 export interface Deposit { id: string; index: number; time: number; value: Vector }
 export interface Image { module: string; name: string; start: number; words: Vector[] }
@@ -20,15 +21,40 @@ const integer = (bits: Bit[]) => parseInt([...bits].reverse().join(''), 2);
 const priority = (c: Cell) => parseInt(c.parameters.PRIORITY ?? '0', 2);
 export function memoriesOf(mod: Module, module: string, path: string[], lookup: (name: string) => Bit[] | undefined) {
   const result: Memory[] = [];
+  // Local bit numbers change during synthesis. Join by surviving named
+  // signals only, never by a coincidentally equal bit number.
+  const aliases = new Map<number, Bit>();
+  const ambiguous = new Set<number>();
+  for (const [net, signal] of Object.entries(mod.netnames)) {
+    if (signal.hide_name || net.startsWith('$')) continue;
+    const mapped = lookup(net);
+    if (!mapped || mapped.length !== signal.bits.length) continue;
+    signal.bits.forEach((bit,i) => {
+      if (typeof bit !== 'number') return;
+      if (aliases.has(bit) && aliases.get(bit) !== mapped[i]) ambiguous.add(bit);
+      aliases.set(bit,mapped[i]);
+    });
+  }
+  const remap = (bits: Bit[]) => bits.map(bit => typeof bit !== 'number' ? bit : ambiguous.has(bit) ? undefined : aliases.get(bit));
   for (const [name, spec] of Object.entries(mod.memories ?? {})) {
     if (spec.hide_name || name.startsWith('$')) continue;
     const { width, size, start_offset: start } = spec;
     const ports = Object.values(mod.cells).filter(c => c.parameters.MEMID === '\\' + name);
     const rom = !ports.some(c => c.type.startsWith('$memwr'));
+    const monitored: Memory['ports'] = [];
+    for (const c of ports) {
+      if (!/^\$mem(rd|wr)/.test(c.type)) continue;
+      const address = remap(c.connections.ADDR);
+      const enable = remap(c.connections.EN ?? ['1']);
+      if (address.every(b => b !== undefined) && enable.every(b => b !== undefined)) {
+        monitored.push({ write: c.type.startsWith('$memwr'), address, enable });
+      }
+    }
     const initial = Array.from({ length: size }, () => Array<Logic>(width).fill('x'));
     for (const c of ports.filter(c => c.type.startsWith('$meminit')).sort((a,b) => priority(a) - priority(b))) {
       const { ADDR, DATA, EN } = c.connections;
-      const first = integer(ADDR) - start;
+      const address = integer(ADDR);
+      const first = (start < 0 && ADDR.length === 32 ? address | 0 : address) - start;
       for (let i = 0; i < DATA.length; i++) {
         const word = initial[first + Math.floor(i / width)];
         const bit = DATA[i];
@@ -37,7 +63,7 @@ export function memoriesOf(mod: Module, module: string, path: string[], lookup: 
     }
     const words = initial.map((_, i) => lookup(name + '[' + (start + i) + ']'));
     result.push({ id: JSON.stringify([...path, name]), label: [...path.slice(1), name].join('.'),
-      module, name, width, start, rom, initial, words, writable: [] });
+      module, name, width, start, rom, initial, words, writable: [], ports: monitored });
   }
   return result;
 }

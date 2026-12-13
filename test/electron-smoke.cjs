@@ -844,7 +844,11 @@ app.whenReady().then(async () => {
      module path_alignment(input [7:0] addr, output [7:0] aligned);
        assign aligned = {addr[7:2], 2'b00};
      endmodule
-     module memory_test(input clk,we,input [1:0] a,input [7:0] d,output [7:0] y,z);
+     module memory_test(input clk,we,input [1:0] a,input [7:0] d,output [7:0] y,z,b);
+       reg [7:0] high[0:3];
+       initial high[0]=8'h34;
+       always @(posedge clk) if(!we) high[a]<=~d;
+       assign b=high[a];
        reg [7:0] ram[0:3],rom[0:3];
        initial begin ram[0]=7;rom[0]=12;rom[1]=13;rom[2]=8;rom[3]=9;end
        always @(posedge clk) if(we) ram[a]<=d;
@@ -1074,6 +1078,18 @@ app.whenReady().then(async () => {
   await click('mem-events');
   await evaluate("document.querySelector('.mem-log button').click()");
   await wait(word + " === '07'", 'delete deposit');
+  await evaluate("document.querySelector('#memory-pane input[aria-label=ram]').click();document.querySelector('#memory-pane input[aria-label=high]').click();document.querySelector('#memory-pane > button').click()");
+  await wait(word + " === '3407'", 'two bank order');
+  await setWord('DEAD');
+  await wait(word + " === 'DEAD'", 'atomic two bank deposit');
+  await evaluate("document.querySelector('#memory-pane button[title=ram]').click()");
+  assert.equal(await evaluate(word),'AD');
+  await click('mem-undo');
+  await wait(word + " === '07'", 'undo both banks');
+  await setWord('11 22 33 44 55');
+  assert(await evaluate("document.querySelector('#memory-change').open && !!document.querySelector('.mem-error').textContent"));
+  await evaluate("document.querySelector('#memory-change button').click()");
+  assert.equal(await evaluate(word),'07');
   await evaluate("document.querySelector('#memory-pane button[title=rom]').click()");
   assert(await evaluate("document.querySelector('#mem-edit').disabled"));
   await evaluate("document.querySelector('#mem-mode').value='init';document.querySelector('#mem-mode').dispatchEvent(new Event('change'))");

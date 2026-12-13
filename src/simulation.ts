@@ -272,6 +272,15 @@ export class Simulation {
     }
   }
 
+  storageChanges(time: number) {
+    const changed: number[] = [];
+    if (time > 0 && time <= this.computed) for (const bit of this.storage.keys()) {
+      const trace = this.traces[bit];
+      if (trace[upperBound(trace,time)-1]?.time === time) changed.push(bit);
+    }
+    return changed;
+  }
+
   value(bits: Bit[], time: number): Vector {
     return bits.map(bit => typeof bit === 'number' ? this.traces[bit][upperBound(this.traces[bit], time) - 1]?.value ?? 'x' : bit);
   }

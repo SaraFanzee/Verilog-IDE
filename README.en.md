@@ -22,6 +22,18 @@ See the [English changelog](CHANGELOG.en.md) or [Simplified Chinese changelog](C
 
 Save the HDL source first. Place `rv32i_test.hex` beside `ROM.v` and use `initial $readmemh("rv32i_test.hex", mem);`. You can also use `initial $readmemb("../data/boot.bin", mem);`. Relative string literals resolve from the directory of the source containing the call. Absolute paths remain unchanged. Use absolute paths for filenames supplied through macros or parameters. Synthesize again after editing a data file.
 
+### Memory editor
+
+After synthesis, select **Memory** and open an instance, or right-click a submodule to locate its memories. The floating window follows the simulation cursor. Addresses are hexadecimal. Choose word or byte addressing, or RISC-V aliases for a zero-based array of 32 words.
+
+- In **Simulation**, double-click or press Enter to pause and deposit a word. Ordinary events at this tick settle first. A deposit updates the underlying registers and outputs, cancels older pending outputs for those registers, and propagates through the circuit with normal delays. Later clock edges can overwrite it. Editing the same address at the same tick replaces that deposit. Rewinding replays the history. Use **Deposits** to locate or remove entries. Changing the time step clears stimuli and deposits.
+- In **Initial**, stage edits and click **Apply & synthesize** to rebuild all staged memories together. Success restarts simulation at zero and clears deposits. Changes are session-only. Ordinary synthesis reads the original sources. Export to keep data. The editor never automatically rewrites HDL or initialization files.
+- Navigate with arrow keys, extend with Shift or drag, select all with Ctrl+A, copy with Ctrl+C and paste with Ctrl+V. Fill a range with zero or another value. An invalid or read-only target rejects the entire batch. Undo and redo cover up to 50 actions.
+- Check banks with matching depth and starting index, least significant first, then select **Combine**. Byte addresses advance by the combined word size rounded up to whole bytes. Address indicators require traceable address and enable signals. Write enable does not imply a committed write.
+- Import starts at the selection and preserves untouched words. Multiple selected words bound the import and export range. With one cell selected, export saves the entire memory. Text and CSV use the display radix. HEX and BIN TXT use fixed radices. Text accepts whitespace, commas, comments and hexadecimal word addresses prefixed by `@`. Raw files use whole bytes per word, little or big endian. Use BIN TXT to preserve mixed X/Z bits.
+
+Only named memories retained by the frontend and matched to instances are listed. Deposits require complete independent clocked storage. ROM, shared bits, constants and uncertain mappings are read-only during simulation. Unavailable words show `—`. Initial images cannot target one instance of a shared module definition.
+
 ## Schematics and simulation
 
 - Schematics use ANSI/IEEE 91-style logic gates, clock-marked registers, trapezoidal multiplexers, and orthogonal routing. Dots mark connected branches. Inputs and clocks are arranged on the left and outputs on the right. Dense gate-level diagrams can split a layer into multiple columns.

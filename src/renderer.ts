@@ -359,7 +359,14 @@ function applyDiagnostics(diagnostics: Diagnostic[]) {
 
 const memory = memoryEditor({
   pause: stop, ns: nsAt,
-  ready: () => !synthesisBusy && !simulationError && frame?.version === version && frame.cursor === cursor && frame.computed >= cursor,
+  go(time) {
+    if (time > end) return false;
+    stop();
+    seek(time);
+    return true;
+  },
+  ready: initial => !synthesisBusy && (initial || (!simulationError && frame?.version === version &&
+    frame.cursor === cursor && frame.computed >= cursor)),
   deposit(events) { request({type:'deposits', events}); },
   apply(images) {
     if (synthesisBusy || buildRevision !== revision || builtMode !== selectedMode) { status(message('memoryStale'),true); return; }
@@ -367,7 +374,10 @@ const memory = memoryEditor({
   },
 });
 async function synthesize(images?: BuildOptions['images']) {
-  if (!images && memory.changed() && !window.confirm(t('memoryReset'))) return;
+  if (!images && memory.changed() && !window.confirm(t('memoryReset'))) {
+    if (builtMode) setModeTab(builtMode);
+    return;
+  }
   if (synthesisBusy) { synthesisQueued = true; return; }
   const currentOptions = options();
   if (images) currentOptions.images = images;
@@ -789,6 +799,11 @@ function submitEdit(signal: Signal, time: number, value: Vector, duration: Durat
   status(message('stimulusUpdated', { name: signal.name, time: nsAt(start) }));
 }
 function handlePart(part: Part, alternate: boolean) {
+  if (part.child && alternate && memory.openScope(part.child)) {
+    inspector = 'memory';
+    renderInspector();
+    return;
+  }
   if (part.child) { scopes.push(part.child); showScope(); return; }
   const signal = design?.signals.find(item => item.id === part.signal);
   if (!signal?.editable || simulationError) return;

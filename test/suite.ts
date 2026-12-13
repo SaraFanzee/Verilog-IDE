@@ -1,3 +1,5 @@
+import { checkStorage, type Memory } from '../src/memory';
+import { parseWords, importWords, exportWords } from '../src/memory-file';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -66,6 +68,31 @@ await test('memory files resolve beside each source, including identical names i
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+await test('memory file round trips, addresses, unknowns and byte order', () => {
+  const words = ['DEADBEEF','01234567'].map(v => parseValue(v,32,'hex'));
+  for (const codec of ['hex','binary','text','csv','le','be'] as const) {
+    const encoded = exportWords(words,codec,'hex');
+    const data = typeof encoded === 'string' ? new TextEncoder().encode(encoded) : encoded;
+    if (codec === 'le') assert.deepEqual([...data.slice(0,4)], [239,190,173,222]);
+    if (codec === 'be') assert.deepEqual([...data.slice(0,4)], [222,173,190,239]);
+    assert.deepEqual([...importWords(data,codec,32,'hex',3,0)], [[3,words[0]],[4,words[1]]]);
+  }
+  assert.throws(() => importWords(new Uint8Array(3),'le',32,'hex',0,0));
+  assert.throws(() => exportWords([['x','0','1','z']],'hex','hex'));
+  assert.throws(() => exportWords([['x','0','1','z']],'be','hex'));
+  assert.deepEqual([...parseWords('/* data */ @12 01xz // last',4,'bin',0,16)], [[2,['z','x','1','0']]]);
+});
+
+await test('unsafe shared and partial storage is read-only', () => {
+  const m: Memory = { id:'m', name:'m', label:'m', module:'top', start:0, width:2, rom:false,
+    initial:[], ports:[], writable:[], words:[[0,1],[1,2],[3,4],[5,6],[7,'0'],[8,9],[10,11]] };
+  const cells = [[0],[1],[2],[3,4,12],[5,6],[7],[8,9],[10,11]].map((bits,i) => ({
+    id:String(i), name:'q', type:'$dff', pins:[{ name:'Q', bits, direction:'output' as const }],
+  }));
+  checkStorage([m],cells,[9]);
+  assert.deepEqual(m.writable,[false,false,false,true,false,false,true]);
+});
+
 await test('memory images, deposit precedence, delayed writes, rewind and removal', async () => {
   const fixture = source(`module top(input clk,we,input [1:0] a,input [7:0] d,output [7:0] y,z);
     reg [7:0] ram[0:3],rom[0:3];
@@ -95,6 +122,8 @@ await test('memory images, deposit precedence, delayed writes, rewind and remova
     sim.replaceDeposits([event]);
     sim.advance(300);
     assert.equal(read(50),'AF');
+    assert(sim.storageChanges(50).some(bit => ram.words[0]!.includes(bit)));
+    assert.deepEqual(sim.storageChanges(51),[]);
     assert.equal(read(90),'AF');
     assert.equal(formatValue(sim.value(signal('y').bits!,90),'hex'),'AF');
     assert.equal(read(190),'35');
@@ -106,6 +135,17 @@ await test('memory images, deposit precedence, delayed writes, rewind and remova
     sim.advance(300);
     assert.equal(read(50),'AF');
     assert.equal(read(150),'35');
+    sim.replaceDeposits([{...event,time:0}, {...event,time:180,value:parseValue('zz',8,'hex')}]);
+    sim.advance(300);
+    assert.equal(read(0),'AF');
+    assert.equal(read(180),'ZZ');
+    sim.edit(signal('we').id,10,['0'],'end');
+    sim.advance(300);
+    assert.equal(read(90),'AF');
+    assert.equal(read(190),'ZZ');
+    sim.setTiming({period:100,end:300},true);
+    sim.advance(300);
+    assert.equal(read(190),'07');
   }
 });
 
