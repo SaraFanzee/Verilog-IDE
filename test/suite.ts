@@ -556,6 +556,35 @@ await test('relative defaults increase with logic depth', () => {
   assert(defaultDelay('$mul') < defaultDelay('$div'));
 });
 
+await test('constant address lanes have zero arrival without launching critical paths', async () => {
+  const fixture = source(`module align(input [7:0] addr, output [7:0] aligned);
+    assign aligned = {addr[7:2], 2'b01};
+    endmodule
+    module top(input [7:0] a,b, output [7:0] dmem_addr);
+    wire [7:0] result = a ^ b;
+    align lsu(result, dmem_addr);
+    endmodule`);
+  for (const optimize of [true, false]) {
+    const result = await hdlJob([fixture], { ...options, optimize }, false);
+    assert(result.ok && result.netlist && result.top, result.log);
+    const design = compile(result.netlist, result.top, result.sourceNetlist);
+    const bus = design.signals.find(s => s.name === 'dmem_addr')!.bits!;
+    const analysis = criticalPath(design, design.scopes[0], new Map());
+    assert('path' in analysis);
+    const ticks = analysis.path.ticks;
+    assert(ticks > 0);
+    assert.deepEqual(bus.map(b => typeof b === 'number' ? analysis.arrivals[b] : 0),
+      [0, 0, ticks, ticks, ticks, ticks, ticks, ticks]);
+    assert(['a', 'b'].includes(analysis.path.steps[0]));
+    if (optimize) {
+      design.constants = [];
+      const disconnected = criticalPath(design, design.scopes[0], new Map());
+      assert(typeof bus[0] === 'number');
+      assert.equal(disconnected.arrivals[bus[0]], undefined);
+    }
+  }
+});
+
 await test('critical path traverses hierarchy, stops at storage and follows delay edits', async () => {
   const fixture = source(`module leaf(input q, b, output y);
     wire nq = ~q; assign y = nq & b; endmodule

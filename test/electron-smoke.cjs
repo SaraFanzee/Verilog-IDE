@@ -1308,6 +1308,9 @@ app.whenReady().then(async () => {
   await evaluate("document.getElementById('top').value='through_path'; document.getElementById('settings-save').click()");
   await buildMode('rtl');
   await wait("document.querySelector('#schematic svg[aria-label=through_path] .part[data-name=data_memory]')", 'hierarchical path through an address slice');
+  const addressTitle = await evaluate(`[...document.querySelectorAll('.wire-hit title')]
+    .find(title => title.textContent.includes('mem_addr · 8 bit'))?.textContent`);
+  assert.match(addressTitle, /到达延迟 · [1-9]\d* ps/, 'constant low lanes preserve the aligned bus delay');
   await click('show-signals');
   const groups = () => evaluate(`[...document.querySelectorAll('#signals .scope-toggle')].map(b => [b.querySelector('.group-name').textContent,b.getAttribute('aria-expanded')])`);
   const toggleGroup = name => evaluate(`[...document.querySelectorAll('#signals .scope-toggle')].find(b => b.querySelector('.group-name').textContent === ${JSON.stringify(name)}).click()`);
