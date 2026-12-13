@@ -1032,6 +1032,37 @@ app.whenReady().then(async () => {
   await evaluate("document.getElementById('top').value='through_path'; document.querySelector('#settings-form button[value=apply]').click()");
   await buildMode('rtl');
   await wait("document.querySelector('#schematic svg[aria-label=through_path] .part[data-name=data_memory]')", 'hierarchical path through an address slice');
+  await click('show-signals');
+  const groups = () => evaluate(`[...document.querySelectorAll('#signals .scope-toggle')].map(b => [b.textContent,b.getAttribute('aria-expanded')])`);
+  const toggleGroup = name => evaluate(`[...document.querySelectorAll('#signals .scope-toggle')].find(b => b.textContent === ${JSON.stringify(name)}).click()`);
+  const filterSignals = text => evaluate(`(() => {
+    const input = document.querySelector('#signal-filter');
+    input.value = ${JSON.stringify(text)};
+    input.dispatchEvent(new Event('input'));
+  })()`);
+  const initialGroups = await groups();
+  assert.deepEqual(initialGroups[0], ['through_path','true']);
+  assert.deepEqual(initialGroups.slice(1).sort(), [['alu','false'],['data_memory','false'],['lsu','false']]);
+  await toggleGroup('lsu');
+  const expandedGroups = await groups();
+  assert(expandedGroups.some(([name,state]) => name === 'alignment' && state === 'false'));
+  await filterSignals('LSU.alignment.aligned');
+  assert.equal(await evaluate("document.querySelectorAll('#signals .signal-row').length"), 1);
+  assert.equal(await evaluate("document.querySelector('#signals .signal-name').textContent"), 'aligned');
+  assert((await groups()).every(([,state]) => state === 'true'));
+  await filterSignals('');
+  assert.deepEqual(await groups(), expandedGroups);
+  await toggleGroup('alignment');
+  const nested = "document.querySelector('#signals .signal-name[title=\"lsu.alignment.aligned\"]')";
+  await evaluate(nested + ".parentElement.click()");
+  await toggleGroup('through_path');
+  assert.deepEqual(await groups(), [['through_path','false']]);
+  await toggleGroup('through_path');
+  await click('show-parts');
+  await click('show-signals');
+  assert.equal(await evaluate(nested + ".parentElement.getAttribute('aria-pressed')"), 'true');
+  await evaluate(nested + ".parentElement.click()");
+  console.log('OK hierarchical signal expansion, search and watch state');
   await click('critical-path');
   const addressPath = await evaluate(`(() => {
     const contact = (partName, pinName) => {

@@ -403,6 +403,7 @@ async function synthesize(images?: BuildOptions['images']) {
     const sameTop = nextDesign.root === design?.root && !simulationError;
     stop();
     design = nextDesign;
+    resetSignalTree(nextDesign);
     if (images) cursor = viewStart = 0;
     memory.load(design.memories ?? [], images);
     for (const id of probes.keys()) displayRadices.delete(id);
@@ -490,12 +491,143 @@ function updateSignalValues() {
   }
 }
 
+interface SignalGroup {
+  path: string;
+  name: string;
+  signals: Signal[];
+  children: SignalGroup[];
+  expanded: boolean;
+}
+
+let signalRoot: SignalGroup | undefined;
+let searchRoot: SignalGroup | undefined;
+let lastFilter = '';
+
+function resetSignalTree(next: Design) {
+  // IDs encode path segments, including instance names that contain dots.
+  const groups = new Map<string, SignalGroup>();
+  for (const scope of next.scopes) {
+    const path: string[] = JSON.parse(scope.id);
+    const group: SignalGroup = {
+      path: scope.label, name: path.pop()!, signals: [], children: [], expanded: scope.id === next.root,
+    };
+    groups.set(scope.id, group);
+    groups.get(JSON.stringify(path))?.children.push(group);
+  }
+  // Include declared signals that were optimized away and have no diagram net.
+  for (const signal of next.signals) {
+    const path: string[] = JSON.parse(signal.id);
+    path.pop();
+    groups.get(JSON.stringify(path))!.signals.push(signal);
+  }
+  signalRoot = groups.get(next.root);
+  searchRoot = undefined;
+  lastFilter = '';
+}
+
+function filterGroup(group: SignalGroup, filter: string): SignalGroup[] {
+  const signals = group.signals.filter(s => s.name.toLowerCase().includes(filter));
+  const children = group.children.flatMap(child => filterGroup(child, filter));
+  return signals.length || children.length ? [{ ...group, signals, children, expanded: true }] : [];
+}
+
+function signalCount(group: SignalGroup): number {
+  return group.children.reduce((sum, child) => sum + signalCount(child), group.signals.length);
+}
+
+function renderSignalTree(focus?: SignalGroup) {
+  signalValues.clear();
+  const list = el('signals');
+  let target: HTMLButtonElement | undefined;
+  function branch(group: SignalGroup, depth: number) {
+    const item = document.createElement('li');
+    item.className = 'signal-group';
+    item.style.setProperty('--indent', Math.min(depth * 10, 36) + 'px');
+    const toggle = document.createElement('button');
+    toggle.className = 'scope-toggle';
+    toggle.title = group.path;
+    toggle.textContent = group.name;
+    toggle.setAttribute('aria-expanded', String(group.expanded));
+    toggle.onclick = () => {
+      group.expanded = !group.expanded;
+      renderSignalTree(group);
+    };
+    if (focus === group) target = toggle;
+    item.append(toggle);
+    if (group.expanded) {
+      const rows = document.createElement('ul');
+      for (const child of group.children) rows.append(branch(child, depth + 1));
+      for (const signal of group.signals) rows.append(signalRow(signal));
+      item.append(rows);
+    }
+    return item;
+  }
+  const root = lastFilter ? searchRoot : signalRoot;
+  list.replaceChildren(...(root ? [branch(root, 0)] : []));
+  updateSignalValues();
+  target?.focus({ preventScroll: true });
+}
+
+function signalRow(signal: Signal) {
+  const li = document.createElement('li');
+  li.className = 'signal-row';
+  const control = document.createElement('button');
+  control.disabled = !signal.bits;
+  control.className = 'signal-control';
+  control.title = signal.bits ? t('watchToggle') : t('unobservable');
+  const name = document.createElement('span');
+  name.className = 'signal-name';
+  name.title = signal.name;
+  name.textContent = JSON.parse(signal.id).at(-1);
+  const value = document.createElement('span');
+  value.className = 'signal-value';
+  value.textContent = '—';
+  if (signal.bits) signalValues.set(signal, value);
+  const tag = document.createElement('span');
+  tag.className = 'tag';
+  const kind = signal.clock ? 'clock' : signal.direction;
+  if (kind === 'clock' || kind === 'input' || kind === 'output') control.append(signalIcon(kind));
+  const watchMark = document.createElement('span');
+  watchMark.className = 'watch-mark';
+  watchMark.setAttribute('aria-hidden', 'true');
+  tag.textContent = signal.width + 'b';
+  if (kind === 'inout') name.title = signal.name + ' · ' + t('bidirectional');
+  control.prepend(watchMark);
+  control.append(name, tag, value);
+  const updateWatch = () => {
+    const active = watched.has(signal.id);
+    control.setAttribute('aria-pressed', String(active));
+    watchMark.dataset.state = signal.bits ? (active ? 'added' : 'available') : 'unavailable';
+    watchMark.classList.toggle('watched', active);
+  };
+  updateWatch();
+  control.onclick = () => { setWatched(signal, !watched.has(signal.id)); updateWatch(); };
+  li.append(control);
+  if (signal.bits) {
+    const display = document.createElement('button');
+    display.type = 'button';
+    display.className = 'radix-chip';
+    display.textContent = radixShort[radixFor(signal)];
+    display.setAttribute('aria-label', t('signalRadix', { name: signal.name }));
+    display.onclick = () => {
+      const rect = display.getBoundingClientRect();
+      openRadixMenu(signal, rect.left, rect.bottom);
+    };
+    li.append(display);
+  }
+  return li;
+}
+
 function renderInspector() {
   const filter = input('signal-filter').value.trim().toLowerCase();
-  const signals = (design?.signals ?? []).filter(signal => signal.name.toLowerCase().includes(filter));
+  if (filter !== lastFilter) {
+    lastFilter = filter;
+    searchRoot = filter && signalRoot ? filterGroup(signalRoot, filter)[0] : undefined;
+  }
+  const count = filter ? (searchRoot ? signalCount(searchRoot) : 0) : design?.signals.length ?? 0;
   const partCounts = new Map<string, number>();
   for (const cell of design?.cells ?? []) partCounts.set(cell.type, (partCounts.get(cell.type) ?? 0) + 1);
-  el('inspector-count').textContent = String(inspector === 'signals' ? signals.length : inspector === 'memory' ? design?.memories?.length ?? 0 : design?.cells.length ?? 0);
+  el('inspector-count').textContent = String(inspector === 'signals' ? count : inspector === 'memory' ? design?.memories?.length ?? 0 : design?.cells.length ?? 0);
   el('memory-pane').hidden = inspector !== 'memory';
   button('show-memory').classList.toggle('selected', inspector === 'memory');
   el('signal-pane').hidden = inspector !== 'signals';
@@ -503,56 +635,7 @@ function renderInspector() {
   button('zero-delays').disabled = button('reset-delays').disabled = !partCounts.size;
   button('show-signals').classList.toggle('selected', inspector === 'signals');
   button('show-parts').classList.toggle('selected', inspector === 'parts');
-  signalValues.clear();
-  el('signals').replaceChildren(...signals.map(signal => {
-    const li = document.createElement('li');
-    li.className = 'signal-row';
-    const control = document.createElement('button');
-    control.disabled = !signal.bits;
-    control.className = 'signal-control';
-    control.title = signal.bits ? t('watchToggle') : t('unobservable');
-    const name = document.createElement('span');
-    name.className = 'signal-name';
-    name.textContent = name.title = signal.name;
-    const value = document.createElement('span');
-    value.className = 'signal-value';
-    value.textContent = '—';
-    if (signal.bits) signalValues.set(signal, value);
-    const tag = document.createElement('span');
-    tag.className = 'tag';
-    const kind = signal.clock ? 'clock' : signal.direction;
-    if (kind === 'clock' || kind === 'input' || kind === 'output') control.append(signalIcon(kind));
-    const watchMark = document.createElement('span');
-    watchMark.className = 'watch-mark';
-    watchMark.setAttribute('aria-hidden', 'true');
-    tag.textContent = signal.width + 'b';
-    if (kind === 'inout') name.title = signal.name + ' · ' + t('bidirectional');
-    control.prepend(watchMark);
-    control.append(name, tag, value);
-    const updateWatch = () => {
-      const active = watched.has(signal.id);
-      control.setAttribute('aria-pressed', String(active));
-      watchMark.dataset.state = signal.bits ? (active ? 'added' : 'available') : 'unavailable';
-      watchMark.classList.toggle('watched', active);
-    };
-    updateWatch();
-    control.onclick = () => { setWatched(signal, !watched.has(signal.id)); updateWatch(); };
-    li.append(control);
-    if (signal.bits) {
-      const display = document.createElement('button');
-      display.type = 'button';
-      display.className = 'radix-chip';
-      display.textContent = radixShort[radixFor(signal)];
-      display.setAttribute('aria-label', t('signalRadix', { name: signal.name }));
-      display.onclick = () => {
-        const rect = display.getBoundingClientRect();
-        openRadixMenu(signal, rect.left, rect.bottom);
-      };
-      li.append(display);
-    }
-    return li;
-  }));
-  updateSignalValues();
+  renderSignalTree();
   el('parts').replaceChildren(...[...partCounts].sort(([a], [b]) => a.localeCompare(b)).map(([type, count]) => {
     const li = document.createElement('li');
     li.className = 'part-row';
