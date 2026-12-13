@@ -354,6 +354,8 @@ await test('orthogonal wiring distinguishes crossings and fanout and never share
     [terminal(6, 8, 'right'), terminal(23, 8, 'left'), terminal(22, 20, 'left')],
   ];
   const routes = routeNets(35, 28, [], terminals);
+  // The same short paths also fit a sparse grid without approaching its boundary.
+  assert.deepEqual(routeNets(35, 30000, [], terminals), routes);
   const check = (routes: Route[], expectCrossings = true) => {
     const edges = new Set<string>();
     const owners = new Map<string, Map<number, number>>();
@@ -756,4 +758,29 @@ if (process.env.VERILOG_IDE_COMPARE_ICARUS === '1') await test('zero-delay four-
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }
+});
+
+await test('idle inputs retain edit boundaries through rewind, reuse and reset', () => {
+  const design = {
+    root: 'top', scopes: [], cells: [], constants: [], initial: new Map(), bitCount: 2,
+    signals: ['a', 'b'].map((id, bit) => ({ id, name: id, bits: [bit], width: 1,
+      editable: true, signed: false, clock: false })),
+  };
+  const timing = { end: 120, period: 10 };
+  const sim = new Simulation(design, timing);
+  sim.edit('a', 35, ['1'], 'end');
+  sim.advance(120);
+  sim.edit('b', 48, ['1'], 'period');
+  sim.edit('a', 49, ['x'], 'step');
+  sim.advance(120);
+  const expected = [[0, '00'], [35, '10'], [40, '11'], [49, 'x1'], [50, '10']];
+  const wave = (s: Simulation) => s.wave([0, 1], 0, 120).map(c => [c.time, c.value.join('')]);
+  assert.deepEqual(wave(sim), expected);
+  const next = new Simulation(design, timing);
+  next.reuseInputs(sim);
+  next.advance(120);
+  assert.deepEqual(wave(next), expected);
+  next.setTiming(timing, true);
+  next.advance(120);
+  assert.deepEqual(wave(next), [[0, '00']]);
 });

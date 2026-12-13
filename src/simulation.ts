@@ -35,6 +35,8 @@ export class Simulation {
   private readonly storage = new Map<number, {cell: number; lane: number}>();
   private readonly traces: Change<Logic>[][];
   private readonly inputs: Signal[];
+  private readonly clocks: number[] = [];
+  private inputTimes?: Set<number>;
   private readonly timeline = new Map<string, Change<Vector>[]>();
   private readonly clockPeriods = new Map<string, number>();
   private delays: Record<string, number> = {};
@@ -47,6 +49,7 @@ export class Simulation {
   constructor(readonly design: Design, public timing: Timing) {
     this.traces = Array.from({ length: design.bitCount }, () => []);
     this.inputs = design.signals.filter(signal => signal.editable);
+    this.inputs.forEach((signal, index) => { if (signal.clock) this.clocks.push(index); });
     this.models = design.cells.map(makeCell);
     this.dependents = Array.from({ length: design.bitCount }, () => []);
     for (const [index, cell] of design.cells.entries()) {
@@ -82,7 +85,7 @@ export class Simulation {
   }
 
   setTiming(timing: Timing, resetInputs: boolean) {
-    if (resetInputs) { this.deposits.clear(); this.timeline.clear(); this.clockPeriods.clear(); }
+    if (resetInputs) { this.deposits.clear(); this.timeline.clear(); this.inputTimes = undefined; this.clockPeriods.clear(); }
     if (resetInputs || timing.period !== this.timing.period) this.invalidate(0);
     this.timing = timing;
   }
@@ -107,6 +110,7 @@ export class Simulation {
   delay(type: string) { return this.delays[type] ?? defaultDelay(type); }
 
   reuseInputs(previous: Simulation) {
+    this.inputTimes = undefined;
     for (const signal of this.inputs) {
       const match = previous.inputs.find(input => input.id === signal.id && input.width === signal.width && input.direction === signal.direction);
       if (!match) continue;
@@ -134,6 +138,7 @@ export class Simulation {
     const old = this.timeline.get(id) ?? [];
     const prefix = old.slice(0, upperBound(old, start - 1));
     const suffix = restored ? [{ time: stop, value: restored }, ...old.slice(upperBound(old, stop))] : [];
+    this.inputTimes = undefined;
     this.timeline.set(id, [...prefix, { time: start, value: [...value] }, ...suffix]);
     this.invalidate(start);
     return start;
@@ -185,6 +190,18 @@ export class Simulation {
   }
 
   private tick(time: number, record = true) {
+    // Index edit and restore boundaries lazily so consecutive edits share one scan.
+    // Absolute times also work during checkpoint replay.
+    const rebuild = !this.inputTimes;
+    if (!this.inputTimes) {
+      this.inputTimes = new Set();
+      for (const changes of this.timeline.values())
+        for (const change of changes) this.inputTimes.add(Math.ceil(change.time));
+    }
+    const refreshInputs = rebuild || time === 0 || !Number.isInteger(time) || this.inputTimes.has(time);
+    const due = this.state.pending.get(time);
+    let edits = this.deposits.get(time);
+    if (!refreshInputs && !this.clocks.length && !due && !edits) return;
     const state = this.state;
     const changed = new Set<number>();
     const dirty = new Set<number>();
@@ -213,13 +230,21 @@ export class Simulation {
         if (pin.direction === 'output' && values[pin.name]) drive(pin.bits, values[pin.name], cell);
       }
     };
-    for (const [index, signal] of this.inputs.entries()) drive(signal.bits!, this.inputAt(signal, time), -1 - index);
-    const due = state.pending.get(time) ?? [];
-    state.pending.delete(time);
-    for (const event of due) commit(event);
+    if (refreshInputs) {
+      // Preserve driver order when a clock edge coincides with an edit.
+      this.inputs.forEach((signal, index) => drive(signal.bits!, this.inputAt(signal, time), -1 - index));
+    } else {
+      for (const index of this.clocks) {
+        const signal = this.inputs[index];
+        drive(signal.bits!, this.inputAt(signal, time), -1 - index);
+      }
+    }
+    if (due) {
+      state.pending.delete(time);
+      for (const event of due) commit(event);
+    }
     settle();
     if (time === 0) this.models.forEach((_, index) => dirty.add(index));
-    let edits = this.deposits.get(time);
     for (let delta = 0; dirty.size || edits; delta++) {
       // Finish normal delta cycles, then atomically replace storage and Q.
       // Invalidate older delayed Q events without suppressing future edges.

@@ -123,6 +123,11 @@ export function routeNets(width: number, height: number, boxes: Box[], nets: Ter
   const occupied = new Map<number, number>();
   const blocked = new Set<number>();
   const reservations = new Map<number, number>();
+  // Cache obstacle, reservation and direction flags for the inner search loop.
+  // Large canvases retain sparse lookups.
+  const area = stride * (height + 1);
+  const grid = area > 0 && area <= 1_000_000 && Number.isInteger(area) ? new Uint8Array(area) : undefined;
+  const obstacle = 16, reservedPin = 32;
   let searches = 0;
   const checkTime = () => {
     if ((++searches & 511) === 0 && performance.now() > deadline) throw new LocalizedError(message('routingTimeout'));
@@ -157,6 +162,12 @@ export function routeNets(width: number, height: number, boxes: Box[], nets: Ter
     reservations.set(start, index);
     return { anchor, start, direction };
   }));
+
+  if (grid) {
+    for (const at of blocked) grid[at] = obstacle;
+    for (const at of reservations.keys()) grid[at] |= reservedPin;
+    for (const [at, mask] of occupied) grid[at] |= mask;
+  }
 
   function route(terminals: typeof starts[number], index: number): Route {
     if (reroute && terminals.length > 1 && terminals.some(({ start }) =>
@@ -199,7 +210,7 @@ export function routeNets(width: number, height: number, boxes: Box[], nets: Ter
         if (visited.get(next.id) !== next.cost) continue;
         const at = Math.floor(next.id / 4);
         const arrival = next.id % 4;
-        const foreign = occupied.get(at) ?? 0;
+        const foreign = grid?.[at] !== undefined ? grid[at] & 15 : occupied.get(at) ?? 0;
         if (!foreign && tree.has(at)) {
           for (let current = next; current.previous; current = current.previous) {
             link(Math.floor(current.previous.id / 4), Math.floor(current.id / 4), current.id % 4);
@@ -212,10 +223,13 @@ export function routeNets(width: number, height: number, boxes: Box[], nets: Ter
           if ((step === 0 && x >= width - 1) || (step === 1 && y >= height - 1)
             || (step === 2 && x <= 1) || (step === 3 && y <= 1)) continue;
           const target = at + offsets[step];
-          if (blocked.has(target)) continue;
-          const reserved = reservations.get(target);
-          if (reserved !== undefined && (reserved !== index || !tree.has(target))) continue;
-          const mask = occupied.get(target) ?? 0;
+          const flags = grid?.[target];
+          if (flags === undefined ? blocked.has(target) : flags & obstacle) continue;
+          if (flags === undefined || flags & reservedPin) {
+            const reserved = reservations.get(target);
+            if (reserved !== undefined && (reserved !== index || !tree.has(target))) continue;
+          }
+          const mask = flags === undefined ? occupied.get(target) ?? 0 : flags & 15;
           if (mask && mask !== (step % 2 === 0 ? vertical : horizontal)) continue;
           if (mask && tree.has(target)) continue;
           const state = target * 4 + step;
@@ -255,6 +269,7 @@ export function routeNets(width: number, height: number, boxes: Box[], nets: Ter
     const joints: Point[] = [];
     for (const [at, mask] of tree) {
       occupied.set(at, (occupied.get(at) ?? 0) | mask);
+      if (grid) grid[at] |= mask;
       if (directions.filter(direction => mask & direction).length >= 3) joints.push(point(at));
       for (const [direction, group] of [[0, horizontal], [1, vertical]] as const) {
         if (!(mask & directions[direction]) || mask === group) continue;
@@ -312,7 +327,9 @@ export function routeChannels(boxes: Box[], groups: Endpoint[][], kinds: string[
     rank.sort((a, b) => boxes[a].y - boxes[b].y);
     const external = ['input', 'output', 'clock', 'inout'].includes(kinds[rank[0]]);
     const count = external ? 1 : Math.ceil(rank.length / targetHeight);
-    for (let i = 0; i < count; i++) columns.push(rank.filter((_, index) => index % count === i));
+    const start = columns.length;
+    for (let i = 0; i < count; i++) columns.push([]);
+    rank.forEach((part, index) => columns[start + index % count].push(part));
   }
 
   // Folding a wide logic layer can separate a gate from its consumers.
@@ -332,8 +349,13 @@ export function routeChannels(boxes: Box[], groups: Endpoint[][], kinds: string[
   columns.forEach(updateRows);
   const cost = () => groups.reduce((sum, group) => {
     if (group.length < 2) return sum;
-    const ys = group.map(e => rowOf[e.part]);
-    return sum + Math.max(...ys) - Math.min(...ys);
+    let lo = Infinity, hi = -Infinity;
+    for (const end of group) {
+      const row = rowOf[end.part];
+      lo = Math.min(lo, row);
+      hi = Math.max(hi, row);
+    }
+    return sum + hi - lo;
   }, 0);
   let best = columns.map(parts => [...parts]);
   let bestCost = cost();
