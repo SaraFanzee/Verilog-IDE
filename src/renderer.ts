@@ -212,7 +212,9 @@ let statusContent: Message | string = message('ready');
 function status(content: Message | string, error = false) {
   statusContent = content;
   el('status').textContent = el('status').title = translate(content);
-  el('status').classList.toggle('error', error);
+  const key = typeof content === 'string' ? undefined : content.key;
+  const success = key === 'synthDone' || key === 'savedFile' || key === 'ready';
+  el('notice').dataset.tone = error ? 'error' : success ? 'success' : 'info';
 }
 
 function snapshot() { return [...files.values()].map(({ source, model }) => ({ ...source, text: model.getValue() })); }
@@ -237,6 +239,17 @@ function switchTab(id: string) {
   renderTabs();
 }
 function renderTabs() {
+  const current = files.get(active);
+  el('active-file').hidden = !current;
+  el('source-language').hidden = !current;
+  if (current) {
+    const { name, path } = current.source;
+    const kind = /\.(svh?|vh?)$/i.exec(name)?.[1].toUpperCase() ?? 'HDL';
+    el('file-kind').textContent = kind;
+    el('file-name').textContent = name;
+    el('active-file').title = path ?? name;
+    el('source-language').textContent = kind === 'HDL' ? kind : kind.startsWith('S') ? 'SystemVerilog' : 'Verilog';
+  }
   el('tabs').replaceChildren(...[...files.values()].map(file => {
     const group = document.createElement('div');
     group.className = 'file-tab';
@@ -247,6 +260,7 @@ function renderTabs() {
     tab.textContent = file.source.name;
     const dirty = file.saved !== file.model.getValue();
     tab.toggleAttribute('data-dirty', dirty);
+    if (file === current) el('active-file').toggleAttribute('data-dirty', dirty);
     if (dirty) tab.setAttribute('aria-label', t('dirtyFile', { name: file.source.name }));
     tab.title = file.source.path ?? file.source.name;
     tab.onclick = () => switchTab(file.source.id);
@@ -275,9 +289,29 @@ function closeTab(file: FileTab) {
   inputsChanged();
 }
 function renderSynthesisStatus() {
-  el('net-status').textContent = !design ? t('unsynthesized') : buildRevision !== revision
-    ? t('staleSynthesis') : design.scopes[0].label + ' · ' + (builtMode === 'gate' ? t('gate') : 'RTL');
+  const stale = !!design && buildRevision !== revision;
+  const state = el('build-state');
+  state.hidden = !!design && !stale;
+  state.textContent = state.title = state.hidden ? '' : t(stale ? 'staleSynthesis' : 'unsynthesized');
+  state.classList.toggle('stale', stale);
+  el('scope-status').hidden = el('build-level').hidden = !design;
+  el('build-level').textContent = design ? t(builtMode === 'gate' ? 'gate' : 'rtl') : '';
 }
+
+function renderPlaybackStatus() {
+  const group = el('simulation-state');
+  group.hidden = !design;
+  if (!design) return;
+  const position = frame?.cursor ?? cursor;
+  const state = simulationError ? 'unavailable' : playing ? 'running' : position >= end ? 'ended' : 'paused';
+  if (group.dataset.state !== state || group.lang !== getLocale()) {
+    const labels = { unavailable: 'simUnavailable', running: 'simRunning', ended: 'simEnded', paused: 'simPaused' } as const;
+    group.dataset.state = state;
+    group.lang = getLocale();
+    el('simulation-label').textContent = t(labels[state]);
+  }
+}
+
 function inputsChanged() {
   revision++;
   if (design && buildRevision !== revision) renderSynthesisStatus();
@@ -685,6 +719,7 @@ function showScope() {
     return element;
   }));
   const scope = design.scopes.find(item => item.id === scopes.at(-1))!;
+  el('scope-name').textContent = el('scope-name').title = scope.label;
   const ids = new Set(scope.signalIds);
   void schematic.show(scope, design.signals.filter(signal => ids.has(signal.id)), design.scopes);
   refreshCriticalPath();
@@ -742,6 +777,7 @@ function bindWorker() {
   worker.onerror = event => {
     stop();
     simulationError = event.message || message('simWorkerFailed');
+    renderPlaybackStatus();
     status(simulationError, true);
   };
 }
@@ -759,7 +795,8 @@ function draw() {
   const values = frame?.values ?? [];
   schematic.update(values, palette, radixFor, chipType);
   waveform.update({ signals: watchedSignals(), start: viewStart, end: viewEnd(), cursor: displayCursor, stepPs, frame, palette, radixFor });
-  el('time-readout').textContent = `${nsAt(displayCursor)} / ${nsAt(end)} ns`;
+  el('simulation-time').textContent = el('time-readout').textContent = `${nsAt(displayCursor)} / ${nsAt(end)} ns`;
+  renderPlaybackStatus();
   el('preview').textContent = !design ? '' : simulationError ? t('simUnavailable') : (frame?.computed ?? -1) < viewEnd()
     ? t('computing', { time: Math.max(0, nsAt(frame?.computed ?? 0)) })
     : t('computed', { time: nsAt(Math.min(end, frame!.computed)) });
@@ -839,6 +876,7 @@ function stop() {
   clearInterval(playTimer);
   button('play').classList.remove('playing');
   el('play-label').textContent = t('run');
+  renderPlaybackStatus();
   button('step').disabled = !design || !!simulationError;
   button('cycle').disabled = !design || !!simulationError;
 }
@@ -849,6 +887,7 @@ function toggleRun() {
   playing = true;
   button('play').classList.add('playing');
   el('play-label').textContent = t('pause');
+  renderPlaybackStatus();
   button('step').disabled = true;
   button('cycle').disabled = true;
   let last = performance.now();
@@ -1228,7 +1267,10 @@ function renderLanguage() {
   memory.language();
   const locale = getLocale();
   document.documentElement.lang = locale;
-  for (const choice of languageChoices) choice.setAttribute('aria-pressed', String(choice.value === locale));
+  for (const choice of languageChoices) {
+    choice.setAttribute('aria-pressed', String(choice.value === locale));
+    if (choice.value === locale) el('language-name').textContent = choice.textContent;
+  }
   el('editor-language-note').hidden = locale === startupLocale;
   for (const element of document.querySelectorAll<HTMLElement>('[data-i18n]')) {
     element.textContent = t(element.dataset.i18n as MessageKey);
@@ -1240,7 +1282,7 @@ function renderLanguage() {
   }
   renderOptionHints();
   renderLog();
-  status(statusContent, el('status').classList.contains('error'));
+  status(statusContent, el('notice').dataset.tone === 'error');
   lintStatus(lintContent);
   renderSynthesisStatus();
   el('play-label').textContent = t(playing ? 'pause' : 'run');

@@ -188,7 +188,7 @@ app.whenReady().then(async () => {
     })()`), [prefix + '-out', prefix + '-in', true, true]);
   }
   assert(await evaluate("document.querySelector('#colors img').naturalWidth > 0 && document.getElementById('colors').getAttribute('aria-label') === '配色'"));
-  assert.equal(await evaluate("document.querySelector('.appbar').getBoundingClientRect().height"), 32);
+  assert.equal(await evaluate("document.querySelector('.appbar').getBoundingClientRect().height"), 44);
   if (process.platform === 'win32') {
     await wait("navigator.windowControlsOverlay?.visible", 'native window controls are visible');
   }
@@ -229,14 +229,14 @@ app.whenReady().then(async () => {
   };
   const languageOpen = "document.querySelector('#language-options:popover-open')";
   assert.equal(await evaluate(`Boolean(${languageOpen})`), false);
-  assert(await evaluate(`(async () => {
-    const mask = getComputedStyle(document.querySelector('.language-icon')).maskImage;
-    if (!mask.startsWith('url(')) return false;
-    const image = new Image();
-    image.src = mask.slice(5, -2);
-    await image.decode();
-    return image.naturalWidth > 0;
-  })()`), 'language icon loads from the built app');
+  assert(await evaluate(`['.brand-mark', '#interface-language svg', '#synthesize svg'].every(selector =>
+    document.querySelector(selector).getBBox().width > 0)`), 'toolbar vector icons are visible');
+  assert.equal(await value('file-name'), 'counter.sv');
+  assert.equal(await value('file-kind'), 'SV');
+  assert.equal(await value('source-language'), 'SystemVerilog');
+  assert.equal(await value('language-name'), '简体中文');
+  assert(await evaluate("document.getElementById('simulation-state').hidden"));
+  assert.equal(await value('build-state'), '未综合');
   await pressAt('#interface-language');
   await wait(languageOpen, 'mouse opens the language chooser');
   assert(await evaluate(`(() => {
@@ -295,6 +295,7 @@ app.whenReady().then(async () => {
   await wait("document.querySelector('.view-lines').textContent.trim() === 'Q'", 'editor select all');
   await language('en');
   assert.equal(await evaluate("document.querySelector('.view-lines').textContent.trim()"), 'Q');
+  assert(await evaluate("document.getElementById('active-file').hasAttribute('data-dirty')"));
   assert.equal(await evaluate("document.querySelector('#tabs [data-dirty]').getAttribute('aria-label')"), 'counter.sv (unsaved)');
   await language('zh-CN');
   await evaluate("document.querySelector('.monaco-editor textarea').focus()");
@@ -331,7 +332,7 @@ app.whenReady().then(async () => {
   await click('editor-full');
   await checkLayout('full');
   assert(await evaluate("!!document.querySelector('.editor-panel .panel-header .synth-actions #synthesize + #settings')"));
-  assert.equal(await evaluate("document.getElementById('settings').getBoundingClientRect().width"), 12);
+  assert.equal(await evaluate("document.getElementById('settings').getBoundingClientRect().width"), 24);
   assert(await evaluate("!!document.querySelector('.diagram-panel .panel-header [role=tablist] #mode-rtl[aria-selected=true] + #mode-gate[aria-selected=false]')"));
   await click('settings');
   await evaluate("document.getElementById('extra-commands').value='check'; document.querySelector('#settings-form button[value=apply]').click()");
@@ -342,6 +343,11 @@ app.whenReady().then(async () => {
   assert.equal(await evaluate("document.getElementById('duration').value"), 'period');
   assert((await value('log')).includes('check\nwrite_json design.json'));
   assert(await evaluate("Math.abs(document.querySelector('.editor-panel').clientWidth / document.getElementById('workspace').clientWidth - .25) < .01"));
+  assert.equal(await value('scope-name'), 'counter');
+  assert.equal(await value('build-level'), 'RTL行为级');
+  assert.equal(await value('simulation-label'), '已暂停');
+  assert.equal(await value('simulation-time'), await value('time-readout'));
+  assert(await evaluate("!document.getElementById('active-file').hasAttribute('data-dirty')"));
   const originalEditorWidth = await checkLayout('split');
   const grip = await evaluate(`(() => {
     const rect = document.getElementById('editor-split').getBoundingClientRect();
@@ -452,9 +458,13 @@ app.whenReady().then(async () => {
   assert.equal((await value('synthesize')).trim(), 'Synthesize');
   assert.equal(await evaluate("document.getElementById('save').getAttribute('aria-label')"), 'Save');
   assert.equal(await evaluate("document.querySelector('#schematic svg') === window.schematicBeforeSwitch"), true);
+  assert.equal(await value('language-name'), 'English');
+  assert.equal(await value('simulation-label'), 'Paused');
+  assert.equal(await value('build-level'), 'RTL');
   assert.equal(await value('play-label'), 'Run');
   await click('play');
   assert.equal(await value('play-label'), 'Pause');
+  assert.equal(await value('simulation-label'), 'Running');
   await click('play');
   await click('rewind');
   await click('show-parts');
@@ -479,6 +489,7 @@ app.whenReady().then(async () => {
   await wait("document.getElementById('time-readout').textContent === '0 / 80 ns'", 'end applied while typing');
   await editTime('period', '.075');
   await wait("document.getElementById('status').textContent.includes('正偶数倍')", 'invalid draft');
+  assert.equal(await evaluate("document.getElementById('notice').dataset.tone"), 'error');
   await click('cycle');
   await wait("document.getElementById('time-readout').textContent === '1 / 80 ns'", 'previous valid period retained');
   await editTime('period', '2');
@@ -493,6 +504,7 @@ app.whenReady().then(async () => {
   await wait("document.getElementById('time-readout').textContent === '0 / 100 ns'", 'restored timing');
   await click('step');
   await wait("document.getElementById('time-readout').textContent === '0.05 / 100 ns'", '50 ps step');
+  assert.equal(await value('simulation-time'), '0.05 / 100 ns');
   await click('rewind');
   await click('colors');
   assert.equal(await evaluate("document.querySelectorAll('#color-controls input').length"), 15);
@@ -1109,9 +1121,14 @@ app.whenReady().then(async () => {
   })()`);
   assert.deepEqual(addressPath, [true, true], 'highlight both routed nets across hierarchical address forwarding');
   await click('critical-path');
+  await evaluate("document.querySelector('.part[data-name=data_memory]').dispatchEvent(new MouseEvent('click'))");
+  assert.equal(await value('scope-name'), 'through_path / data_memory');
+  await evaluate("document.querySelector('#scope-path button').click()");
+  assert.equal(await value('scope-name'), 'through_path');
   console.log('OK critical path follows both wires across a nested module feedthrough');
   await click('settings');
   await evaluate("document.getElementById('top').value='memory_test'; document.querySelector('#settings-form button[value=apply]').click()");
+  await wait("document.getElementById('build-state').classList.contains('stale')", 'stale synthesis in status bar');
   await buildMode('rtl');
   await wait("document.querySelector('#schematic svg[aria-label=memory_test]')", 'memory schematic');
   await click('show-memory');
