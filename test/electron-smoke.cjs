@@ -844,6 +844,12 @@ app.whenReady().then(async () => {
      module path_alignment(input [7:0] addr, output [7:0] aligned);
        assign aligned = {addr[7:2], 2'b00};
      endmodule
+     module memory_test(input clk,we,input [1:0] a,input [7:0] d,output [7:0] y,z);
+       reg [7:0] ram[0:3],rom[0:3];
+       initial begin ram[0]=7;rom[0]=12;rom[1]=13;rom[2]=8;rom[3]=9;end
+       always @(posedge clk) if(we) ram[a]<=d;
+       assign y=ram[a];assign z=rom[a];
+     endmodule
      module path_memory(input [7:0] addr, output [5:0] y);
        assign y = addr[7:2] ^ 6'b101010;
      endmodule`}]);
@@ -1046,6 +1052,40 @@ app.whenReady().then(async () => {
   assert.deepEqual(addressPath, [true, true], 'highlight both routed nets across hierarchical address forwarding');
   await click('critical-path');
   console.log('OK critical path follows both wires across a nested module feedthrough');
+  await click('settings');
+  await evaluate("document.getElementById('top').value='memory_test'; document.querySelector('#settings-form button[value=apply]').click()");
+  await buildMode('rtl');
+  await wait("document.querySelector('#schematic svg[aria-label=memory_test]')", 'memory schematic');
+  await click('show-memory');
+  const word = "document.querySelector('#memory-editor [data-index=\"0\"]')?.textContent";
+  const setWord = async text => {
+    await click('mem-edit');
+    await wait("document.querySelector('#memory-change').open", 'word editor');
+    await evaluate(`document.querySelector('#memory-change textarea').value=${JSON.stringify(text)};document.querySelector('#memory-change .primary').click()`);
+  };
+  await evaluate("document.querySelector('#memory-pane button[title=ram]').click()");
+  await wait(word + " === '07'", 'RAM initial value');
+  await setWord('A5');
+  await wait(word + " === 'A5'", 'deposit');
+  await click('mem-undo');
+  await wait(word + " === '07'", 'undo deposit');
+  await click('mem-redo');
+  await wait(word + " === 'A5'", 'redo deposit');
+  await click('mem-events');
+  await evaluate("document.querySelector('.mem-log button').click()");
+  await wait(word + " === '07'", 'delete deposit');
+  await evaluate("document.querySelector('#memory-pane button[title=rom]').click()");
+  assert(await evaluate("document.querySelector('#mem-edit').disabled"));
+  await evaluate("document.querySelector('#mem-mode').value='init';document.querySelector('#mem-mode').dispatchEvent(new Event('change'))");
+  await setWord('3C');
+  await click('mem-apply');
+  await wait("!document.querySelector('#synthesize').disabled && document.querySelector('#mem-apply').disabled", 'ROM synthesis');
+  await click('cycle');
+  await wait("document.getElementById('time-readout').textContent.startsWith('1 /')", 'settled ROM output');
+  await click('show-signals');
+  assert.equal(await listedValue('z'), '3C');
+  await click('mem-close');
+  console.log('OK RAM deposits, history and ROM initialization');
   await language('en');
   await new Promise(resolve => {
     webContents.once('did-finish-load', resolve);

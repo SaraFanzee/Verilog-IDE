@@ -1,3 +1,4 @@
+import { memoryEditor } from './memory-editor';
 import * as monaco from 'monaco-editor/esm/vs/editor/editor.main.js';
 import './style.css';
 import { errorMessage, getLocale, isEnglish, localeStorageKey, message, setLocale, startupLocale, t, translate } from './i18n';
@@ -97,7 +98,7 @@ let watched = new Set<string>();
 const probes = new Map<string, Signal>();
 const displayRadices = new Map<string, Radix>();
 let chipType = '';
-let inspector: 'signals' | 'parts' = 'signals';
+let inspector: 'signals' | 'parts' | 'memory' = 'signals';
 let palette: Palette = { ...defaultPalette };
 const clockOverrides = new Map<string, number>();
 const cellDelays = new Map<string, number>();
@@ -356,9 +357,20 @@ function applyDiagnostics(diagnostics: Diagnostic[]) {
   }));
 }
 
-async function synthesize() {
+const memory = memoryEditor({
+  pause: stop, ns: nsAt,
+  ready: () => !synthesisBusy && !simulationError && frame?.version === version && frame.cursor === cursor && frame.computed >= cursor,
+  deposit(events) { request({type:'deposits', events}); },
+  apply(images) {
+    if (synthesisBusy || buildRevision !== revision || builtMode !== selectedMode) { status(message('memoryStale'),true); return; }
+    void synthesize(images);
+  },
+});
+async function synthesize(images?: BuildOptions['images']) {
+  if (!images && memory.changed() && !window.confirm(t('memoryReset'))) return;
   if (synthesisBusy) { synthesisQueued = true; return; }
   const currentOptions = options();
+  if (images) currentOptions.images = images;
   const started = revision;
   synthesisBusy = true;
   button('synthesize').disabled = true;
@@ -381,6 +393,8 @@ async function synthesize() {
     const sameTop = nextDesign.root === design?.root && !simulationError;
     stop();
     design = nextDesign;
+    if (images) cursor = viewStart = 0;
+    memory.load(design.memories ?? [], images);
     for (const id of probes.keys()) displayRadices.delete(id);
     probes.clear();
     buildRevision = revision;
@@ -471,7 +485,9 @@ function renderInspector() {
   const signals = (design?.signals ?? []).filter(signal => signal.name.toLowerCase().includes(filter));
   const partCounts = new Map<string, number>();
   for (const cell of design?.cells ?? []) partCounts.set(cell.type, (partCounts.get(cell.type) ?? 0) + 1);
-  el('inspector-count').textContent = String(inspector === 'signals' ? signals.length : design?.cells.length ?? 0);
+  el('inspector-count').textContent = String(inspector === 'signals' ? signals.length : inspector === 'memory' ? design?.memories?.length ?? 0 : design?.cells.length ?? 0);
+  el('memory-pane').hidden = inspector !== 'memory';
+  button('show-memory').classList.toggle('selected', inspector === 'memory');
   el('signal-pane').hidden = inspector !== 'signals';
   el('part-pane').hidden = inspector !== 'parts';
   button('zero-delays').disabled = button('reset-delays').disabled = !partCounts.size;
@@ -643,6 +659,7 @@ function request(mutation?: Request['mutation']) {
   worker.postMessage(data);
 }
 function draw() {
+  memory.update(frame);
   const displayCursor = frame?.cursor ?? cursor;
   const values = frame?.values ?? [];
   schematic.update(values, palette, radixFor, chipType);
@@ -1022,6 +1039,7 @@ for (const mode of modes) {
 on('synthesize', 'click', () => { setEditorWidth(.25); void synthesize(); });
 on('log-toggle', 'click', () => showLog(el('log-pane').hidden));
 on('show-signals', 'click', () => { inspector = 'signals'; renderInspector(); });
+on('show-memory', 'click', () => { inspector = 'memory'; renderInspector(); });
 on('show-parts', 'click', () => { inspector = 'parts'; renderInspector(); });
 on('signal-filter', 'input', renderInspector);
 on('rewind', 'click', () => { stop(); seek(0); });
@@ -1093,7 +1111,7 @@ function applyTiming() {
   const resetInputs = stepPs !== step;
   stepPs = step; period = nextPeriod; end = nextEnd;
   refreshCriticalPath();
-  if (resetInputs) { cursor = 0; clockOverrides.clear(); }
+  if (resetInputs) { memory.resetEvents(); cursor = 0; clockOverrides.clear(); }
   cursor = Math.min(cursor, end);
   viewStart = 0; viewSpan = end;
   frame = undefined; simulationError = '';
@@ -1136,6 +1154,7 @@ divider.onpointermove = event => {
 split('inspect-split', '--inspect-width', event => Math.max(174, Math.min(innerWidth - 580, innerWidth - event.clientX - 9)));
 split('wave-split', '--wave-height', event => Math.max(130, Math.min(innerHeight - 310, innerHeight - event.clientY - 27)));
 function renderLanguage() {
+  memory.language();
   const locale = getLocale();
   document.documentElement.lang = locale;
   for (const choice of languageChoices) choice.setAttribute('aria-pressed', String(choice.value === locale));

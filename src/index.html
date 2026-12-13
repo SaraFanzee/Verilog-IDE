@@ -83,9 +83,10 @@
       <div class="splitter vertical" id="inspect-split" aria-hidden="true"></div>
       <aside class="inspector panel" data-i18n-aria-label="inspector">
         <div class="panel-header with-tabs">
-          <button class="selected" id="show-signals" data-i18n="signals"></button><button id="show-parts" data-i18n="parts"></button>
+          <button class="selected" id="show-signals" data-i18n="signals"></button><button id="show-parts" data-i18n="parts"></button><button id="show-memory" data-i18n="memories"></button>
           <span class="spacer"></span><span id="inspector-count"></span>
         </div>
+        <div id="memory-pane" hidden></div>
         <div id="signal-pane">
           <input id="signal-filter" type="search" data-i18n-placeholder="findSignals" data-i18n-aria-label="findSignals">
           <ul id="signals"></ul>
