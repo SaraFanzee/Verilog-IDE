@@ -13,6 +13,7 @@ import { defaultDelay } from './simulation';
 import { criticalPath } from './critical-path';
 import type { Duration } from './simulation';
 import { Waveform } from './wave';
+import { bindWorkspace } from './workspace';
 
 declare global {
   interface Window { desktop: Desktop; }
@@ -25,6 +26,7 @@ const input = (id: string) => el<HTMLInputElement>(id);
 const select = (id: string) => el<HTMLSelectElement>(id);
 const dialog = (id: string) => el<HTMLDialogElement>(id);
 const on = (id: string, event: string, handler: () => void) => el(id).addEventListener(event, handler);
+const workspace = bindWorkspace(el('workspace'), el('editor-layout'));
 const languageControl = button('interface-language');
 const languageMenu = el('language-options');
 const languageChoices = languageMenu.querySelectorAll('button');
@@ -64,8 +66,8 @@ endmodule
 
 monaco.editor.defineTheme('workbench', {
   base: 'vs-dark', inherit: true, rules: [], colors: {
-    'editor.background': '#171d26', 'editorLineNumber.foreground': '#728094',
-    'editor.lineHighlightBackground': '#202a37', 'editorCursor.foreground': '#60dfc6',
+    'editor.background': '#10151e', 'editorLineNumber.foreground': '#728094',
+    'editor.lineHighlightBackground': '#202a37', 'editorCursor.foreground': '#54e0be',
   },
 });
 const editor = monaco.editor.create(el('editor'), {
@@ -1027,14 +1029,6 @@ function showPalette() {
   dialog('color-dialog').showModal();
 }
 
-function split(id: string, variable: string, measure: (event: PointerEvent) => number) {
-  const bar = el(id);
-  bar.onpointerdown = event => { bar.setPointerCapture(event.pointerId); };
-  bar.onpointermove = event => {
-    if (bar.hasPointerCapture(event.pointerId)) document.documentElement.style.setProperty(variable, measure(event) + 'px');
-  };
-}
-
 bindWorker();
 on('new', 'click', () => {
   const demo = files.get('demo');
@@ -1134,7 +1128,7 @@ for (const mode of modes) {
     button('mode-' + target).click();
   };
 }
-on('synthesize', 'click', () => { setEditorWidth(.25); void synthesize(); });
+on('synthesize', 'click', () => { workspace.showSplit(); void synthesize(); });
 on('log-toggle', 'click', () => showLog(el('log-pane').hidden));
 on('show-signals', 'click', () => { inspector = 'signals'; renderInspector(); });
 on('show-memory', 'click', () => { inspector = 'memory'; renderInspector(); });
@@ -1230,27 +1224,6 @@ timingForm.onkeydown = event => {
 };
 timingForm.onsubmit = event => { event.preventDefault(); applyTiming(); };
 
-const workspace = el('workspace');
-let editorFraction = 1;
-function setEditorWidth(fraction: number) {
-  editorFraction = Math.max(0, Math.min(1, fraction));
-  workspace.dataset.editor = editorFraction === 0 ? 'hidden' : editorFraction === 1 ? 'full' : 'split';
-  workspace.style.setProperty('--editor-width', editorFraction * 100 + '%');
-}
-on('editor-less', 'click', () => setEditorWidth(editorFraction > .2501 ? .25 : 0));
-on('editor-more', 'click', () => setEditorWidth(editorFraction < .2499 ? .25 : 1));
-const divider = el('editor-split');
-divider.onpointerdown = event => {
-  if (event.button === 0 && event.target === divider) divider.setPointerCapture(event.pointerId);
-};
-divider.onpointermove = event => {
-  if (!divider.hasPointerCapture(event.pointerId)) return;
-  const bounds = workspace.getBoundingClientRect();
-  const fraction = (event.clientX - bounds.left) / bounds.width;
-  setEditorWidth(fraction < .02 ? 0 : fraction > .98 ? 1 : fraction);
-};
-split('inspect-split', '--inspect-width', event => Math.max(174, Math.min(innerWidth - 580, innerWidth - event.clientX - 9)));
-split('wave-split', '--wave-height', event => Math.max(130, Math.min(innerHeight - 310, innerHeight - event.clientY - 27)));
 function renderLanguage() {
   memory.language();
   const locale = getLocale();
@@ -1299,7 +1272,7 @@ renderLanguage();
 async function openDesktopFiles(startup = false) {
   const { sources, failed } = await window.desktop.takeFiles();
   openSources(sources);
-  if (sources.length && editorFraction === 0) setEditorWidth(.25);
+  if (sources.length) workspace.revealEditor();
   if (startup && !sources.length && !failed.length && !files.size) {
     switchTab(addFile({ id: 'demo', name: 'counter.sv', text: sample }));
     queueLint();

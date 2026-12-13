@@ -168,7 +168,7 @@ app.whenReady().then(async () => {
     return;
   }
   await wait("document.querySelector('.monaco-editor') && document.getElementById('lint-status').textContent.includes('语法通过')", 'live lint');
-  await click('editor-less');
+  await click('editor-side');
   await click('show-parts');
   assert(await evaluate(`(() => {
     const heading = document.querySelector('.part-delay-heading').getBoundingClientRect();
@@ -177,7 +177,7 @@ app.whenReady().then(async () => {
     return heading.width > 0 && heading.bottom <= zero.top && zero.top === reset.top && heading.right === reset.right;
   })()`), 'delay buttons share a row below the right-aligned delay heading');
   await click('show-signals');
-  await click('editor-more');
+  await click('editor-full');
   assert.equal(Menu.getApplicationMenu(), null);
   assert.deepEqual(await evaluate("[...document.querySelectorAll('.editor-panel .panel-header .file-actions button')].map(button => button.id)"), ['new', 'open', 'save']);
   for (const prefix of ['diagram', 'wave']) {
@@ -301,32 +301,35 @@ app.whenReady().then(async () => {
   await key('z', ['control']); await wait(sampleRestored, 'editor undo');
   await key('y', ['control']); await wait('!' + sampleRestored, 'editor redo');
   await key('z', ['control']); await wait(sampleRestored, 'restore source');
-  assert(await evaluate("document.querySelector('.results').getBoundingClientRect().width === 0"));
-  const splitterGeometry = () => evaluate(`(() => {
-    const splitter = document.getElementById('editor-split');
-    const box = splitter.getBoundingClientRect();
-    const line = getComputedStyle(splitter, '::before');
-    const left = parseFloat(line.left);
-    const right = box.width - left - parseFloat(line.width);
-    const buttons = [...splitter.querySelectorAll('button')].filter(button => button.getClientRects().length);
-    return { left, right, buttons: buttons.map(button => {
-      const rect = button.getBoundingClientRect();
-      const artwork = getComputedStyle(button, '::before');
-      const [xScale, yScale] = artwork.scale.split(' ').map(Number);
-      const edge = button.id === 'editor-less' ? rect.right : rect.left;
-      return [rect.width, rect.height, Math.abs(xScale) * parseFloat(artwork.width),
-        yScale * parseFloat(artwork.height), edge - box.left - box.width / 2,
-        rect.top + rect.height / 2 - box.top - box.height / 2];
-    }) };
-  })()`);
-  const buttonGeometry = [12, 208, 7, 144, 0, 0];
-  assert.deepEqual(await splitterGeometry(), { left: 4, right: 4, buttons: [buttonGeometry] }, 'full editor splitter');
-  await click('editor-less');
-  assert.deepEqual(await splitterGeometry(), { left: 4, right: 4, buttons: [buttonGeometry, buttonGeometry] }, 'split editor splitter');
-  await click('editor-less');
-  assert.equal(await evaluate("document.getElementById('workspace').dataset.editor"), 'hidden');
-  assert.deepEqual(await splitterGeometry(), { left: 4, right: 4, buttons: [buttonGeometry] }, 'hidden editor splitter');
-  await click('editor-more'); await click('editor-more');
+  const checkLayout = async mode => {
+    const layout = await evaluate(`(() => {
+      const width = selector => document.querySelector(selector).clientWidth;
+      return [
+        document.getElementById('workspace').dataset.editor,
+        [...document.querySelectorAll('#editor-layout [aria-pressed=true]')].map(b => b.value),
+        width('.editor-panel'), width('.diagram-row'), width('#editor-split'),
+        width('.transport'), width('.wave-panel'), width('#workspace')
+      ];
+    })()`);
+    const [current, selected, editor, diagram, divider, transport, wave, total] = layout;
+    assert.equal(current, mode);
+    assert.deepEqual(selected, [mode]);
+    assert.equal(editor > 0, mode !== 'hidden');
+    assert.equal(diagram > 0, mode !== 'full');
+    assert.equal(divider > 0, mode === 'split');
+    assert(Math.abs(editor + diagram + divider - total) <= 1);
+    assert.equal(transport, mode === 'full' ? 0 : total);
+    assert.equal(wave, transport);
+    return editor;
+  };
+  await checkLayout('full');
+  await pressAt('#editor-hide');
+  await wait("document.getElementById('workspace').dataset.editor === 'hidden'", 'hide editor from title bar');
+  await checkLayout('hidden');
+  await click('editor-side');
+  await checkLayout('split');
+  await click('editor-full');
+  await checkLayout('full');
   assert(await evaluate("!!document.querySelector('.editor-panel .panel-header .synth-actions #synthesize + #settings')"));
   assert.equal(await evaluate("document.getElementById('settings').getBoundingClientRect().width"), 12);
   assert(await evaluate("!!document.querySelector('.diagram-panel .panel-header [role=tablist] #mode-rtl[aria-selected=true] + #mode-gate[aria-selected=false]')"));
@@ -339,6 +342,22 @@ app.whenReady().then(async () => {
   assert.equal(await evaluate("document.getElementById('duration').value"), 'period');
   assert((await value('log')).includes('check\nwrite_json design.json'));
   assert(await evaluate("Math.abs(document.querySelector('.editor-panel').clientWidth / document.getElementById('workspace').clientWidth - .25) < .01"));
+  const originalEditorWidth = await checkLayout('split');
+  const grip = await evaluate(`(() => {
+    const rect = document.getElementById('editor-split').getBoundingClientRect();
+    return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
+  })()`);
+  webContents.sendInputEvent({ type: 'mouseDown', ...grip, button: 'left', clickCount: 1 });
+  webContents.sendInputEvent({ type: 'mouseMove', ...grip, x: grip.x + 60, modifiers: ['leftButtonDown'] });
+  webContents.sendInputEvent({ type: 'mouseUp', ...grip, x: grip.x + 60, button: 'left', clickCount: 1 });
+  await wait(`document.querySelector('.editor-panel').clientWidth > ${originalEditorWidth + 50}`, 'resize source panel');
+  const resizedWidth = await checkLayout('split');
+  await click('editor-hide');
+  await checkLayout('hidden');
+  await click('editor-full');
+  await checkLayout('full');
+  await click('editor-side');
+  assert.equal(await checkLayout('split'), resizedWidth, 'remember the dragged split across both focus modes');
   assert(await evaluate("document.querySelector('.bus-wire + .wire-hit title').textContent.includes('4 bit')"));
   assert.match(await evaluate("document.querySelector('.bus-wire + .wire-hit title').textContent"), /\n到达延迟 · \d+(?:\.\d+)? (ps|ns)$/);
   assert.equal(await value('show-signals'), '声明信号');
@@ -676,12 +695,12 @@ app.whenReady().then(async () => {
   await wait(`${viewport} !== ${JSON.stringify(pan)}`, 'left-button panning');
   await mkdir('.test-output', { recursive: true });
   await writeFile('.test-output/workbench.png', (await webContents.capturePage()).toPNG());
-  await click('editor-less');
+  await click('editor-hide');
   await evaluate("for (const id of ['mode-gate','mode-rtl','mode-gate','mode-rtl']) document.getElementById(id).click()");
   await wait("document.querySelector('#schematic[aria-busy=false][aria-labelledby=mode-rtl] svg')", 'rapid mode switches');
   assert.deepEqual(synthesisModes, ['rtl', 'gate', 'rtl']);
   assert.equal(await evaluate("document.getElementById('workspace').dataset.editor"), 'hidden');
-  await click('editor-more');
+  await click('editor-side');
   const source = process.env.VERILOG_IDE_SMOKE_SOURCE;
   if (source) {
     ipcMain.removeHandler('open');
