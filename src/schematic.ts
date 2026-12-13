@@ -285,10 +285,9 @@ export class Schematic {
         }
       });
       this.overlay = svg('g', { class: 'critical-wires', 'aria-hidden': 'true' });
-      drawing.append(this.overlay);
       const pinLabels = svg('g', { class: 'pin-labels' });
       nodes.forEach((node, index) => this.drawPart(drawing, pinLabels, { ...node, box: data.boxes[index] }, signalById, nets));
-      drawing.append(pinLabels, labels);
+      drawing.append(this.overlay, pinLabels, labels);
       this.drawing = drawing;
       this.host.replaceChildren(drawing);
       const newPort = oldPosition ? nodes.findIndex(n => n.part.id === resizedPort) : -1;
@@ -429,9 +428,10 @@ export class Schematic {
       const roof = vertical ? shape.roofAt((x - inset) / sx) : 0;
       const edgeY = !vertical ? y : at.side === 'top' ? roof : height - roof;
       const line = { x1: x, y1: y, x2: edge, y2: edgeY };
-      if (bits.length > 1) group.append(svg('line', { class: 'bus-outline', ...line }));
-      const stub = svg('line', { class: bits.length > 1 ? 'symbol-pin bus-wire' : 'symbol-pin', ...line, 'stroke-width': 1.35 });
-      group.append(stub);
+      // Paint beneath the body so the overlapping line cap stops at the symbol border.
+      if (bits.length > 1) group.insertBefore(svg('line', { class: 'bus-outline', ...line }), body);
+      const stub = svg('line', { class: bits.length > 1 ? 'symbol-pin bus-wire' : 'symbol-pin', ...line });
+      group.insertBefore(stub, body);
       slot.stub = stub;
       if (inputBubble) group.append(svg('circle', { class: 'inversion gate-detail', cx: end - 3, cy: y, r: 3 }));
       if (clock) group.append(svg('path', { d: `M 8 ${y - 5} L 16 ${y} L 8 ${y + 5}`, class: 'symbol-detail' }));
@@ -557,8 +557,19 @@ export class Schematic {
     this.critical = path;
     for (const { shape, part } of this.groups) shape.classList.toggle('critical-part', !!path?.parts.has(part.id));
     this.overlay?.replaceChildren();
-    this.drawing?.querySelectorAll('.critical-pin').forEach(pin => pin.classList.remove('critical-pin'));
+    this.drawing?.querySelectorAll('.critical-pin').forEach(pin => pin.remove());
     if (!path || !this.overlay) return;
+    // Keep the live signal stroke underneath the fixed-width highlight, as on routed wires.
+    const highlighted = new Set<SVGLineElement>();
+    const highlightPin = ({ stub }: Slot) => {
+      if (!stub || highlighted.has(stub)) return;
+      highlighted.add(stub);
+      const line = stub.cloneNode(false) as SVGLineElement;
+      line.classList.replace('symbol-pin', 'critical-pin');
+      line.removeAttribute('stroke');
+      line.setAttribute('aria-hidden', 'true');
+      stub.after(line);
+    };
     for (const { bit, from, to } of path.links) {
       const traces = this.traces.get(bit) ?? [];
       const carries = (trace: Trace, local: number) =>
@@ -579,8 +590,8 @@ export class Schematic {
           let current: typeof segment | undefined = segment;
           while (current) {
             const { start, trace } = current;
-            start.slot.stub?.classList.add('critical-pin');
-            end.slot.stub?.classList.add('critical-pin');
+            highlightPin(start.slot);
+            highlightPin(end.slot);
             if (isAdapter(start.part) || start.part.child) start.slot.stub?.parentElement?.classList.add('critical-part');
             const points = routeBranch(trace.route, start.point, end.point);
             if (points.length) this.overlay.append(svg('path', { d: points.map((p, j) => `${j ? 'L' : 'M'} ${px(p.x)} ${px(p.y)}`).join(' ') }));

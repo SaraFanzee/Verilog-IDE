@@ -844,6 +844,11 @@ app.whenReady().then(async () => {
     const total = rows.reduce((sum, row) => sum + Number(row.querySelector('.part-quantity').textContent), 0);
     return total > 0 && Number(document.getElementById('inspector-count').textContent) === total;
   })()`), 'component count is the sum of instances');
+  const pinPaint = `[...document.querySelectorAll('#schematic .symbol-pin')].map(pin => {
+    const { stroke, strokeWidth, opacity, vectorEffect } = getComputedStyle(pin);
+    return [stroke, strokeWidth, opacity, vectorEffect];
+  })`;
+  const normalPins = await evaluate(pinPaint);
   await click('critical-path');
   assert.equal(await evaluate("document.getElementById('critical-path').getAttribute('aria-pressed')"), 'true');
   assert(await evaluate(`(() => {
@@ -867,10 +872,22 @@ app.whenReady().then(async () => {
       }))],
     };
   })()`;
+  assert.deepEqual(await evaluate(pinPaint), normalPins, 'highlight preserves signal paint on every pin');
+  assert(await evaluate(`[...document.querySelectorAll('.critical-pin')].every(line =>
+    line.previousElementSibling.matches('.symbol-pin') && getComputedStyle(line).pointerEvents === 'none')`),
+    'highlight leaves pin tooltips and context menus accessible');
+  const alignedPins = `['.bus-wire', ':not(.bus-wire)'].every(kind => {
+    const pin = getComputedStyle(document.querySelector('.symbol-pin' + kind));
+    const wire = getComputedStyle(document.querySelector('.schematic-wire' + kind));
+    return pin.strokeWidth === wire.strokeWidth && pin.vectorEffect === wire.vectorEffect
+      && pin.opacity === wire.opacity && [pin.strokeLinecap, wire.strokeLinecap].includes('square');
+  })`;
+  assert(await evaluate(alignedPins), 'bus and single-wire contacts overlap with matching stroke widths');
   const fittedStrokes = await evaluate(criticalStrokes);
   assert(fittedStrokes.busPins > 0, 'fixture includes critical bus pins');
   assert.deepEqual(fittedStrokes.strokes, ['2.6px non-scaling-stroke']);
   for (let step = 0; step < 10; step++) await click('diagram-out');
+  assert(await evaluate(alignedPins), 'pin widths still match in overview');
   const reducedStrokes = await evaluate(criticalStrokes);
   assert(reducedStrokes.busWidth < 1 && reducedStrokes.busWidth < fittedStrokes.busWidth);
   assert.equal(reducedStrokes.busPins, fittedStrokes.busPins);
