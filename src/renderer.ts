@@ -1,3 +1,4 @@
+import { bindDiagnostics } from './diagnostics';
 import { memoryEditor } from './memory-editor';
 import * as monaco from 'monaco-editor/esm/vs/editor/editor.main.js';
 import './style.css';
@@ -5,7 +6,7 @@ import { errorMessage, getLocale, isEnglish, localeStorageKey, message, setLocal
 import type { Message, MessageKey } from './i18n';
 import { compile, formatValue, parseValue, radixShort } from './design';
 import type { Design, Logic, Part, Radix, Signal, Vector } from './design';
-import type { BuildOptions, BuildResult, Desktop, Diagnostic, Source } from './protocol';
+import type { BuildOptions, Desktop, Diagnostic, Source } from './protocol';
 import { Schematic, defaultPalette } from './schematic';
 import type { Palette } from './schematic';
 import type { Frame, Request } from './sim-worker';
@@ -389,11 +390,10 @@ async function lint() {
   try {
     const result = await window.desktop.hdl(snapshot(), options(), true);
     if (started !== revision || job !== jobSequence) return;
-    applyDiagnostics(result.diagnostics);
-    const errors = result.diagnostics.filter(item => item.severity === 'error').length;
+    const errors = applyDiagnostics(result.diagnostics);
     lintStatus(errors ? message('lintErrors', { count: errors }) : !result.ok ? message('lintFailed')
       : result.diagnostics.length ? message('lintDiagnostics', { count: result.diagnostics.length }) : message('lintPassed'));
-    if (logMode === 'lint') renderLog(result);
+    if (logMode === 'lint') problems.setOutput(result);
   } catch (error) {
     if (started === revision) { lintStatus(message('lintFailed')); status(errorMessage(error), true); }
   } finally {
@@ -402,19 +402,33 @@ async function lint() {
   }
 }
 
+const problems = bindDiagnostics(id => files.get(id)?.source.name ?? id, item => {
+  if (!files.has(item.id)) return;
+  switchTab(item.id);
+  const position = { lineNumber: item.line, column: item.column };
+  editor.setPosition(position);
+  editor.revealPositionInCenter(position);
+  editor.focus();
+});
+
+const markerSeverity = {
+  error: monaco.MarkerSeverity.Error,
+  warning: monaco.MarkerSeverity.Warning,
+  note: monaco.MarkerSeverity.Info,
+};
 function applyDiagnostics(diagnostics: Diagnostic[]) {
-  for (const [id, file] of files) monaco.editor.setModelMarkers(file.model, 'hdl', diagnostics.filter(item => item.id === id).map(item => ({
-    startLineNumber: item.line, endLineNumber: item.line, startColumn: item.column, endColumn: item.column + 1,
-    message: item.message, severity: item.severity === 'error' ? monaco.MarkerSeverity.Error : item.severity === 'warning' ? monaco.MarkerSeverity.Warning : monaco.MarkerSeverity.Info,
-  })));
-  el('problem-count').textContent = diagnostics.length ? String(diagnostics.length) : '';
-  el('diagnostics').replaceChildren(...diagnostics.map(item => {
-    const control = document.createElement('button');
-    control.textContent = `${files.get(item.id)?.source.name}:${item.line}:${item.column} · ${item.message}`;
-    control.classList.toggle('error', item.severity === 'error');
-    control.onclick = () => { switchTab(item.id); editor.revealPositionInCenter({ lineNumber: item.line, column: item.column }); editor.setPosition({ lineNumber: item.line, column: item.column }); editor.focus(); };
-    return control;
-  }));
+  const byFile = new Map<string, monaco.editor.IMarkerData[]>();
+  for (const { id, line, column, message, severity } of diagnostics) {
+    const markers = byFile.get(id) ?? [];
+    const word = files.get(id)?.model.getWordAtPosition({ lineNumber: line, column });
+    markers.push({
+      startLineNumber: line, endLineNumber: line, startColumn: column,
+      endColumn: word?.endColumn ?? column + 1, message, severity: markerSeverity[severity],
+    });
+    byFile.set(id, markers);
+  }
+  for (const [id, file] of files) monaco.editor.setModelMarkers(file.model, 'hdl', byFile.get(id) ?? []);
+  return problems.update(diagnostics);
 }
 
 const memory = memoryEditor({
@@ -452,10 +466,10 @@ async function synthesize(images?: BuildOptions['images']) {
     const result = await window.desktop.hdl(snapshot(), currentOptions, false);
     if (synthesisQueued) return;
     if (started !== revision) { status(message('synthInputsChanged')); return; }
-    renderLog(result);
-    if (result.diagnostics.length) applyDiagnostics(result.diagnostics);
+    problems.setOutput(result);
+    applyDiagnostics(result.diagnostics);
     if (!result.ok || !result.netlist || !result.top) {
-      showLog(true);
+      problems.show(result.diagnostics.length ? 'diagnostics' : 'log');
       status(message('synthFailed'), true);
       return;
     }
@@ -489,8 +503,10 @@ async function synthesize(images?: BuildOptions['images']) {
     status(message('synthDone', { count: design.cells.length }));
   } catch (error) {
     if (synthesisQueued) return;
-    showLog(true);
-    status(errorMessage(error), true);
+    const detail = errorMessage(error);
+    problems.setOutput(typeof detail === 'string' ? { log: detail } : { log: '', logMessage: detail });
+    problems.show('log');
+    status(detail, true);
   } finally {
     synthesisBusy = false;
     if (synthesisQueued) {
@@ -502,18 +518,6 @@ async function synthesize(images?: BuildOptions['images']) {
       el('schematic').setAttribute('aria-busy', 'false');
     }
   }
-}
-
-let currentLog: Pick<BuildResult, 'log' | 'logMessage'> = { log: '' };
-function renderLog(result = currentLog) {
-  currentLog = result;
-  el('log').textContent = result.logMessage
-    ? [translate(result.logMessage), result.log].filter(Boolean).join('\n') : result.log;
-}
-
-function showLog(visible: boolean) {
-  el('log-pane').hidden = !visible;
-  button('log-toggle').setAttribute('aria-expanded', String(visible));
 }
 
 const signalGlyphs = {
@@ -1190,7 +1194,6 @@ for (const mode of modes) {
   };
 }
 on('synthesize', 'click', () => { workspace.showSplit(); void synthesize(); });
-on('log-toggle', 'click', () => showLog(el('log-pane').hidden));
 on('show-signals', 'click', () => { inspector = 'signals'; renderInspector(); });
 on('show-memory', 'click', () => { inspector = 'memory'; renderInspector(); });
 on('show-parts', 'click', () => { inspector = 'parts'; renderInspector(); });
@@ -1303,7 +1306,7 @@ function renderLanguage() {
     }
   }
   renderOptionHints();
-  renderLog();
+  problems.language();
   status(statusContent, el('notice').dataset.tone === 'error');
   lintStatus(lintContent);
   renderSynthesisStatus();

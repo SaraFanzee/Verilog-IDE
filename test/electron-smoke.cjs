@@ -324,6 +324,7 @@ app.whenReady().then(async () => {
   await key('z', ['control']); await wait(sampleRestored, 'editor undo');
   await key('y', ['control']); await wait('!' + sampleRestored, 'editor redo');
   await key('z', ['control']); await wait(sampleRestored, 'restore source');
+  await wait("!document.querySelector('#tabs [data-dirty]')", 'undo restored the saved model');
   await key('Home', ['control']);
   await wait("document.getElementById('source-module').textContent === 'counter'", 'restore module after undo');
   const checkLayout = async mode => {
@@ -458,7 +459,7 @@ app.whenReady().then(async () => {
   assert(await evaluate(headersFit), 'editor buttons and centered module name at minimum window width');
   assert(await evaluate(sameRow));
   const clippedButtons = `(() => {
-    const controls = [...document.querySelectorAll('.panel-header button, .transport button, .part-actions button, #log-toggle')]
+    const controls = [...document.querySelectorAll('.panel-header button, .transport button, .part-actions button, .diagnostic-bar button')]
       .filter(button => button.getClientRects().length);
     const outside = (inner, outer) => inner.left < outer.left - 1 || inner.right > outer.right + 1
       || inner.top < outer.top - 1 || inner.bottom > outer.bottom + 1;
@@ -1213,6 +1214,65 @@ app.whenReady().then(async () => {
   const englishActions = await evaluate(`[...${editMenu}.querySelectorAll('.action-label')].map(el => el.textContent.trim())`);
   assert(englishActions.includes('Cut') && englishActions.includes('Undo') && englishActions.includes('Command Palette'));
   console.log('OK bilingual workbench, narrow layouts, saved locale and English Monaco menu');
+  await key('Escape');
+  ipcMain.removeHandler('open');
+  ipcMain.handle('open', async () => [
+    { id: 'diag-counter', name: 'counter.sv', text: `module counter (
+  input logic clk, reset, en,
+  input logic [7:0] data_in,
+  output logic [3:0] count
+);
+  always_ff @(posedge clk)
+    if (reset)
+      count <= 4'd32;
+    else if (enb)
+      count <= data_in;
+endmodule` },
+    { id: 'diag-bus', name: 'bus.v', text: 'module bus; endmodule' },
+  ]);
+  await click('open');
+  await wait("document.querySelector('#diagnostics [data-severity=error]')", 'live diagnostics');
+  assert.equal(await value('source-filename'), 'bus.v');
+  assert.equal(await value('error-count'), '1');
+  assert.equal(await value('warning-count'), '1');
+  assert.equal(await value('problem-count'), '3');
+  assert(await evaluate("document.getElementById('log-pane').hidden"));
+  await click('diagnostic-tab');
+  const errorRow = '#diagnostics [data-severity=error]';
+  assert.match(await evaluate("document.querySelector('#diagnostics [data-severity=error] small').textContent"), /counter.sv.*Ln 9, Col 14/);
+  await pressAt(errorRow);
+  await wait("document.getElementById('source-filename').textContent === 'counter.sv' && document.querySelector('.monaco-editor textarea:focus')", 'diagnostic jumps to its file');
+  await wait("document.querySelector('.line-numbers.active-line-number')?.textContent.trim() === '9'", 'Monaco selects the right line');
+  const rawLog = await value('log');
+  assert(rawLog.includes('enb') && rawLog.includes('warning:'));
+  await language('zh-CN');
+  assert.match(await evaluate("document.querySelector('#diagnostics [aria-current] small').textContent"), /9 行，14 列/);
+  await click('log-tab');
+  assert.equal(await value('log'), rawLog);
+  assert(await evaluate("document.getElementById('diagnostics').hidden && !document.getElementById('log').hidden"));
+  await evaluate("document.getElementById('log-tab').focus()");
+  await key('Left');
+  await wait("document.getElementById('diagnostic-tab').getAttribute('aria-selected') === 'true'", 'keyboard switches output tabs');
+  const resize = await evaluate(`(() => {
+    const r = document.getElementById('diagnostic-grip').getBoundingClientRect();
+    return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+  })()`);
+  const panelHeight = "document.getElementById('log-pane').clientHeight";
+  const initialPanel = await evaluate(panelHeight);
+  webContents.sendInputEvent({ type:'mouseDown', ...resize, button:'left', clickCount:1 });
+  webContents.sendInputEvent({ type:'mouseMove', ...resize, y: resize.y - 90, modifiers:['leftButtonDown'] });
+  webContents.sendInputEvent({ type:'mouseUp', ...resize, y: resize.y - 90, button:'left', clickCount:1 });
+  await wait(panelHeight + ' > ' + (initialPanel + 60), 'drag output panel up');
+  const resizedPanel = await evaluate(panelHeight);
+  await click('log-toggle');
+  assert.equal(await evaluate(panelHeight), 0);
+  await click('log-toggle');
+  assert.equal(await evaluate(panelHeight), resizedPanel);
+  await click('log-toggle');
+  await click('synthesize');
+  await wait("!document.getElementById('synthesize').disabled && !document.getElementById('log-pane').hidden", 'build failure opens output panel');
+  assert((await value('log')).includes('[job.ys]'));
+  console.log('OK diagnostic counts, source navigation, tab switching, raw output, resize and collapse');
   clearTimeout(timeout);
   console.log('OK Electron UI: editor, live lint, synthesis, schematic input, stepping and historical edit');
   app.exit();

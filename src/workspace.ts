@@ -1,6 +1,6 @@
 type EditorMode = 'full' | 'split' | 'hidden';
 
-function bindDivider(bar: HTMLElement, resize: (event: PointerEvent) => void) {
+export function bindDivider(bar: HTMLElement, resize: (event: PointerEvent) => void) {
   bar.onpointerdown = event => {
     if (event.button === 0) bar.setPointerCapture(event.pointerId);
   };

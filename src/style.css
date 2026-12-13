@@ -228,11 +228,57 @@ main { display: flex; flex: 1; min-height: 0; border-top: 1px solid var(--line);
 #editor { flex: 1; min-height: 0; background: var(--input); }
 #editor .hdl-module { color: var(--accent); }
 #editor .line-numbers { font-size: 12px; }
-.diagnostic { border-top: 1px solid var(--line); }
-.diagnostic > button { width: 100%; text-align: left; background: var(--surface); border: none; }
-#log-pane { max-height: 155px; overflow: auto; padding: 5px; }
-#log { font: 11px/1.45 var(--mono); white-space: pre-wrap; margin: 4px; color: var(--muted); overflow-wrap: anywhere; }
-#diagnostics button { display: block; white-space: normal; text-align: left; margin: 3px 0; width: 100%; }
+.diagnostic {
+  display: flex; flex-direction: column; flex: none; max-height: 58%; min-height: 36px;
+  background: #141b25; border-top: 1px solid var(--line);
+}
+#diagnostic-grip { flex-basis: 6px; }
+.diagnostic-bar, .diagnostic-bar [role="tablist"], .diagnostic-bar button, .diagnostic-bar .summary {
+  display: flex; align-items: center; gap: 6px;
+}
+.diagnostic-bar { flex: none; min-height: 35px; padding: 0 6px; background: var(--surface); border-bottom: 1px solid var(--line); }
+.diagnostic-bar [role="tablist"] { gap: 1px; }
+.diagnostic button {
+  background: transparent; border: 0; border-radius: 0; color: var(--muted); padding: 0 8px;
+  min-height: 35px; outline-offset: -2px;
+}
+.diagnostic button:hover:enabled { background: #243143; color: var(--text); }
+.diagnostic-bar [aria-selected="true"] { color: var(--accent); box-shadow: inset 0 -2px var(--accent); }
+.diagnostic-bar .summary { gap: 4px; margin-left: 4px; font: 12px var(--mono); }
+.diagnostic-bar > svg, #problem-count:empty { display: none; }
+#problem-count { background: #293544; border-radius: 5px; font: 12px var(--mono); padding: 2px 5px; }
+.diagnostic [data-severity="error"] { --tone: #fd8f97; }
+.diagnostic [data-severity="warning"] { --tone: #f2bf70; }
+.diagnostic [data-severity="note"] { --tone: #89bcff; }
+.diagnostic svg {
+  width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; color: var(--tone, currentColor);
+  stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
+}
+#log-toggle[aria-expanded="false"] svg { transform: rotate(180deg); }
+#log-pane { height: var(--diagnostic-height, 160px); min-height: 0; }
+#log-pane [role="tabpanel"] { height: 100%; overflow: auto; margin: 0; outline-offset: -2px; }
+#log-pane [role="tabpanel"]:empty::before {
+  content: attr(data-empty); display: grid; place-items: center; height: 100%; color: var(--muted); font: 12px var(--font);
+}
+#diagnostics button {
+  display: flex; align-items: flex-start; gap: 10px; padding: 10px 13px; border-bottom: 1px solid var(--line);
+  width: 100%; color: var(--text); text-align: left; line-height: 1.45; white-space: pre-wrap;
+}
+#diagnostics button[aria-current="true"] { background: #202b3a; box-shadow: inset 2px 0 var(--tone); }
+#diagnostics svg { margin-top: 2px; }
+#diagnostics small { display: block; font: 12px/19px var(--mono); color: var(--muted); margin-top: 3px; }
+#log { padding: 10px 12px; font: 12px/20px var(--mono); background: var(--input); white-space: pre-wrap; overflow-wrap: anywhere; }
+#log [data-severity] { color: var(--tone); }
+@container editor (max-width: 265px) {
+  .diagnostic-bar { gap: 2px; padding-inline: 2px; }
+  .diagnostic-bar button { padding-inline: 4px; gap: 3px; font-size: 12px; }
+  .diagnostic-bar .summary { margin-left: 0; gap: 2px; }
+}
+@container editor (max-width: 220px) {
+  .diagnostic-bar .summary, #problem-count { display: none; }
+  .diagnostic-bar button { padding-inline: 2px; font-size: 11px; }
+  #diagnostics button { gap: 5px; padding: 6px; }
+}
 #scope-path { grid-area: path; justify-self: center; max-width: 100%; display: flex; gap: 4px; align-items: center; overflow-x: auto; white-space: nowrap; color: var(--muted); }
 #scope-path > :only-child { overflow: hidden; text-overflow: ellipsis; }
 #schematic { flex: 1; min-height: 0; position: relative; overflow: hidden; touch-action: none; cursor: grab; background-color: var(--diagram-background); background-image: radial-gradient(color-mix(in srgb, var(--diagram-background) 75%, #8a9ebf) 1px, transparent 1px); background-size: 16px 16px; }
