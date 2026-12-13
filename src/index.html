@@ -301,6 +301,63 @@
       </div>
     </form>
   </dialog>
+  <section id="memory-editor" role="dialog" aria-labelledby="mem-title" hidden>
+    <header>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5h20v5a2 2 0 0 0 0 4v2H2v-2a2 2 0 0 0 0-4zM6 9v3m4-3v3m4-3v3m4-3v3M5 16v3m4-3v3m6-3v3m4-3v3"/></svg>
+      <strong id="mem-title"></strong><span id="mem-size"></span><time></time>
+      <button id="mem-close" class="close-icon" data-i18n-title="close" data-i18n-aria-label="close"></button>
+    </header>
+    <div class="mem-tools">
+      <div id="mem-mode" role="radiogroup" data-i18n-aria-label="memoryMode">
+        <label><input type="radio" name="memory-mode" id="mem-live" checked><span data-i18n="memoryLive"></span></label>
+        <label><input type="radio" name="memory-mode" id="mem-init"><span data-i18n="memoryInitial"></span></label>
+      </div>
+      <select id="mem-base" data-i18n-aria-label="radix"><option value="hex">HEX</option><option value="bin">BIN</option><option value="uint">DEC</option><option value="int">SDEC</option></select>
+      <select id="mem-cols" data-i18n-title="memoryColumns" data-i18n-aria-label="memoryColumns"></select>
+      <select id="mem-view" data-i18n-aria-label="memoryAddressMode"></select>
+    </div>
+    <div class="mem-findbar">
+      <div><input id="mem-address" spellcheck="false" data-i18n-aria-label="memoryAddress" data-i18n-title="memoryAddress"><button id="mem-go" data-i18n="memoryGo"></button></div>
+      <div><input id="mem-search" spellcheck="false" data-i18n-placeholder="value" data-i18n-aria-label="value"><button id="mem-find" data-i18n="memoryFind"></button></div>
+      <div class="mem-pages">
+        <button id="mem-prev" data-i18n-title="previousPage" data-i18n-aria-label="previousPage"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button>
+        <span id="mem-page"></span>
+        <button id="mem-next" data-i18n-title="nextPage" data-i18n-aria-label="nextPage"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+      </div>
+    </div>
+    <div class="mem-grid" tabindex="0"><table aria-labelledby="mem-title"><thead></thead><tbody></tbody></table></div>
+    <div class="mem-key">
+      <span data-i18n="memoryRead"></span><span data-i18n="memoryWrite"></span><span data-i18n="memoryChanged"></span><span data-i18n="memoryDeposit"></span><span>X / Z</span>
+    </div>
+    <div class="mem-info">
+      <span id="mem-selection"></span><span id="mem-readonly"></span>
+      <button id="mem-events" aria-controls="mem-log" aria-expanded="false"></button>
+    </div>
+    <div id="mem-log" class="mem-log" hidden></div>
+    <div class="mem-actions">
+      <button id="mem-edit" class="primary"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5l5 5M3 21l5-1L21 7l-4-4L4 16z"/></svg><span data-i18n="memoryEdit"></span></button>
+      <button id="mem-fill" data-i18n="memoryFill"></button>
+      <button id="mem-copy" data-i18n-title="copy" data-i18n-aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2"/></svg><span data-i18n="copy"></span></button>
+      <button id="mem-undo" data-i18n-title="undo" data-i18n-aria-label="undo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l-6 6 6 6M3 11h14a4 4 0 0 1 0 8h-2"/></svg></button>
+      <button id="mem-redo" data-i18n-title="redo" data-i18n-aria-label="redo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 6 6-6 6m6-6H7a4 4 0 0 0 0 8h2"/></svg></button>
+      <button id="mem-more" popovertarget="mem-files" data-i18n-title="memoryFiles" data-i18n-aria-label="memoryFiles"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.1m6.9 0h.1m6.9 0h.1" stroke-width="3.5"/></svg></button>
+      <div id="mem-files" popover>
+        <select id="mem-file" data-i18n-aria-label="memoryFileFormat" data-i18n-title="memoryFileFormat"></select>
+        <button id="mem-import" data-i18n="memoryImport" data-i18n-title="memoryImportHint"></button>
+        <button id="mem-export" data-i18n="memoryExport" data-i18n-title="memoryExportHint"></button>
+      </div>
+    </div>
+    <div class="mem-apply" hidden><span data-i18n="memoryRestart"></span><button id="mem-apply" data-i18n="memoryApply"></button></div>
+    <div class="mem-note" role="status"></div>
+  </section>
+  <dialog id="memory-change" aria-labelledby="mem-change-title">
+    <form>
+      <h2 id="mem-change-title"></h2>
+      <label><span></span><textarea rows="4" spellcheck="false" required></textarea></label>
+      <div class="mem-error" role="alert"></div>
+      <div class="dialog-actions"><button type="button" data-i18n="cancel"></button><button class="primary"></button></div>
+    </form>
+  </dialog>
   <dialog id="color-dialog"><form method="dialog">
     <h2 data-i18n="schematicColors"></h2><div id="color-controls" class="dialog-grid"></div>
     <div class="dialog-actions"><button value="close" class="primary" data-i18n="done"></button></div>

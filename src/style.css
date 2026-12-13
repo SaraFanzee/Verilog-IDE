@@ -645,37 +645,113 @@ dialog p { margin: 0; }
 .part .bus-bar, .part.critical-part .bus-bar { stroke-width: 5; vector-effect: none; }
 .overview .part .bus-bar { stroke-width: .9px; vector-effect: non-scaling-stroke; }
 #memory-editor {
-  position: fixed; left: 6vw; top: 14vh; z-index: 35; width: min(760px, 86vw); height: min(610px, 75vh);
-  min-width: min(400px, 90vw); min-height: min(330px, 85vh); max-width: 96vw; max-height: 94vh;
-  display: flex; flex-direction: column; gap: 8px; overflow: auto; resize: both;
-  padding: 10px; border-radius: 9px; border: 1px solid #47596d; background: var(--panel); box-shadow: 0 14px 48px #0008;
+  position: fixed; left: 6vw; top: 14vh; z-index: 35; width: min(740px, 94vw);
+  min-width: min(320px, 94vw); min-height: min(336px, 85vh); max-width: 96vw; max-height: 94vh;
+  display: flex; flex-direction: column; overflow: auto; resize: both; container: memory / inline-size;
+  border-radius: 9px; border: 1px solid #354358; background: #151c26; box-shadow: 0 14px 48px #0008;
+  --mem-read: #70b5ff; --mem-write: #ffa658; --mem-change: #83e5a3; --mem-manual: #ffcf75; --mem-unknown: #ff9696;
 }
-#memory-editor header { display: flex; align-items: center; justify-content: space-between; cursor: move; user-select: none; }
-#memory-editor strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: bold 13px var(--mono); }
-.mem-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
-.mem-tools button { padding-inline: 7px; }
-.mem-tools input { min-width: 0; font: 12px var(--mono); }
-.mem-grid, .mem-log { overflow: auto; border: 1px solid var(--line); background: var(--background); font: 13px var(--mono); }
-.mem-grid { flex: 1; min-height: 90px; user-select: none; }
-.mem-grid table { width: 100%; border-spacing: 0; text-align: right; white-space: nowrap; }
-.mem-grid td { padding: 5px 10px; border-bottom: 1px solid #293341; border-right: 1px solid #293341; }
-.mem-grid thead td, .mem-grid tr td:first-child { background: var(--surface); color: var(--muted); position: sticky; }
-.mem-grid thead td { top: 0; z-index: 2; }
-.mem-grid tr td:first-child { left: 0; text-align: left; }
-.mem-grid td[data-index] { cursor: cell; }
-.mem-grid td[data-index]:hover { background: #283748; }
-.mem-grid td.picked { background: #204344; outline: 1px solid var(--accent); outline-offset: -1px; }
-.mem-grid .unknown, .mem-error { color: #ff9696; }
-.mem-grid .modified { color: #ffcf75; }
-.mem-info, .mem-note { color: var(--muted); font-size: 12px; }
-.mem-note:empty, .mem-error:empty { display: none; }
-.mem-log { max-height: 115px; padding: 5px; }
-.mem-log button { min-height: 22px; padding: 1px 6px; }
-#memory-change textarea { font: 14px var(--mono); }
-.mem-key { color: var(--dim); font-size: 11px; }
-.mem-grid td.changed:not(.unknown,.modified) { color: #83e5a3; }
-.mem-grid .reading { box-shadow: inset 3px 0 #62abff; }
-.mem-grid .writing { border-bottom: 2px solid #ffa658; }
+#memory-editor > :not(.mem-grid) { flex: none; }
+#memory-editor :is(header, button, .mem-tools, .mem-findbar, .mem-pages, .mem-info, .mem-actions, .mem-apply, .mem-key) {
+  display: flex; align-items: center; gap: 6px;
+}
+#memory-editor header {
+  height: 45px; gap: 10px; padding: 0 10px; border-bottom: 1px solid var(--line);
+  background: var(--surface); color: var(--muted); font: 12px var(--mono); cursor: move; user-select: none; touch-action: none;
+}
+#memory-editor svg { flex: none; width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#memory-editor header > svg { width: 18px; height: 18px; color: var(--accent); }
+#mem-title, #mem-selection { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#mem-title { font-size: 14px; color: var(--text); }
+#mem-size, #memory-editor time { white-space: nowrap; }
+#memory-editor time { color: var(--accent); margin-left: auto; }
+#memory-editor time[hidden] + #mem-close { margin-left: auto; }
+#memory-editor :is(.mem-tools, .mem-findbar, .mem-actions, .mem-info, .mem-apply, .mem-key) { gap: 8px; padding: 10px 12px; }
+#memory-editor :is(button, select, input:not([type="radio"])) { white-space: nowrap; min-width: 0; min-height: 30px; padding-inline: 8px; }
+#memory-editor button { justify-content: center; }
+#memory-editor button:not(.primary) { background: #1b2533; border-color: #334257; }
+#memory-editor :is(#mem-close, #mem-undo, #mem-redo, #mem-more, #mem-events, .mem-pages button) {
+  background: transparent; border-color: transparent; color: var(--muted); padding-inline: 5px;
+}
+#memory-editor button:hover:enabled, #mem-more:has(+ :popover-open) { border-color: #65d5ba; }
+#mem-mode { display: flex; flex: none; margin-right: auto; background: #0f151d; border-radius: 5px; }
+#mem-mode label { position: relative; }
+#mem-mode input { position: absolute; inset: 0; opacity: 0; margin: 0; width: 100%; height: 100%; cursor: pointer; }
+#mem-mode span { display: block; padding: 0 8px; line-height: 28px; border: 1px solid transparent; border-radius: 5px; color: var(--muted); }
+#mem-mode input:checked + span { color: var(--accent); border-color: #32645e; background: var(--accent-dark); }
+#mem-mode input:hover + span { border-color: #4a8078; }
+#mem-mode input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+#memory-editor .mem-findbar { padding-top: 0; }
+.mem-findbar > div:not(.mem-pages) { min-width: 0; display: flex; }
+#memory-editor .mem-findbar input { width: 104px; font: 12px var(--mono); border-radius: 5px 0 0 5px; }
+.mem-findbar input + button { flex: none; border-radius: 0 5px 5px 0; }
+.mem-pages { margin-left: auto; flex: none; color: var(--muted); font: 12px var(--mono); }
+.mem-grid, .mem-log { overflow: auto; scrollbar-width: thin; background: #101620; font: 13px var(--mono); }
+.mem-grid { flex: 1; min-height: 64px; user-select: none; border-block: 1px solid var(--line); outline-offset: -2px; }
+.mem-grid table { width: 100%; border-spacing: 0; text-align: center; white-space: nowrap; }
+.mem-grid :is(td, th) { height: 32px; padding: 0 8px; border-bottom: 1px solid #253142; border-right: 1px solid #253142; }
+.mem-grid th { background: #1b2431; color: var(--muted); position: sticky; font: 12px var(--mono); z-index: 1; }
+.mem-grid thead th { top: 0; height: 30px; z-index: 2; }
+.mem-grid th:first-child { width: 110px; text-align: left; padding-left: 12px; left: 0; }
+.mem-grid thead th:first-child { z-index: 3; }
+.mem-grid td { cursor: cell; scroll-margin: 32px 4px 4px 112px; }
+.mem-grid td:hover { background: #233144; }
+.mem-grid td.picked { background: #1a3e3d; outline: 1px solid var(--accent); outline-offset: -1px; }
+.mem-grid .changed { color: var(--mem-change); }
+.mem-grid .modified { color: var(--mem-manual); }
+.mem-grid .unknown { color: var(--mem-unknown); }
+.mem-grid .reading { box-shadow: inset 3px 0 var(--mem-read); }
+.mem-grid .writing { border-bottom: 2px solid var(--mem-write); }
 .mem-grid [data-register]::before { content: attr(data-register); float: left; margin-right: 12px; color: var(--muted); }
-.mem-grid tr td:first-child { width: 110px; }
-.mem-grid td[data-index] { scroll-margin: 34px 4px 4px 116px; }
+#memory-editor .mem-key { padding-block: 8px; gap: 14px; font-size: 11px; color: var(--muted); flex-wrap: wrap; }
+.mem-key span::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 5px; border-radius: 2px; vertical-align: middle; }
+.mem-key span:nth-child(1)::before { width: 3px; height: 10px; background: var(--mem-read); }
+.mem-key span:nth-child(2)::before { width: 9px; height: 3px; background: var(--mem-write); }
+.mem-key span:nth-child(3)::before { background: var(--mem-change); }
+.mem-key span:nth-child(4)::before { background: var(--mem-manual); }
+.mem-key span:nth-child(5)::before { background: var(--mem-unknown); }
+.mem-info, .mem-note { font-size: 12px; color: var(--muted); }
+#memory-editor .mem-info { min-height: 35px; padding-block: 2px; border-top: 1px solid var(--line); }
+#mem-selection { font: 12px var(--mono); color: var(--accent); }
+#mem-events { margin-left: auto; flex: none; }
+.mem-log { max-height: 112px; padding: 6px 12px; margin-bottom: 6px; }
+.mem-log > div { display: flex; gap: 5px; }
+#memory-editor .mem-log button { min-height: 23px; white-space: normal; padding: 1px 6px; background: transparent; border-color: transparent; text-align: left; }
+#memory-editor .mem-actions { padding-top: 3px; }
+#mem-undo { margin-left: auto; }
+#mem-more { anchor-name: --mem-more; }
+#mem-files {
+  position: fixed; position-anchor: --mem-more; inset: auto; bottom: calc(anchor(top) + 4px); right: anchor(right);
+  margin: 0; padding: 9px; color: var(--text); background: #1b2533; border: 1px solid #3c4c60; border-radius: 6px; box-shadow: 0 5px 15px #0006;
+}
+#mem-files:popover-open { display: flex; gap: 6px; }
+#memory-editor .mem-apply { padding-top: 0; font-size: 12px; color: #efc686; }
+#mem-apply { flex: none; margin-left: auto; }
+.mem-note { padding: 0 12px 8px; overflow-wrap: anywhere; }
+.mem-note:empty, .mem-error:empty { display: none; }
+#memory-change { width: min(380px, 94vw); background: var(--surface); }
+#memory-change h2 { font-size: 14px; }
+#memory-change textarea { font: 13px/1.5 var(--mono); resize: vertical; }
+.mem-error { color: #ff9696; }
+@container memory (max-width: 490px) {
+  #memory-editor :is(.mem-tools, .mem-findbar, .mem-actions, .mem-info, .mem-key, .mem-apply) { padding-inline: 7px; gap: 5px; }
+  #memory-editor :is(.mem-tools, .mem-findbar, .mem-actions) { font-size: 12px; }
+  #memory-editor :is(button, select, input:not([type="radio"])) { padding-inline: 4px; }
+  #memory-editor .mem-tools select { flex: 1; padding-inline: 0; }
+  #mem-mode span { padding-inline: 4px; }
+  #memory-editor .mem-pages { gap: 0; font-size: 11px; }
+  .mem-findbar > div:not(.mem-pages) { flex: 1; }
+  #memory-editor .mem-findbar input { width: 100%; font-size: 11px; }
+  .mem-grid th:first-child { width: 74px; padding-inline: 6px; }
+  .mem-grid td { scroll-margin-left: 82px; }
+  #memory-editor .mem-key { justify-content: space-between; }
+  .mem-key span::before { margin-right: 3px; }
+  #memory-editor header { gap: 7px; }
+  #memory-editor .mem-info:has(#mem-readonly:not(:empty)) { flex-wrap: wrap; }
+  #mem-readonly:not(:empty) { order: 1; flex-basis: 100%; }
+}
+@container memory (max-width: 360px) {
+  #mem-page, #mem-copy span { display: none; }
+  #memory-editor .mem-tools select { font-size: 11px; }
+  #memory-editor :is(.mem-key, .mem-tools) { gap: 3px; }
+}
