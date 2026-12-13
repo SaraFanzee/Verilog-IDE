@@ -499,13 +499,15 @@ function renderInspector() {
     const watchMark = document.createElement('span');
     watchMark.className = 'watch-mark';
     watchMark.setAttribute('aria-hidden', 'true');
-    tag.append(`${kind === 'inout' ? t('bidirectional') + ' ' : ''}${signal.width}b`, watchMark);
-    control.append(name, value, tag);
+    tag.textContent = signal.width + 'b';
+    if (kind === 'inout') name.title = signal.name + ' · ' + t('bidirectional');
+    control.prepend(watchMark);
+    control.append(name, tag, value);
     const updateWatch = () => {
       const active = watched.has(signal.id);
       control.setAttribute('aria-pressed', String(active));
       watchMark.dataset.state = signal.bits ? (active ? 'added' : 'available') : 'unavailable';
-      tag.classList.toggle('watched', active);
+      watchMark.classList.toggle('watched', active);
     };
     updateWatch();
     control.onclick = () => { setWatched(signal, !watched.has(signal.id)); updateWatch(); };

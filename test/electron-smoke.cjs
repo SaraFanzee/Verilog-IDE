@@ -343,6 +343,11 @@ app.whenReady().then(async () => {
   assert.match(await evaluate("document.querySelector('.bus-wire + .wire-hit title').textContent"), /\n到达延迟 · \d+(?:\.\d+)? (ps|ns)$/);
   assert.equal(await value('show-signals'), '声明信号');
   assert.deepEqual(await evaluate("['step', 'cycle'].map(id => document.querySelector('#' + id + ' path').getAttribute('d').match(/v8/g).length)"), [1, 2]);
+  assert(await evaluate(`[...document.querySelectorAll('#signals .signal-row')].every(row => {
+    const columns = ['.watch-mark', '.signal-name', '.tag', '.signal-value', '.radix-chip']
+      .map(selector => row.querySelector(selector)?.getBoundingClientRect()).filter(Boolean);
+    return columns.every((box, i) => box.width > 0 && (!i || columns[i - 1].right <= box.left));
+  })`), 'signal rows show watch state, name, width, value and radix from left to right');
   const offCenterIcons = await evaluate(`(() => {
     const centerY = rect => rect.y + rect.height / 2;
     const icons = document.querySelectorAll('button > svg, button > img, button .watch-mark');
@@ -555,7 +560,7 @@ app.whenReady().then(async () => {
   await wait("document.querySelector('#schematic [aria-label=reset]')", 'interactive input visible');
   await evaluate("document.querySelector('#schematic [aria-label=reset]').dispatchEvent(new MouseEvent('click', { bubbles: true }))");
   await wait("document.querySelector('#schematic [aria-label=reset] text:last-child').textContent === '1'", 'schematic click');
-  const listedValue = name => evaluate(`[...document.querySelectorAll('.signal-name')].find(n => n.textContent === ${JSON.stringify(name)}).nextElementSibling.textContent`);
+  const listedValue = name => evaluate(`[...document.querySelectorAll('.signal-name')].find(n => n.textContent === ${JSON.stringify(name)}).parentElement.querySelector('.signal-value').textContent`);
   assert.equal(await listedValue('reset'), '1');
   await click('cycle');
   await wait("document.getElementById('time-readout').textContent === '1 / 100 ns'", 'cycle step');
