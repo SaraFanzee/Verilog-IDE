@@ -150,22 +150,39 @@
           </section>
           <div class="splitter vertical" id="inspect-split" aria-hidden="true"></div>
           <aside class="inspector panel" data-i18n-aria-label="inspector">
-            <div class="panel-header with-tabs">
-              <button class="selected" id="show-signals" data-i18n="signals"></button><button id="show-parts" data-i18n="parts"></button><button id="show-memory" data-i18n="memories"></button>
-              <span class="spacer"></span><span id="inspector-count"></span>
-            </div>
-            <div id="memory-pane" hidden></div>
-            <div id="signal-pane">
-              <input id="signal-filter" type="search" data-i18n-placeholder="findSignals" data-i18n-aria-label="findSignals">
-              <ul id="signals"></ul>
-            </div>
-            <div id="part-pane" hidden>
-              <div class="part-columns">
-                <span data-i18n="typeCount"></span><span class="part-delay-heading" data-i18n="delaySteps"></span>
-                <div class="part-actions"><button id="zero-delays" data-i18n-title="zeroAll" data-i18n="zero"></button><button id="reset-delays" data-i18n-title="resetAll" data-i18n="defaults"></button></div>
+            <div class="panel-header inspector-header">
+              <div role="tablist" data-i18n-aria-label="inspector">
+                <button id="show-signals" role="tab" aria-controls="signal-pane" aria-selected="true" data-i18n="signals"></button>
+                <button id="show-parts" role="tab" aria-controls="part-pane" aria-selected="false" tabindex="-1" data-i18n="parts"></button>
+                <button id="show-memory" role="tab" aria-controls="memory-pane" aria-selected="false" tabindex="-1" data-i18n="memories"></button>
               </div>
-              <ul id="parts"></ul>
+              <output id="inspector-count"></output>
             </div>
+            <div id="signal-pane" role="tabpanel" aria-labelledby="show-signals">
+              <label class="signal-search">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>
+                <input id="signal-filter" type="search" spellcheck="false" data-i18n-placeholder="findSignals" data-i18n-aria-label="findSignals">
+              </label>
+              <div class="inspector-list">
+                <div class="signal-columns">
+                  <span data-i18n="watchColumn"></span><span data-i18n="signalColumn"></span><span data-i18n="widthColumn"></span>
+                  <span data-i18n="currentValue"></span><span data-i18n="radix"></span>
+                </div>
+                <ul id="signals"></ul>
+                <p id="no-signals" data-i18n="noSignals" hidden></p>
+              </div>
+            </div>
+            <div id="part-pane" role="tabpanel" aria-labelledby="show-parts" hidden>
+              <div class="part-actions">
+                <button id="zero-delays" data-i18n-title="zeroAll"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 13 11-11 8 8-11 11H8l-5-5zM7 9l8 8M11 21h11"/></svg><span data-i18n="zero"></span></button>
+                <button id="reset-delays" data-i18n-title="resetAll"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v6h6M3 9a9 9 0 1 1 0 6"/></svg><span data-i18n="defaults"></span></button>
+              </div>
+              <div class="inspector-list">
+                <div class="part-columns"><span data-i18n="partType"></span><span data-i18n="quantity"></span><span class="part-delay-heading" data-i18n="delaySteps"></span></div>
+                <ul id="parts"></ul>
+              </div>
+            </div>
+            <div id="memory-pane" role="tabpanel" aria-labelledby="show-memory" hidden></div>
           </aside>
         </div>
       </div>

@@ -178,8 +178,8 @@ app.whenReady().then(async () => {
     const heading = document.querySelector('.part-delay-heading').getBoundingClientRect();
     const zero = document.getElementById('zero-delays').getBoundingClientRect();
     const reset = document.getElementById('reset-delays').getBoundingClientRect();
-    return heading.width > 0 && heading.bottom <= zero.top && zero.top === reset.top && heading.right === reset.right;
-  })()`), 'delay buttons share a row below the right-aligned delay heading');
+    return heading.width > 0 && zero.bottom <= heading.top && zero.top === reset.top && zero.right <= reset.left;
+  })()`), 'delay actions share a row above the component columns');
   await click('show-signals');
   await click('editor-full');
   assert.equal(Menu.getApplicationMenu(), null);
@@ -431,7 +431,13 @@ app.whenReady().then(async () => {
   assert.equal(await checkLayout('split'), resizedWidth, 'remember the dragged split across both focus modes');
   assert(await evaluate("document.querySelector('.bus-wire + .wire-hit title').textContent.includes('4 bit')"));
   assert.match(await evaluate("document.querySelector('.bus-wire + .wire-hit title').textContent"), /\n到达延迟 · \d+(?:\.\d+)? (ps|ns)$/);
-  assert.equal(await value('show-signals'), '声明信号');
+  assert.equal(await value('show-signals'), '信号');
+  assert.equal(await evaluate("document.querySelectorAll('.signal-columns span').length"), 5);
+  await evaluate("document.getElementById('show-signals').focus()");
+  await key('Right');
+  await wait("document.querySelector('#show-parts[aria-selected=true]:focus')", 'keyboard selects components');
+  await key('Left');
+  await wait("document.querySelector('#show-signals[aria-selected=true]:focus')", 'keyboard returns to signals');
   assert(await evaluate("document.querySelector('#step path').getAttribute('d') !== document.querySelector('#cycle path').getAttribute('d')"), 'distinct step and cycle icons');
   assert(await evaluate(`[...document.querySelectorAll('#signals .signal-row')].every(row => {
     const columns = ['.watch-mark', '.signal-name', '.tag', '.signal-value', '.radix-chip']
@@ -457,11 +463,7 @@ app.whenReady().then(async () => {
       && icons.every(icon => icon.nextElementSibling.matches('.signal-name')
         && icon.parentElement.title === '点击以在波形图中添加/移除');
   })()`), 'clock, input and output icons precede names and show the waveform action tooltip');
-  assert(await evaluate(`(() => {
-    const clock = document.querySelector('.signal-icon.clock path');
-    const cutout = (x, y) => !clock.isPointInFill(new DOMPoint(x, y));
-    return cutout(2.75, 10.5) && cutout(13.25, 10.5) && cutout(8, 4.875) && cutout(4, 11.125);
-  })()`), 'clock cutout reaches the same margins on the left and right and is vertically centered');
+  assert.equal(await evaluate("document.querySelector('.signal-icon.clock').getAttribute('aria-label')"), '时钟');
   assert.equal(await evaluate("document.getElementById('follow').getAttribute('aria-pressed')"), 'true');
   const followColor = await evaluate("getComputedStyle(document.getElementById('follow')).backgroundColor");
   await click('follow');
@@ -704,7 +706,7 @@ app.whenReady().then(async () => {
   await click('show-parts');
   assert(await evaluate(`(() => {
     const rows = [...document.querySelectorAll('#parts li')];
-    const total = rows.reduce((sum, row) => sum + Number(row.querySelector('button span:last-child').textContent.slice(1)), 0);
+    const total = rows.reduce((sum, row) => sum + Number(row.querySelector('.part-quantity').textContent), 0);
     return total > 0 && Number(document.getElementById('inspector-count').textContent) === total;
   })()`), 'component count is the sum of instances');
   await click('critical-path');
@@ -1040,9 +1042,11 @@ app.whenReady().then(async () => {
   await click('show-parts');
   assert(await evaluate(`(() => {
     const rows = [...document.querySelectorAll('#parts li')];
-    const total = rows.reduce((sum, row) => sum + Number(row.querySelector('button span:last-child').textContent.slice(1)), 0);
+    const total = rows.reduce((sum, row) => sum + Number(row.querySelector('.part-quantity').textContent), 0);
     return total > rows.length && Number(document.getElementById('inspector-count').textContent) === total;
   })()`), 'repeated component types count once per instance');
+  assert.equal(await evaluate("[...document.querySelectorAll('.part-row')].find(r=>r.querySelector('.part-name').textContent==='$_TBUF_').querySelector('.part-quantity').textContent"), '3');
+  console.log('OK component badge sums all instances, including three identical TBUFs');
   assert(await evaluate("[...document.querySelectorAll('.schematic-node.tribuf')].every(body => body.parentNode.querySelector('title').textContent.includes('$_TBUF_'))"));
   await checkSymbolBounds('tribuf');
   const topControl = `[...document.querySelectorAll('#schematic .part')].filter(p => p.querySelector('.schematic-node.mux, .schematic-node.tribuf')).every(part => {
@@ -1173,8 +1177,8 @@ app.whenReady().then(async () => {
   await buildMode('rtl');
   await wait("document.querySelector('#schematic svg[aria-label=through_path] .part[data-name=data_memory]')", 'hierarchical path through an address slice');
   await click('show-signals');
-  const groups = () => evaluate(`[...document.querySelectorAll('#signals .scope-toggle')].map(b => [b.textContent,b.getAttribute('aria-expanded')])`);
-  const toggleGroup = name => evaluate(`[...document.querySelectorAll('#signals .scope-toggle')].find(b => b.textContent === ${JSON.stringify(name)}).click()`);
+  const groups = () => evaluate(`[...document.querySelectorAll('#signals .scope-toggle')].map(b => [b.querySelector('.group-name').textContent,b.getAttribute('aria-expanded')])`);
+  const toggleGroup = name => evaluate(`[...document.querySelectorAll('#signals .scope-toggle')].find(b => b.querySelector('.group-name').textContent === ${JSON.stringify(name)}).click()`);
   const filterSignals = text => evaluate(`(() => {
     const input = document.querySelector('#signal-filter');
     input.value = ${JSON.stringify(text)};
@@ -1188,9 +1192,18 @@ app.whenReady().then(async () => {
   assert(expandedGroups.some(([name,state]) => name === 'alignment' && state === 'false'));
   const signalsFirst = "document.querySelector('#signals .signal-group ~ .signal-row') === null";
   assert(await evaluate(signalsFirst), 'local signals precede child modules at every level');
+  const fullCount = await value('inspector-count');
+  await filterSignals('THROUGH_PATH');
+  assert.equal(await value('inspector-count'), fullCount, 'search also matches top module name');
+  assert.equal(await evaluate("document.querySelectorAll('#signals .signal-row').length"), Number(fullCount));
+  await filterSignals('not_a_signal');
+  assert.equal(await value('inspector-count'), '0');
+  assert(await evaluate("!document.querySelector('#no-signals').hidden"));
   await filterSignals('lsu');
   assert(await evaluate(signalsFirst), 'filtered signals also precede child modules');
   await filterSignals('LSU.alignment.aligned');
+  assert.equal(await value('inspector-count'), '1');
+  assert(await evaluate("document.querySelector('#no-signals').hidden"));
   assert.equal(await evaluate("document.querySelectorAll('#signals .signal-row').length"), 1);
   assert.equal(await evaluate("document.querySelector('#signals .signal-name').textContent"), 'aligned');
   assert((await groups()).every(([,state]) => state === 'true'));
@@ -1241,6 +1254,8 @@ app.whenReady().then(async () => {
   await buildMode('rtl');
   await wait("document.querySelector('#schematic svg[aria-label=memory_test]')", 'memory schematic');
   await click('show-memory');
+  assert.equal(await evaluate("document.querySelectorAll('.memory-list button').length"), Number(await value('inspector-count')));
+  assert.match(await evaluate("document.querySelector('#memory-pane button[title=ram] small').textContent"), /^\d+ × \d+$/);
   const word = "document.querySelector('#memory-editor [data-index=\"0\"]')?.textContent";
   const setWord = async text => {
     await click('mem-edit');

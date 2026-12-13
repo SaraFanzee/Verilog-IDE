@@ -117,6 +117,7 @@ export function memoryEditor(actions: Actions) {
     const search = document.createElement('input');
     search.type = 'search';
     search.placeholder = tr('搜索存储器','Find memory');
+    search.setAttribute('aria-label', search.placeholder);
     search.value = filter;
     const rows = document.createElement('div');
     const merge = document.createElement('button');
@@ -126,7 +127,13 @@ export function memoryEditor(actions: Actions) {
     merge.disabled = true;
     merge.textContent = tr('合并查看 · 先选低位','Combine · LSB first');
     merge.onclick = () => open([...group]);
-    panel.append(search, merge, order, rows);
+    const columns = document.createElement('div');
+    columns.className = 'memory-columns';
+    const dimensions = document.createElement('span');
+    dimensions.textContent = tr('深度 × 位宽','Depth × width');
+    columns.append(tr('存储器','Memory'), dimensions);
+    rows.className = 'memory-list';
+    panel.append(search, merge, order, columns, rows);
     if (!memories.length) rows.textContent = tr('未识别到存储器','No memories found');
     for (const m of memories) {
       const row = document.createElement('div');
@@ -134,11 +141,15 @@ export function memoryEditor(actions: Actions) {
       check.type = 'checkbox';
       check.setAttribute('aria-label', m.label);
       const item = document.createElement('button');
-      item.textContent = m.label;
+      const name = document.createElement('span');
+      name.textContent = m.label;
       item.title = m.label;
       const detail = document.createElement('small');
-      detail.textContent = title(m);
-      item.append(detail);
+      detail.textContent = m.words.length + ' × ' + m.width;
+      const type = document.createElement('span');
+      type.textContent = m.rom ? 'ROM' : 'RAM';
+      type.className = 'memory-kind';
+      item.append(type, name, detail);
       item.onclick = () => open([m]);
       check.onchange = () => {
         if (check.checked) group.push(m);

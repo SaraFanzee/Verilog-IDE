@@ -117,7 +117,8 @@ let watched = new Set<string>();
 const probes = new Map<string, Signal>();
 const displayRadices = new Map<string, Radix>();
 let chipType = '';
-let inspector: 'signals' | 'parts' | 'memory' = 'signals';
+const inspectorTabs = ['signals', 'parts', 'memory'] as const;
+let inspector: typeof inspectorTabs[number] = 'signals';
 let palette: Palette = { ...defaultPalette };
 const clockOverrides = new Map<string, number>();
 const cellDelays = new Map<string, number>();
@@ -539,26 +540,25 @@ async function synthesize(images?: BuildOptions['images']) {
 }
 
 const signalGlyphs = {
-  clock: ['clock', 'M2.5 9.75H5v-5h6v5h2.5v1.5H9.5v-5h-3v5h-4z'],
-  input: ['input', 'M5 4h6v1.5H8.75v5H11V12H5v-1.5h2.25v-5H5z'],
-  output: ['output', 'M8 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M8 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z'],
+  clock: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM12 6v6h5',
+  input: 'M15 3h6v18h-6M3 12h12m-5-5 5 5-5 5',
+  output: 'M9 3H3v18h6M9 12h12m-5-5 5 5-5 5',
+  module: 'm12 2 5 3-5 3-5-3zM7 5v6l5 3 5-3V5m-5 3v6M7 10l-5 3 5 3 5-3 5 3 5-3-5-3M2 13v6l5 3 5-3 5 3 5-3v-6M7 16v6m5-8v5m5-3v6',
 } as const;
 
 function signalIcon(kind: keyof typeof signalGlyphs) {
-  const [label, glyph] = signalGlyphs[kind];
   const namespace = 'http://www.w3.org/2000/svg';
   const icon = document.createElementNS(namespace, 'svg');
-  icon.setAttribute('class', `signal-icon ${kind}`);
-  icon.setAttribute('viewBox', '0 0 16 16');
-  icon.setAttribute('role', 'img');
-  icon.setAttribute('aria-label', t(label));
+  icon.setAttribute('class', kind === 'module' ? 'module-icon' : 'signal-icon ' + kind);
+  icon.setAttribute('viewBox', '0 0 24 24');
+  if (kind === 'module') icon.setAttribute('aria-hidden', 'true');
+  else {
+    icon.setAttribute('role', 'img');
+    icon.setAttribute('aria-label', t(kind));
+  }
   const shape = document.createElementNS(namespace, 'path');
-  shape.setAttribute('fill-rule', 'evenodd');
-  shape.setAttribute('d', `M1 1h14v14H1z ${glyph}`);
-  const outline = document.createElementNS(namespace, 'rect');
-  outline.setAttribute('x', '1'); outline.setAttribute('y', '1');
-  outline.setAttribute('width', '14'); outline.setAttribute('height', '14');
-  icon.append(shape, outline);
+  shape.setAttribute('d', signalGlyphs[kind]);
+  icon.append(shape);
   return icon;
 }
 
@@ -586,6 +586,8 @@ let searchRoot: SignalGroup | undefined;
 let lastFilter = '';
 
 function resetSignalTree(next: Design) {
+  signalValues.clear();
+  el('signals').replaceChildren();
   // IDs encode path segments, including instance names that contain dots.
   const groups = new Map<string, SignalGroup>();
   for (const scope of next.scopes) {
@@ -608,7 +610,8 @@ function resetSignalTree(next: Design) {
 }
 
 function filterGroup(group: SignalGroup, filter: string): SignalGroup[] {
-  const signals = group.signals.filter(s => s.name.toLowerCase().includes(filter));
+  const signals = group.path.toLowerCase().includes(filter) ? group.signals
+    : group.signals.filter(s => s.name.toLowerCase().includes(filter));
   const children = group.children.flatMap(child => filterGroup(child, filter));
   return signals.length || children.length ? [{ ...group, signals, children, expanded: true }] : [];
 }
@@ -628,7 +631,13 @@ function renderSignalTree(focus?: SignalGroup) {
     const toggle = document.createElement('button');
     toggle.className = 'scope-toggle';
     toggle.title = group.path;
-    toggle.textContent = group.name;
+    const name = document.createElement('span');
+    name.className = 'group-name';
+    name.textContent = group.name;
+    const count = document.createElement('span');
+    count.className = 'group-count';
+    count.textContent = String(group.signals.length);
+    toggle.append(signalIcon('module'), name, count);
     toggle.setAttribute('aria-expanded', String(group.expanded));
     toggle.onclick = () => {
       group.expanded = !group.expanded;
@@ -646,6 +655,7 @@ function renderSignalTree(focus?: SignalGroup) {
   }
   const root = lastFilter ? searchRoot : signalRoot;
   list.replaceChildren(...(root ? [branch(root, 0)] : []));
+  el('no-signals').hidden = !lastFilter || !!root;
   updateSignalValues();
   target?.focus({ preventScroll: true });
 }
@@ -672,7 +682,7 @@ function signalRow(signal: Signal) {
   const watchMark = document.createElement('span');
   watchMark.className = 'watch-mark';
   watchMark.setAttribute('aria-hidden', 'true');
-  tag.textContent = signal.width + 'b';
+  tag.textContent = String(signal.width);
   if (kind === 'inout') name.title = signal.name + ' · ' + t('bidirectional');
   control.prepend(watchMark);
   control.append(name, tag, value);
@@ -680,7 +690,6 @@ function signalRow(signal: Signal) {
     const active = watched.has(signal.id);
     control.setAttribute('aria-pressed', String(active));
     watchMark.dataset.state = signal.bits ? (active ? 'added' : 'available') : 'unavailable';
-    watchMark.classList.toggle('watched', active);
   };
   updateWatch();
   control.onclick = () => { setWatched(signal, !watched.has(signal.id)); updateWatch(); };
@@ -701,23 +710,37 @@ function signalRow(signal: Signal) {
 }
 
 function renderInspector() {
-  const filter = input('signal-filter').value.trim().toLowerCase();
-  if (filter !== lastFilter) {
-    lastFilter = filter;
-    searchRoot = filter && signalRoot ? filterGroup(signalRoot, filter)[0] : undefined;
+  for (const tab of inspectorTabs) {
+    const control = button('show-' + tab);
+    const active = inspector === tab;
+    control.setAttribute('aria-selected', String(active));
+    control.tabIndex = active ? 0 : -1;
+    el(control.getAttribute('aria-controls')!).hidden = !active;
   }
-  const count = filter ? (searchRoot ? signalCount(searchRoot) : 0) : design?.signals.length ?? 0;
+  const count = el('inspector-count');
+  count.title = t(inspector === 'parts' ? 'totalParts' : inspector === 'signals' ? 'signals' : 'memories');
+  if (inspector === 'memory') {
+    count.textContent = String(design?.memories?.length ?? 0);
+    return;
+  }
+  if (inspector === 'signals') {
+    const filter = input('signal-filter').value.trim().toLowerCase();
+    if (filter !== lastFilter) {
+      lastFilter = filter;
+      searchRoot = filter && signalRoot ? filterGroup(signalRoot, filter)[0] : undefined;
+    }
+    const matches = searchRoot ? signalCount(searchRoot) : 0;
+    count.textContent = String(filter ? matches : design?.signals.length ?? 0);
+    renderSignalTree();
+    return;
+  }
+
+  // Rows group by type, but the badge counts every instance in the design.
+  const cells = design?.cells ?? [];
+  count.textContent = String(cells.length);
+  button('zero-delays').disabled = button('reset-delays').disabled = !cells.length;
   const partCounts = new Map<string, number>();
-  for (const cell of design?.cells ?? []) partCounts.set(cell.type, (partCounts.get(cell.type) ?? 0) + 1);
-  el('inspector-count').textContent = String(inspector === 'signals' ? count : inspector === 'memory' ? design?.memories?.length ?? 0 : design?.cells.length ?? 0);
-  el('memory-pane').hidden = inspector !== 'memory';
-  button('show-memory').classList.toggle('selected', inspector === 'memory');
-  el('signal-pane').hidden = inspector !== 'signals';
-  el('part-pane').hidden = inspector !== 'parts';
-  button('zero-delays').disabled = button('reset-delays').disabled = !partCounts.size;
-  button('show-signals').classList.toggle('selected', inspector === 'signals');
-  button('show-parts').classList.toggle('selected', inspector === 'parts');
-  renderSignalTree();
+  for (const cell of cells) partCounts.set(cell.type, (partCounts.get(cell.type) ?? 0) + 1);
   el('parts').replaceChildren(...[...partCounts].sort(([a], [b]) => a.localeCompare(b)).map(([type, count]) => {
     const li = document.createElement('li');
     li.className = 'part-row';
@@ -725,9 +748,11 @@ function renderInspector() {
     control.title = type;
     const label = document.createElement('span');
     label.className = 'part-name'; label.textContent = type;
-    const quantity = document.createElement('span'); quantity.textContent = '×' + count;
+    const quantity = document.createElement('span');
+    quantity.className = 'part-quantity';
+    quantity.textContent = String(count);
     control.append(label, quantity);
-    control.classList.toggle('selected', chipType === type);
+    control.setAttribute('aria-pressed', String(chipType === type));
     control.onclick = () => {
       chipType = chipType === type ? '' : type;
       const existing = design?.scopes.find(scope => scope.id === scopes.at(-1));
@@ -1153,9 +1178,21 @@ for (const mode of modes) {
   };
 }
 on('synthesize', 'click', () => { workspace.showSplit(); void synthesize(); });
-on('show-signals', 'click', () => { inspector = 'signals'; renderInspector(); });
-on('show-memory', 'click', () => { inspector = 'memory'; renderInspector(); });
-on('show-parts', 'click', () => { inspector = 'parts'; renderInspector(); });
+inspectorTabs.forEach((tab, index) => {
+  const control = button('show-' + tab);
+  control.onclick = () => { inspector = tab; renderInspector(); };
+  control.onkeydown = event => {
+    const last = inspectorTabs.length - 1;
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? last
+      : event.key === 'ArrowLeft' ? (index + last) % inspectorTabs.length
+      : event.key === 'ArrowRight' ? (index + 1) % inspectorTabs.length : -1;
+    if (next < 0) return;
+    event.preventDefault();
+    const target = button('show-' + inspectorTabs[next]);
+    target.click();
+    target.focus();
+  };
+});
 on('signal-filter', 'input', renderInspector);
 on('rewind', 'click', () => { stop(); seek(0); });
 on('step', 'click', () => seek(cursor + 1));
