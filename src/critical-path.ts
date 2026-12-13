@@ -24,14 +24,25 @@ export function criticalPath(design: Design, scope: Scope, delays: Map<string, n
   const graph: Edge[][] = Array.from({ length: design.bitCount }, () => []);
   const pending: number[] = graph.map(() => 0);
   const arrival: number[] = graph.map(() => -Infinity);
+  // Fixed bits have zero arrival for display, but must never launch a path.
+  // Track them separately so a missing driver or feedback stays unknown.
+  const fixed: boolean[] = [];
+  for (const { bit, value } of design.constants) {
+    fixed[bit] = fixed[bit] !== false && (value === '0' || value === '1');
+  }
   const prev: ({ node: number; contact: Contact } | undefined)[] = [];
   const sinks: { bit: number; contact: Contact }[] = [];
   function connect(from: number, to: number, cost: number, contact: Contact) {
     graph[from].push({ to, cost, contact });
     pending[to]++;
   }
+  function operand(bit: Bit | undefined, node: number, contact: Contact) {
+    if (typeof bit === 'number') connect(bit, node, 0, contact);
+    else if (bit !== undefined) fixed[node] = fixed[node] !== false && (bit === '0' || bit === '1');
+  }
   function launch(bit: Bit, cost: number, contact: Contact) {
     if (typeof bit === 'number' && cost > arrival[bit]) {
+      fixed[bit] = false;
       arrival[bit] = cost;
       prev[bit] = { node: -1, contact };
     }
@@ -72,7 +83,7 @@ export function criticalPath(design: Design, scope: Scope, delays: Map<string, n
       graph.push([]); pending.push(0); arrival.push(-Infinity);
       for (const pin of operands) {
         const contact = { part, pin: pin.name };
-        for (const bit of new Set(pin.bits)) if (typeof bit === 'number') connect(bit, index, 0, contact);
+        for (const bit of new Set(pin.bits)) operand(bit, index, contact);
       }
       for (const bit of targets) connect(index, bit, cost, { part, pin: name });
     }
@@ -89,8 +100,7 @@ export function criticalPath(design: Design, scope: Scope, delays: Map<string, n
           graph.push([]); pending.push(0); arrival.push(-Infinity);
           if (lower !== undefined) connect(lower, prefix, 0, { part, pin: '' });
           for (const pin of inputs) {
-            const operand = pin.bits[i];
-            if (typeof operand === 'number') connect(operand, prefix, 0, { part, pin: pin.name });
+            operand(pin.bits[i], prefix, { part, pin: pin.name });
           }
           if (typeof bit === 'number') connect(prefix, bit, cost, { part, pin: output.name });
           lower = prefix;
@@ -128,6 +138,8 @@ export function criticalPath(design: Design, scope: Scope, delays: Map<string, n
   for (let i = 0; i < queue.length; i++) {
     const node = queue[i];
     for (const edge of graph[node]) {
+      // Only propagate a constant when every dependency is fixed.
+      fixed[edge.to] = fixed[edge.to] !== false && fixed[node] === true;
       const time = arrival[node] + edge.cost;
       if (time > arrival[edge.to]) {
         arrival[edge.to] = time;
@@ -137,8 +149,11 @@ export function criticalPath(design: Design, scope: Scope, delays: Map<string, n
     }
   }
   // Exclude internal graph nodes and partial arrivals blocked by feedback.
-  const arrivals = Array.from({ length: design.bitCount }, (_, bit) =>
-    !pending[bit] && Number.isFinite(arrival[bit]) ? arrival[bit] : undefined);
+  const arrivals = Array.from({ length: design.bitCount }, (_, bit) => {
+    if (pending[bit]) return undefined;
+    if (Number.isFinite(arrival[bit])) return arrival[bit];
+    return fixed[bit] ? 0 : undefined;
+  });
   const label = (contact: Contact) => {
     const names = JSON.parse(contact.part.id) as string[];
     names[names.length - 1] = contact.part.name;

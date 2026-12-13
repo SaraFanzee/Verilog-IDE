@@ -1,3 +1,4 @@
+import { moduleRanges, fileKind } from '../src/source-editor';
 import { checkStorage, type Memory } from '../src/memory';
 import { parseWords, importWords, exportWords } from '../src/memory-file';
 import assert from 'node:assert/strict';
@@ -12,7 +13,7 @@ import { makeCell } from '../src/cells';
 import type { Scope, Vector } from '../src/design';
 import { diagramConnections } from '../src/schematic-nets';
 import { routeChannels, routeNets, routePaths } from '../src/routing';
-import { optimizeLayout, refineLayout } from '../src/optimize-layout';
+import { optimizeLayout, refineLayout, spaceWireLabels } from '../src/optimize-layout';
 import type { Route, Terminal } from '../src/routing';
 import { defaultDelay } from '../src/simulation';
 import { criticalPath } from '../src/critical-path';
@@ -30,6 +31,20 @@ async function test(name: string, fn: () => unknown | Promise<unknown>) {
   await fn();
   console.log('OK', name);
 }
+
+await test('source breadcrumbs skip comments, strings and definitions and keep unsaved modules', () => {
+  const text = [
+    '// module skip; endmodule', '/* module skip2; */', '`define SAMPLE module other;',
+    'module /* header */ automatic counter$1;', 'initial $display("endmodule module hidden;");',
+    'endmodule', 'module \\cpu.core ; endmodule module pending(',
+  ].join('\n');
+  const ranges = moduleRanges(text);
+  assert.deepEqual(ranges.map(range => range.name), ['counter$1', '\\cpu.core', 'pending']);
+  assert.equal(text.slice(ranges[0].start, ranges[0].nameOffset), 'module /* header */ automatic ');
+  assert.equal(text.slice(ranges[1].start, ranges[1].end), 'module \\cpu.core ; endmodule');
+  assert.equal(ranges[2].end, text.length);
+  assert.deepEqual(['mod.sv', 'code.V', 'defs.svh', 'defs.vh', 'other'].map(fileKind), ['SV', 'V', 'SVH', 'VH', 'HDL']);
+});
 
 await test('memory files resolve beside each source, including identical names in separate directories', async () => {
   const root = await mkdtemp(join(tmpdir(), 'memory files '));
@@ -519,6 +534,30 @@ await test('crossing nets can swap adjacent components while leaving unrelated w
   assert.equal(result.routes[2], routes[2]);
 });
 
+await test('short labeled wires share clearance without moving pins off their components', () => {
+  const boxes = [{x:4,y:4,width:5,height:8}, {x:13,y:4,width:6,height:8}];
+  const joint = {x:11,y:10};
+  const routes: Route[] = [
+    {segments:[[{x:9,y:6},{x:13,y:6}]],joints:[]},
+    {segments:[[{x:9,y:8},{x:13,y:8}]],joints:[]},
+    {segments:[[{x:9,y:10},{x:13,y:10}], [joint,{x:11,y:15}]],joints:[joint]},
+  ];
+  const layout = {boxes,routes,width:24,height:19};
+  assert.equal(spaceWireLabels(layout,[0,4,0]),layout);
+  const expanded = spaceWireLabels(layout,[12,9,0]);
+  assert.equal(expanded.width,layout.width+8);
+  assert.equal(expanded.boxes[1].x,21);
+  assert.equal(expanded.boxes[1].width,6);
+  assert.equal(expanded.routes[0].segments[0][1].x,21);
+  assert.deepEqual(expanded.routes[2].joints[0],expanded.routes[2].segments[1][0]);
+  assert.equal(spaceWireLabels(expanded,[12,9,0]),expanded);
+  const vertical = spaceWireLabels({boxes:[],width:10,height:12,routes:[
+    {segments:[[{x:5,y:8},{x:5,y:4}]],joints:[]},
+  ]},[10]);
+  assert.equal(vertical.height,18);
+  assert.equal(vertical.routes[0].segments[0][0].y,14);
+});
+
 await test('compacted tracks are rechecked until a chain of blocked shortcuts is straight', () => {
   // Each detour occupies the middle of the previous wire's direct path.
   const routes = Array.from({ length: 6 }, (_, i): Route => {
@@ -539,6 +578,35 @@ await test('relative defaults increase with logic depth', () => {
   assert(defaultDelay('$_MUX_') < defaultDelay('$bmux'));
   assert(defaultDelay('$add') < defaultDelay('$mul'));
   assert(defaultDelay('$mul') < defaultDelay('$div'));
+});
+
+await test('constant address lanes have zero arrival without launching critical paths', async () => {
+  const fixture = source(`module align(input [7:0] addr, output [7:0] aligned);
+    assign aligned = {addr[7:2], 2'b01};
+    endmodule
+    module top(input [7:0] a,b, output [7:0] dmem_addr);
+    wire [7:0] result = a ^ b;
+    align lsu(result, dmem_addr);
+    endmodule`);
+  for (const optimize of [true, false]) {
+    const result = await hdlJob([fixture], { ...options, optimize }, false);
+    assert(result.ok && result.netlist && result.top, result.log);
+    const design = compile(result.netlist, result.top, result.sourceNetlist);
+    const bus = design.signals.find(s => s.name === 'dmem_addr')!.bits!;
+    const analysis = criticalPath(design, design.scopes[0], new Map());
+    assert('path' in analysis);
+    const ticks = analysis.path.ticks;
+    assert(ticks > 0);
+    assert.deepEqual(bus.map(b => typeof b === 'number' ? analysis.arrivals[b] : 0),
+      [0, 0, ticks, ticks, ticks, ticks, ticks, ticks]);
+    assert(['a', 'b'].includes(analysis.path.steps[0]));
+    if (optimize) {
+      design.constants = [];
+      const disconnected = criticalPath(design, design.scopes[0], new Map());
+      assert(typeof bus[0] === 'number');
+      assert.equal(disconnected.arrivals[bus[0]], undefined);
+    }
+  }
 });
 
 await test('critical path traverses hierarchy, stops at storage and follows delay edits', async () => {

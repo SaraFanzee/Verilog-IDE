@@ -1,18 +1,23 @@
+import { bindTabs } from './tabs';
+import { bindDiagnostics } from './diagnostics';
 import { memoryEditor } from './memory-editor';
 import * as monaco from 'monaco-editor/esm/vs/editor/editor.main.js';
 import './style.css';
 import { errorMessage, getLocale, isEnglish, localeStorageKey, message, setLocale, startupLocale, t, translate } from './i18n';
 import type { Message, MessageKey } from './i18n';
 import { compile, formatValue, parseValue, radixShort } from './design';
-import type { Design, Logic, Part, Radix, Signal, Vector } from './design';
-import type { BuildOptions, BuildResult, Desktop, Diagnostic, Source } from './protocol';
-import { Schematic, defaultPalette } from './schematic';
-import type { Palette } from './schematic';
+import type { Design, Part, Radix, Signal, Vector } from './design';
+import type { BuildOptions, Desktop, Diagnostic, Source } from './protocol';
+import { Schematic } from './schematic';
+import { bindPaletteEditor } from './palette-editor';
 import type { Frame, Request } from './sim-worker';
 import { defaultDelay } from './simulation';
 import { criticalPath } from './critical-path';
 import type { Duration } from './simulation';
 import { Waveform } from './wave';
+import { bindModulePath, createTab, fileKind } from './source-editor';
+import { bindSynthesisSettings } from './synthesis-settings';
+import { bindWorkspace } from './workspace';
 
 declare global {
   interface Window { desktop: Desktop; }
@@ -25,22 +30,13 @@ const input = (id: string) => el<HTMLInputElement>(id);
 const select = (id: string) => el<HTMLSelectElement>(id);
 const dialog = (id: string) => el<HTMLDialogElement>(id);
 const on = (id: string, event: string, handler: () => void) => el(id).addEventListener(event, handler);
+const workspace = bindWorkspace(el('workspace'), el('editor-layout'));
 const languageControl = button('interface-language');
 const languageMenu = el('language-options');
 const languageChoices = languageMenu.querySelectorAll('button');
-const modes = ['rtl', 'gate'] as const;
 let selectedMode: BuildOptions['mode'] = 'rtl';
-const options = (): BuildOptions => ({
-  standard: select('standard').value as BuildOptions['standard'],
-  top: input('top').value.trim(),
-  mode: selectedMode,
-  hierarchy: input('hierarchy').checked,
-  optimize: input('optimize').checked,
-  abc: input('abc').checked,
-  observe: input('observe').checked,
-  extraCommands: lines('extra-commands'), includes: lines('includes'), defines: lines('defines'), parameters: lines('parameters'),
-});
-function lines(id: string) { return el<HTMLTextAreaElement>(id).value.split(/\r?\n/).map(line => line.trim()).filter(Boolean); }
+const settings = bindSynthesisSettings(inputsChanged);
+const options = (): BuildOptions => ({ ...settings.options, mode: selectedMode });
 
 const sample = `module counter (
     input  logic       clk,
@@ -63,15 +59,31 @@ endmodule
 `;
 
 monaco.editor.defineTheme('workbench', {
-  base: 'vs-dark', inherit: true, rules: [], colors: {
-    'editor.background': '#171d26', 'editorLineNumber.foreground': '#728094',
-    'editor.lineHighlightBackground': '#202a37', 'editorCursor.foreground': '#60dfc6',
+  base: 'vs-dark', inherit: true,
+  rules: [
+    { token: 'keyword', foreground: 'C4A2FF' },
+    ...['input', 'output', 'inout', 'wire', 'logic', 'reg', 'bit', 'int', 'integer', 'signed', 'unsigned', 'tri']
+      .map(name => ({ token: 'keyword.' + name, foreground: '89BCFF' })),
+    { token: 'number', foreground: 'F7BD83' },
+    { token: 'identifier', foreground: 'E6EDF6' },
+    { token: 'comment', foreground: '85AA9F' },
+    { token: 'string', foreground: 'E9C28F' },
+  ],
+  colors: {
+    'editor.background': '#10151e', 'editor.foreground': '#e6edf6',
+    'editorLineNumber.foreground': '#7f91a8', 'editorLineNumber.activeForeground': '#e6edf6',
+    'editor.lineHighlightBackground': '#1c293a', 'editor.lineHighlightBorder': '#00000000',
+    'editorCursor.foreground': '#54e0be', 'editor.selectionBackground': '#284865',
+    'editorBracketMatch.background': '#283b5166', 'editorBracketMatch.border': '#57708a',
   },
 });
 const editor = monaco.editor.create(el('editor'), {
-  theme: 'workbench', automaticLayout: true, fontSize: 13, minimap: { enabled: false },
-  fontFamily: 'Consolas, Liberation Mono, monospace', padding: { top: 11 }, scrollBeyondLastLine: false,
+  model: null, theme: 'workbench', automaticLayout: true, fontSize: 13, lineHeight: 22,
+  minimap: { enabled: false }, lineNumbersMinChars: 3, renderLineHighlight: 'all',
+  matchBrackets: 'near', guides: { indentation: false },
+  fontFamily: 'Consolas, Liberation Mono, monospace', padding: { top: 9 }, scrollBeyondLastLine: false,
 });
+bindModulePath(editor, el('source-module'));
 // Monaco already contributes Cut, Copy and Paste to its editor context menu.
 for (const [command, label, order] of [
   ['undo', 'undo', -2], ['redo', 'redo', -1], ['deleteRight', 'delete', 5], ['editor.action.selectAll', 'selectAll', 6],
@@ -81,7 +93,14 @@ for (const [command, label, order] of [
     run: target => { target.focus(); target.trigger('contextMenu', command, null); },
   });
 }
-interface FileTab { source: Source; model: monaco.editor.ITextModel; saved: string; view?: monaco.editor.ICodeEditorViewState | null }
+interface FileTab {
+  source: Source;
+  model: monaco.editor.ITextModel;
+  saved: string;
+  dirty: boolean;
+  tab: ReturnType<typeof createTab>;
+  view?: monaco.editor.ICodeEditorViewState | null;
+}
 const files = new Map<string, FileTab>();
 let active: string;
 let revision = 0;
@@ -98,14 +117,12 @@ let watched = new Set<string>();
 const probes = new Map<string, Signal>();
 const displayRadices = new Map<string, Radix>();
 let chipType = '';
-let inspector: 'signals' | 'parts' | 'memory' = 'signals';
-let palette: Palette = { ...defaultPalette };
+type Inspector = 'signals' | 'parts' | 'memory';
+let inspector: Inspector = 'signals';
+const selectInspector = bindTabs({ signals: 'show-signals', parts: 'show-parts', memory: 'show-memory' }, showInspector);
+const palette = bindPaletteEditor(draw);
 const clockOverrides = new Map<string, number>();
 const cellDelays = new Map<string, number>();
-try {
-  const saved = JSON.parse(localStorage.getItem('verilog-palette') ?? '{}');
-  for (const state of Object.keys(defaultPalette) as Logic[]) if (/^#[0-9a-f]{6}$/i.test(saved[state] ?? '')) palette[state] = saved[state];
-} catch { /* Defaults also work when storage is unavailable. */ }
 
 const worker = new Worker('./sim-worker.js');
 let version = 0;
@@ -121,6 +138,18 @@ let end = 2000;
 let viewSpan = end;
 const nsAt = (tick: number) => tick * stepPs / 1000;
 const simTiming = () => ({ period, end });
+const speed = input('speed');
+const playbackProgress = el<HTMLProgressElement>('playback-progress');
+function readPlaybackRate() {
+  // Each half of the track spans one decade: 1 → 10 → 100 ns/s.
+  const rate = Number((10 ** (speed.valueAsNumber / 50)).toFixed(2));
+  const label = rate + ' ns/s';
+  el('speed-label').textContent = label;
+  speed.setAttribute('aria-valuetext', label);
+  return rate;
+}
+let playbackRate = readPlaybackRate();
+speed.oninput = () => { playbackRate = readPlaybackRate(); };
 let playing = false;
 let playTimer: ReturnType<typeof setInterval> | undefined;
 let buildRevision = -1;
@@ -128,7 +157,13 @@ let builtMode: BuildOptions['mode'] | undefined;
 const watchedSignals = () => [...watched].flatMap(id => probes.get(id) ?? design?.signals.find(signal => signal.id === id) ?? []);
 const radixFor = (signal: Signal): Radix => displayRadices.get(signal.id) ?? (signal.width === 1 ? 'bin' : 'hex');
 const viewEnd = () => Math.min(end, viewStart + viewSpan);
-const schematic = new Schematic(el('schematic'), handlePart, (signal, x, y, aliases) => signalMenu(signal, x, y, false, aliases));
+const schematic = new Schematic(el('schematic'), handlePart,
+  (signal, x, y, aliases) => signalMenu(signal, x, y, false, aliases),
+  ratio => {
+    for (const id of ['diagram-out', 'diagram-in', 'diagram-fit']) button(id).disabled = ratio === undefined;
+    el('diagram-scale').textContent = ratio === undefined ? '—' : ratio < .01 ? '<1%' : Math.round(ratio * 100) + '%';
+  },
+);
 const waveform = new Waveform(el('wave'), el('wave-scroll'), handleWave, zoomWave, openRadixMenu, signal => {
   setWatched(signal, false);
   renderInspector();
@@ -154,10 +189,6 @@ function setWatched(signal: Signal, watch: boolean) {
 function signalMenu(signal: Signal, x: number, y: number, radixOnly = false, aliases?: Signal[]) {
   if (!signal.bits) return;
   const menu = el('signal-menu');
-  const title = document.createElement('div');
-  title.className = 'signal-menu-title';
-  title.textContent = signal.name;
-  menu.replaceChildren(title);
   if (aliases && aliases.length > 1) {
     const variable = document.createElement('select');
     variable.setAttribute('aria-label', t('chooseWireSignal'));
@@ -165,6 +196,11 @@ function signalMenu(signal: Signal, x: number, y: number, radixOnly = false, ali
     variable.value = signal.id;
     variable.onchange = () => signalMenu(aliases.find(s => s.id === variable.value)!, x, y, radixOnly, aliases);
     menu.replaceChildren(variable);
+  } else {
+    const title = document.createElement('div');
+    title.className = 'signal-menu-title';
+    title.textContent = signal.name;
+    menu.replaceChildren(title);
   }
   const action = (label: string, run: () => void, checked?: boolean) => {
     const item = document.createElement('button');
@@ -210,7 +246,9 @@ let statusContent: Message | string = message('ready');
 function status(content: Message | string, error = false) {
   statusContent = content;
   el('status').textContent = el('status').title = translate(content);
-  el('status').classList.toggle('error', error);
+  const key = typeof content === 'string' ? undefined : content.key;
+  const success = key === 'synthDone' || key === 'savedFile' || key === 'ready';
+  el('notice').dataset.tone = error ? 'error' : success ? 'success' : 'info';
 }
 
 function snapshot() { return [...files.values()].map(({ source, model }) => ({ ...source, text: model.getValue() })); }
@@ -219,9 +257,23 @@ function addFile(source: Source) {
   if (existing) return existing.source.id;
   const language = 'verilog';
   const model = monaco.editor.createModel(source.text, language, monaco.Uri.from({ scheme: 'hdl', path: '/' + source.id + '/' + source.name }));
-  const tab = { source, model, saved: source.text };
-  files.set(source.id, tab);
-  model.onDidChangeContent(() => { renderTabs(); inputsChanged(); });
+  // Monaco treats module/endmodule as brackets. Keep their keyword colors in each file.
+  model.updateOptions({ bracketColorizationOptions: { enabled: false, independentColorPoolPerBracketType: false } });
+  const file: FileTab = {
+    source, model, saved: model.getValue(), dirty: false,
+    tab: createTab(source, () => switchTab(source.id), () => closeTab(file)),
+  };
+  files.set(source.id, file);
+  el('tabs').append(file.tab.group);
+  model.onDidChangeContent(() => {
+    const dirty = model.getValueLength() !== file.saved.length || model.getValue() !== file.saved;
+    if (dirty !== file.dirty) {
+      file.dirty = dirty;
+      file.tab.update(source.id === active, dirty);
+      if (source.id === active) el('active-file').toggleAttribute('data-dirty', dirty);
+    }
+    inputsChanged();
+  });
   return source.id;
 }
 function switchTab(id: string) {
@@ -233,49 +285,71 @@ function switchTab(id: string) {
   editor.setModel(next.model);
   if (next.view) editor.restoreViewState(next.view);
   renderTabs();
+  next.tab.group.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 function renderTabs() {
-  el('tabs').replaceChildren(...[...files.values()].map(file => {
-    const group = document.createElement('div');
-    group.className = 'file-tab';
-    const tab = document.createElement('button');
-    tab.type = 'button';
-    tab.setAttribute('role', 'tab');
-    tab.setAttribute('aria-selected', String(file.source.id === active));
-    tab.textContent = file.source.name;
-    const dirty = file.saved !== file.model.getValue();
-    tab.toggleAttribute('data-dirty', dirty);
-    if (dirty) tab.setAttribute('aria-label', t('dirtyFile', { name: file.source.name }));
-    tab.title = file.source.path ?? file.source.name;
-    tab.onclick = () => switchTab(file.source.id);
-    const close = document.createElement('button');
-    close.type = 'button';
-    close.className = 'close-tab close-icon';
-    close.setAttribute('aria-label', t('closeFile', { name: file.source.name }));
-    close.onclick = () => closeTab(file);
-    group.append(tab, close);
-    return group;
-  }));
+  for (const file of files.values()) file.tab.update(file.source.id === active, file.dirty);
+  const current = files.get(active);
+  el('active-file').hidden = el('source-language').hidden = el('source-path').hidden = !current;
+  if (!current) return;
+  const { name, path } = current.source;
+  const kind = fileKind(name);
+  el('file-kind').textContent = kind;
+  el('source-filename').textContent = el('file-name').textContent = name;
+  el('source-filename').title = el('active-file').title = path ?? name;
+  el('active-file').toggleAttribute('data-dirty', current.dirty);
+  el('source-language').textContent = kind === 'HDL' ? kind : kind.startsWith('S') ? 'SystemVerilog' : 'Verilog';
+}
+function disposeFile(file: FileTab) {
+  files.delete(file.source.id);
+  file.tab.group.remove();
+  file.model.dispose();
 }
 function closeTab(file: FileTab) {
-  if (file.saved !== file.model.getValue() && !window.confirm(t('discardFile', { name: file.source.name }))) return;
+  if (file.dirty && !window.confirm(t('discardFile', { name: file.source.name }))) return;
   const id = file.source.id;
   const before = [...files.keys()];
-  files.delete(id);
+  disposeFile(file);
   if (active === id) {
     const index = before.indexOf(id);
     const next = before[index + 1] ?? before[index - 1];
     if (next) switchTab(next);
-    else { active = ''; editor.setModel(null); }
+    else { active = ''; editor.setModel(null); renderTabs(); }
   }
-  file.model.dispose();
-  renderTabs();
   inputsChanged();
 }
 function renderSynthesisStatus() {
-  el('net-status').textContent = !design ? t('unsynthesized') : buildRevision !== revision
-    ? t('staleSynthesis') : design.scopes[0].label + ' · ' + (builtMode === 'gate' ? t('gate') : 'RTL');
+  const stale = !!design && buildRevision !== revision;
+  const state = el('build-state');
+  state.hidden = !!design && !stale;
+  state.textContent = state.title = state.hidden ? '' : t(stale ? 'staleSynthesis' : 'unsynthesized');
+  state.classList.toggle('stale', stale);
+  el('scope-status').hidden = el('build-level').hidden = !design;
+  el('build-level').textContent = design ? t(builtMode === 'gate' ? 'gate' : 'rtl') : '';
 }
+
+function renderPlaybackStatus() {
+  const unavailable = !design || !!simulationError;
+  button('play').disabled = button('rewind').disabled = unavailable;
+  button('step').disabled = button('cycle').disabled = unavailable || playing;
+  button('play').classList.toggle('playing', playing);
+  const label = el('play-label');
+  const action = t(playing ? 'pause' : 'run');
+  if (label.textContent !== action) label.textContent = action;
+
+  const group = el('simulation-state');
+  group.hidden = !design;
+  if (!design) return;
+  const position = frame?.cursor ?? cursor;
+  const state = simulationError ? 'unavailable' : playing ? 'running' : position >= end ? 'ended' : 'paused';
+  if (group.dataset.state !== state || group.lang !== getLocale()) {
+    const labels = { unavailable: 'simUnavailable', running: 'simRunning', ended: 'simEnded', paused: 'simPaused' } as const;
+    group.dataset.state = state;
+    group.lang = getLocale();
+    el('simulation-label').textContent = t(labels[state]);
+  }
+}
+
 function inputsChanged() {
   revision++;
   if (design && buildRevision !== revision) renderSynthesisStatus();
@@ -287,10 +361,11 @@ async function save(as = false) {
   const text = file.model.getValue();
   try {
     const path = await window.desktop.save({ ...file.source, text }, as);
-    if (!path) return;
+    if (!path || file.model.isDisposed()) return;
     file.source.path = path;
     file.source.name = path.split(/[\\/]/).at(-1)!;
     file.saved = text;
+    file.dirty = file.model.getValue() !== text;
     renderTabs();
     inputsChanged();
     status(message('savedFile', { name: file.source.name }));
@@ -300,7 +375,11 @@ async function save(as = false) {
 let lintContent: Message | string = '';
 function lintStatus(content: Message | string) {
   lintContent = content;
-  el('lint-status').textContent = translate(content);
+  const indicator = el('lint-status');
+  const key = typeof content === 'string' ? '' : content.key;
+  indicator.textContent = indicator.title = translate(content);
+  indicator.classList.toggle('passed', key === 'lintPassed');
+  indicator.classList.toggle('error', key === 'lintErrors' || key === 'lintFailed');
 }
 function queueLint() {
   clearTimeout(lintTimer);
@@ -309,7 +388,7 @@ function queueLint() {
     applyDiagnostics([]);
     return;
   }
-  if (!input('live-lint').checked) {
+  if (!settings.liveLint) {
     lintStatus(message('lintOff'));
     applyDiagnostics([]);
     return;
@@ -319,7 +398,7 @@ function queueLint() {
 }
 
 async function lint() {
-  if (!input('live-lint').checked) return;
+  if (!settings.liveLint) return;
   if (lintBusy) { lintQueued = true; return; }
   lintBusy = true;
   const started = revision;
@@ -328,12 +407,10 @@ async function lint() {
   try {
     const result = await window.desktop.hdl(snapshot(), options(), true);
     if (started !== revision || job !== jobSequence) return;
-    applyDiagnostics(result.diagnostics);
-    const errors = result.diagnostics.filter(item => item.severity === 'error').length;
+    const errors = applyDiagnostics(result.diagnostics);
     lintStatus(errors ? message('lintErrors', { count: errors }) : !result.ok ? message('lintFailed')
       : result.diagnostics.length ? message('lintDiagnostics', { count: result.diagnostics.length }) : message('lintPassed'));
-    el('lint-status').classList.toggle('error', !result.ok);
-    if (logMode === 'lint') renderLog(result);
+    if (logMode === 'lint') problems.setOutput(result);
   } catch (error) {
     if (started === revision) { lintStatus(message('lintFailed')); status(errorMessage(error), true); }
   } finally {
@@ -342,19 +419,33 @@ async function lint() {
   }
 }
 
+const problems = bindDiagnostics(id => files.get(id)?.source.name ?? id, item => {
+  if (!files.has(item.id)) return;
+  switchTab(item.id);
+  const position = { lineNumber: item.line, column: item.column };
+  editor.setPosition(position);
+  editor.revealPositionInCenter(position);
+  editor.focus();
+});
+
+const markerSeverity = {
+  error: monaco.MarkerSeverity.Error,
+  warning: monaco.MarkerSeverity.Warning,
+  note: monaco.MarkerSeverity.Info,
+};
 function applyDiagnostics(diagnostics: Diagnostic[]) {
-  for (const [id, file] of files) monaco.editor.setModelMarkers(file.model, 'hdl', diagnostics.filter(item => item.id === id).map(item => ({
-    startLineNumber: item.line, endLineNumber: item.line, startColumn: item.column, endColumn: item.column + 1,
-    message: item.message, severity: item.severity === 'error' ? monaco.MarkerSeverity.Error : item.severity === 'warning' ? monaco.MarkerSeverity.Warning : monaco.MarkerSeverity.Info,
-  })));
-  el('problem-count').textContent = diagnostics.length ? String(diagnostics.length) : '';
-  el('diagnostics').replaceChildren(...diagnostics.map(item => {
-    const control = document.createElement('button');
-    control.textContent = `${files.get(item.id)?.source.name}:${item.line}:${item.column} · ${item.message}`;
-    control.classList.toggle('error', item.severity === 'error');
-    control.onclick = () => { switchTab(item.id); editor.revealPositionInCenter({ lineNumber: item.line, column: item.column }); editor.setPosition({ lineNumber: item.line, column: item.column }); editor.focus(); };
-    return control;
-  }));
+  const byFile = new Map<string, monaco.editor.IMarkerData[]>();
+  for (const { id, line, column, message, severity } of diagnostics) {
+    const markers = byFile.get(id) ?? [];
+    const word = files.get(id)?.model.getWordAtPosition({ lineNumber: line, column });
+    markers.push({
+      startLineNumber: line, endLineNumber: line, startColumn: column,
+      endColumn: word?.endColumn ?? column + 1, message, severity: markerSeverity[severity],
+    });
+    byFile.set(id, markers);
+  }
+  for (const [id, file] of files) monaco.editor.setModelMarkers(file.model, 'hdl', byFile.get(id) ?? []);
+  return problems.update(diagnostics);
 }
 
 const memory = memoryEditor({
@@ -392,10 +483,10 @@ async function synthesize(images?: BuildOptions['images']) {
     const result = await window.desktop.hdl(snapshot(), currentOptions, false);
     if (synthesisQueued) return;
     if (started !== revision) { status(message('synthInputsChanged')); return; }
-    renderLog(result);
-    if (result.diagnostics.length) applyDiagnostics(result.diagnostics);
+    problems.setOutput(result);
+    applyDiagnostics(result.diagnostics);
     if (!result.ok || !result.netlist || !result.top) {
-      showLog(true);
+      problems.show(result.diagnostics.length ? 'diagnostics' : 'log');
       status(message('synthFailed'), true);
       return;
     }
@@ -429,8 +520,10 @@ async function synthesize(images?: BuildOptions['images']) {
     status(message('synthDone', { count: design.cells.length }));
   } catch (error) {
     if (synthesisQueued) return;
-    showLog(true);
-    status(errorMessage(error), true);
+    const detail = errorMessage(error);
+    problems.setOutput(typeof detail === 'string' ? { log: detail } : { log: '', logMessage: detail });
+    problems.show('log');
+    status(detail, true);
   } finally {
     synthesisBusy = false;
     if (synthesisQueued) {
@@ -444,39 +537,26 @@ async function synthesize(images?: BuildOptions['images']) {
   }
 }
 
-let currentLog: Pick<BuildResult, 'log' | 'logMessage'> = { log: '' };
-function renderLog(result = currentLog) {
-  currentLog = result;
-  el('log').textContent = result.logMessage
-    ? [translate(result.logMessage), result.log].filter(Boolean).join('\n') : result.log;
-}
-
-function showLog(visible: boolean) {
-  el('log-pane').hidden = !visible;
-  button('log-toggle').setAttribute('aria-expanded', String(visible));
-}
-
 const signalGlyphs = {
-  clock: ['clock', 'M2.5 9.75H5v-5h6v5h2.5v1.5H9.5v-5h-3v5h-4z'],
-  input: ['input', 'M5 4h6v1.5H8.75v5H11V12H5v-1.5h2.25v-5H5z'],
-  output: ['output', 'M8 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M8 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z'],
+  clock: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM12 6v6h5',
+  input: 'M15 3h6v18h-6M3 12h12m-5-5 5 5-5 5',
+  output: 'M9 3H3v18h6M9 12h12m-5-5 5 5-5 5',
+  module: 'm12 2 5 3-5 3-5-3zM7 5v6l5 3 5-3V5m-5 3v6M7 10l-5 3 5 3 5-3 5 3 5-3-5-3M2 13v6l5 3 5-3 5 3 5-3v-6M7 16v6m5-8v5m5-3v6',
 } as const;
 
 function signalIcon(kind: keyof typeof signalGlyphs) {
-  const [label, glyph] = signalGlyphs[kind];
   const namespace = 'http://www.w3.org/2000/svg';
   const icon = document.createElementNS(namespace, 'svg');
-  icon.setAttribute('class', `signal-icon ${kind}`);
-  icon.setAttribute('viewBox', '0 0 16 16');
-  icon.setAttribute('role', 'img');
-  icon.setAttribute('aria-label', t(label));
+  icon.setAttribute('class', kind === 'module' ? 'module-icon' : 'signal-icon ' + kind);
+  icon.setAttribute('viewBox', '0 0 24 24');
+  if (kind === 'module') icon.setAttribute('aria-hidden', 'true');
+  else {
+    icon.setAttribute('role', 'img');
+    icon.setAttribute('aria-label', t(kind));
+  }
   const shape = document.createElementNS(namespace, 'path');
-  shape.setAttribute('fill-rule', 'evenodd');
-  shape.setAttribute('d', `M1 1h14v14H1z ${glyph}`);
-  const outline = document.createElementNS(namespace, 'rect');
-  outline.setAttribute('x', '1'); outline.setAttribute('y', '1');
-  outline.setAttribute('width', '14'); outline.setAttribute('height', '14');
-  icon.append(shape, outline);
+  shape.setAttribute('d', signalGlyphs[kind]);
+  icon.append(shape);
   return icon;
 }
 
@@ -504,6 +584,8 @@ let searchRoot: SignalGroup | undefined;
 let lastFilter = '';
 
 function resetSignalTree(next: Design) {
+  signalValues.clear();
+  el('signals').replaceChildren();
   // IDs encode path segments, including instance names that contain dots.
   const groups = new Map<string, SignalGroup>();
   for (const scope of next.scopes) {
@@ -526,7 +608,8 @@ function resetSignalTree(next: Design) {
 }
 
 function filterGroup(group: SignalGroup, filter: string): SignalGroup[] {
-  const signals = group.signals.filter(s => s.name.toLowerCase().includes(filter));
+  const signals = group.path.toLowerCase().includes(filter) ? group.signals
+    : group.signals.filter(s => s.name.toLowerCase().includes(filter));
   const children = group.children.flatMap(child => filterGroup(child, filter));
   return signals.length || children.length ? [{ ...group, signals, children, expanded: true }] : [];
 }
@@ -546,7 +629,13 @@ function renderSignalTree(focus?: SignalGroup) {
     const toggle = document.createElement('button');
     toggle.className = 'scope-toggle';
     toggle.title = group.path;
-    toggle.textContent = group.name;
+    const name = document.createElement('span');
+    name.className = 'group-name';
+    name.textContent = group.name;
+    const count = document.createElement('span');
+    count.className = 'group-count';
+    count.textContent = String(group.signals.length);
+    toggle.append(signalIcon('module'), name, count);
     toggle.setAttribute('aria-expanded', String(group.expanded));
     toggle.onclick = () => {
       group.expanded = !group.expanded;
@@ -564,6 +653,7 @@ function renderSignalTree(focus?: SignalGroup) {
   }
   const root = lastFilter ? searchRoot : signalRoot;
   list.replaceChildren(...(root ? [branch(root, 0)] : []));
+  el('no-signals').hidden = !lastFilter || !!root;
   updateSignalValues();
   target?.focus({ preventScroll: true });
 }
@@ -590,7 +680,7 @@ function signalRow(signal: Signal) {
   const watchMark = document.createElement('span');
   watchMark.className = 'watch-mark';
   watchMark.setAttribute('aria-hidden', 'true');
-  tag.textContent = signal.width + 'b';
+  tag.textContent = String(signal.width);
   if (kind === 'inout') name.title = signal.name + ' · ' + t('bidirectional');
   control.prepend(watchMark);
   control.append(name, tag, value);
@@ -598,7 +688,6 @@ function signalRow(signal: Signal) {
     const active = watched.has(signal.id);
     control.setAttribute('aria-pressed', String(active));
     watchMark.dataset.state = signal.bits ? (active ? 'added' : 'available') : 'unavailable';
-    watchMark.classList.toggle('watched', active);
   };
   updateWatch();
   control.onclick = () => { setWatched(signal, !watched.has(signal.id)); updateWatch(); };
@@ -618,24 +707,37 @@ function signalRow(signal: Signal) {
   return li;
 }
 
+function showInspector(tab: Inspector) {
+  inspector = tab;
+  selectInspector(tab);
+  renderInspector();
+}
+
 function renderInspector() {
-  const filter = input('signal-filter').value.trim().toLowerCase();
-  if (filter !== lastFilter) {
-    lastFilter = filter;
-    searchRoot = filter && signalRoot ? filterGroup(signalRoot, filter)[0] : undefined;
+  const count = el('inspector-count');
+  count.title = t(inspector === 'parts' ? 'totalParts' : inspector === 'signals' ? 'signals' : 'memories');
+  if (inspector === 'memory') {
+    count.textContent = String(design?.memories?.length ?? 0);
+    return;
   }
-  const count = filter ? (searchRoot ? signalCount(searchRoot) : 0) : design?.signals.length ?? 0;
+  if (inspector === 'signals') {
+    const filter = input('signal-filter').value.trim().toLowerCase();
+    if (filter !== lastFilter) {
+      lastFilter = filter;
+      searchRoot = filter && signalRoot ? filterGroup(signalRoot, filter)[0] : undefined;
+    }
+    const matches = searchRoot ? signalCount(searchRoot) : 0;
+    count.textContent = String(filter ? matches : design?.signals.length ?? 0);
+    renderSignalTree();
+    return;
+  }
+
+  // Rows group by type, but the badge counts every instance in the design.
+  const cells = design?.cells ?? [];
+  count.textContent = String(cells.length);
+  button('zero-delays').disabled = button('reset-delays').disabled = !cells.length;
   const partCounts = new Map<string, number>();
-  for (const cell of design?.cells ?? []) partCounts.set(cell.type, (partCounts.get(cell.type) ?? 0) + 1);
-  el('inspector-count').textContent = String(inspector === 'signals' ? count : inspector === 'memory' ? design?.memories?.length ?? 0 : design?.cells.length ?? 0);
-  el('memory-pane').hidden = inspector !== 'memory';
-  button('show-memory').classList.toggle('selected', inspector === 'memory');
-  el('signal-pane').hidden = inspector !== 'signals';
-  el('part-pane').hidden = inspector !== 'parts';
-  button('zero-delays').disabled = button('reset-delays').disabled = !partCounts.size;
-  button('show-signals').classList.toggle('selected', inspector === 'signals');
-  button('show-parts').classList.toggle('selected', inspector === 'parts');
-  renderSignalTree();
+  for (const cell of cells) partCounts.set(cell.type, (partCounts.get(cell.type) ?? 0) + 1);
   el('parts').replaceChildren(...[...partCounts].sort(([a], [b]) => a.localeCompare(b)).map(([type, count]) => {
     const li = document.createElement('li');
     li.className = 'part-row';
@@ -643,9 +745,11 @@ function renderInspector() {
     control.title = type;
     const label = document.createElement('span');
     label.className = 'part-name'; label.textContent = type;
-    const quantity = document.createElement('span'); quantity.textContent = '×' + count;
+    const quantity = document.createElement('span');
+    quantity.className = 'part-quantity';
+    quantity.textContent = String(count);
     control.append(label, quantity);
-    control.classList.toggle('selected', chipType === type);
+    control.setAttribute('aria-pressed', String(chipType === type));
     control.onclick = () => {
       chipType = chipType === type ? '' : type;
       const existing = design?.scopes.find(scope => scope.id === scopes.at(-1));
@@ -675,14 +779,18 @@ function renderInspector() {
 
 function showScope() {
   if (!design) return;
-  el('scope-path').replaceChildren(...scopes.map((id, index) => {
+  const path = el('scope-path');
+  path.replaceChildren(...scopes.map((id, index) => {
     const element = document.createElement(index === scopes.length - 1 ? 'span' : 'button');
     element.textContent = (JSON.parse(id) as string[]).at(-1)!;
     element.title = element.textContent;
     if (element instanceof HTMLButtonElement) element.onclick = () => { scopes = scopes.slice(0, index + 1); showScope(); };
+    else element.setAttribute('aria-current', 'location');
     return element;
   }));
+  path.scrollLeft = path.scrollWidth;
   const scope = design.scopes.find(item => item.id === scopes.at(-1))!;
+  el('scope-name').textContent = el('scope-name').title = scope.label;
   const ids = new Set(scope.signalIds);
   void schematic.show(scope, design.signals.filter(signal => ids.has(signal.id)), design.scopes);
   refreshCriticalPath();
@@ -740,6 +848,7 @@ function bindWorker() {
   worker.onerror = event => {
     stop();
     simulationError = event.message || message('simWorkerFailed');
+    renderPlaybackStatus();
     status(simulationError, true);
   };
 }
@@ -757,13 +866,18 @@ function draw() {
   const values = frame?.values ?? [];
   schematic.update(values, palette, radixFor, chipType);
   waveform.update({ signals: watchedSignals(), start: viewStart, end: viewEnd(), cursor: displayCursor, stepPs, frame, palette, radixFor });
-  el('time-readout').textContent = `${nsAt(displayCursor)} / ${nsAt(end)} ns`;
+  const now = String(nsAt(displayCursor));
+  const total = ` / ${nsAt(end)} ns`;
+  el('current-time').textContent = now;
+  el('total-time').textContent = total;
+  el('simulation-time').textContent = now + total;
+  const progress = displayCursor / end;
+  playbackProgress.value = progress;
+  el('range-cursor').style.left = (100 * progress) + '%';
+  renderPlaybackStatus();
   el('preview').textContent = !design ? '' : simulationError ? t('simUnavailable') : (frame?.computed ?? -1) < viewEnd()
     ? t('computing', { time: Math.max(0, nsAt(frame?.computed ?? 0)) })
     : t('computed', { time: nsAt(Math.min(end, frame!.computed)) });
-  for (const name of ['step', 'cycle', 'play', 'rewind']) button(name).disabled = !design || !!simulationError;
-  button('step').disabled ||= playing;
-  button('cycle').disabled ||= playing;
 }
 
 function updateNavigation() {
@@ -835,25 +949,19 @@ function seek(time: number) {
 function stop() {
   playing = false;
   clearInterval(playTimer);
-  button('play').classList.remove('playing');
-  el('play-label').textContent = t('run');
-  button('step').disabled = !design || !!simulationError;
-  button('cycle').disabled = !design || !!simulationError;
+  renderPlaybackStatus();
 }
 function toggleRun() {
   if (playing) { stop(); return; }
   if (!design || simulationError) return;
   if (cursor >= end) seek(0);
   playing = true;
-  button('play').classList.add('playing');
-  el('play-label').textContent = t('pause');
-  button('step').disabled = true;
-  button('cycle').disabled = true;
+  renderPlaybackStatus();
   let last = performance.now();
   let accruedPs = 0;
   playTimer = setInterval(() => {
     const now = performance.now();
-    accruedPs += (now - last) * input('speed').valueAsNumber;
+    accruedPs += (now - last) * playbackRate;
     last = now;
     if (frame?.cursor !== cursor || frame.computed < cursor) return;
     if (cursor >= end) { stop(); return; }
@@ -873,8 +981,11 @@ function shownValue(signal: Signal, time: number) {
   }
   return frame.waves[signal.id]?.findLast(change => change.time <= time)?.value;
 }
+function editStart(time: number, duration: Duration) {
+  return duration === 'period' ? time - time % period : time;
+}
 function submitEdit(signal: Signal, time: number, value: Vector, duration: Duration) {
-  const start = duration === 'period' ? time - time % period : time;
+  const start = editStart(time, duration);
   cursor = Math.min(cursor, start);
   focusCursor();
   simulationError = '';
@@ -883,8 +994,7 @@ function submitEdit(signal: Signal, time: number, value: Vector, duration: Durat
 }
 function handlePart(part: Part, alternate: boolean) {
   if (part.child && alternate && memory.openScope(part.child)) {
-    inspector = 'memory';
-    renderInspector();
+    showInspector('memory');
     return;
   }
   if (part.child) { scopes.push(part.child); showScope(); return; }
@@ -907,59 +1017,125 @@ function handleWave(time: number, signal?: Signal, alternate = false) {
 
 let editing: { signal: Signal; time: number; diagram: boolean; changedRadix: boolean } | undefined;
 let valueBase: Radix = 'bin';
+const stimulusInput = input('value-input');
+const durationControl = select('value-duration');
+
+function previewStimulus() {
+  if (!editing) return;
+  el('value-error').textContent = '';
+  try {
+    const bits = parseValue(stimulusInput.value, editing.signal.width, valueBase);
+    el('value-binary').textContent = formatValue(bits, 'bin');
+  } catch {
+    el('value-binary').textContent = '—';
+  }
+}
+
+function previewDuration() {
+  if (!editing) return;
+  const duration = durationControl.value as Duration;
+  const start = editStart(editing.time, duration);
+  const stop = duration === 'end' ? end : Math.min(end, start + (duration === 'period' ? period : 1));
+  el('value-range').textContent = (start === stop ? nsAt(start) : nsAt(start) + '–' + nsAt(stop)) + ' ns';
+}
+
 function showValue(signal: Signal, time: number, duration: Duration, diagram: boolean, value?: Vector) {
   editing = { signal, time, diagram, changedRadix: false };
-  el('value-title').textContent = signal.name + ' · ' + signal.width + ' bit';
-  el('value-time').textContent = nsAt(time) + ' ns' + (diagram ? ' · ' + t('effectiveUntilEnd') : '');
-  el('value-duration-label').hidden = diagram;
-  select('value-duration').value = duration;
-  valueBase = radixFor(signal);
-  if (value?.some(bit => bit === 'x' || bit === 'z')) valueBase = 'bin';
+  el('value-name').title = el('value-name').textContent = signal.name;
+  el('value-width').textContent = signal.width + ' bit';
+  el('value-time').textContent = nsAt(time) + ' ns';
+  durationControl.disabled = diagram;
+  durationControl.value = duration;
+  valueBase = value?.some(bit => bit === 'x' || bit === 'z') ? 'bin' : radixFor(signal);
   select('value-radix').value = valueBase;
-  input('value-input').value = value ? formatValue(value, valueBase) : '';
-  el('value-error').textContent = '';
+  stimulusInput.value = value ? formatValue(value, valueBase) : '';
+  previewStimulus();
+  previewDuration();
   dialog('value-dialog').showModal();
-  input('value-input').focus();
-  input('value-input').select();
+  stimulusInput.focus();
+  stimulusInput.select();
 }
+stimulusInput.oninput = previewStimulus;
+durationControl.onchange = previewDuration;
+function convertStimulus(bits: Vector, radix: Radix) {
+  const text = formatValue(bits, radix);
+  if (radix === 'bin' || !/[XZ]/.test(text)) return text;
+  // A mixed nibble may collapse to X in hex, and decimal cannot encode mixed states.
+  if (radix === 'hex' && formatValue(parseValue(text, bits.length, radix), 'bin') === formatValue(bits, 'bin')) return text;
+  return undefined;
+}
+
 on('value-radix', 'change', () => {
   if (!editing) return;
   const next = select('value-radix').value as Radix;
-  editing.changedRadix = true;
   try {
-    const value = parseValue(input('value-input').value, editing.signal.width, valueBase);
-    input('value-input').value = formatValue(value, next);
+    const bits = parseValue(stimulusInput.value, editing.signal.width, valueBase);
+    const converted = convertStimulus(bits, next);
+    if (converted === undefined) {
+      select('value-radix').value = 'bin';
+      valueBase = 'bin';
+      stimulusInput.value = formatValue(bits, 'bin');
+      previewStimulus();
+      el('value-error').textContent = t('showingBinary');
+      return;
+    }
+    stimulusInput.value = converted;
   } catch { /* Keep unfinished input while selecting a new radix. */ }
+  editing.changedRadix = true;
   valueBase = next;
+  previewStimulus();
 });
 el<HTMLFormElement>('value-form').onsubmit = event => {
   event.preventDefault();
   if (!editing) return;
   try {
     const { signal, time, diagram } = editing;
-    const value = parseValue(input('value-input').value, signal.width, valueBase);
+    const value = parseValue(stimulusInput.value, signal.width, valueBase);
     if (editing.changedRadix) setDisplayRadix(signal, valueBase);
-    const duration = diagram ? 'end' : select('value-duration').value as Duration;
-    submitEdit(signal, time, value, duration);
+    submitEdit(signal, time, value, diagram ? 'end' : durationControl.value as Duration);
     dialog('value-dialog').close();
   } catch (error) { el('value-error').textContent = translate(errorMessage(error)); }
 };
 
+const followGlobal = input('clock-follow');
+const clockPeriod = input('clock-period');
 let clockTarget: Signal | undefined;
+let independentPeriod = '';
+
+function previewClock() {
+  const mhz = 1000 / clockPeriod.valueAsNumber;
+  el('clock-frequency').textContent = Number.isFinite(mhz) && mhz > 0 ? Number(mhz.toPrecision(6)) + ' MHz' : '—';
+  el('clock-error').textContent = '';
+}
+function displayClockMode() {
+  clockPeriod.disabled = followGlobal.checked;
+  clockPeriod.value = followGlobal.checked ? String(nsAt(period)) : independentPeriod;
+  previewClock();
+}
 function showClock(signal: Signal) {
   clockTarget = signal;
-  el('clock-title').textContent = signal.name + ' · ' + t('clockInput');
+  el('clock-name').title = el('clock-name').textContent = signal.name;
   const ticks = clockOverrides.get(signal.id);
-  input('clock-period').value = ticks === undefined ? '' : String(nsAt(ticks));
-  el('clock-error').textContent = '';
+  followGlobal.checked = ticks === undefined;
+  independentPeriod = String(nsAt(ticks ?? period));
+  const multiple = nsAt(2);
+  clockPeriod.min = clockPeriod.step = String(multiple);
+  el('clock-hint').textContent = t('clockHint', { step: stepPs, multiple });
+  displayClockMode();
   dialog('clock-dialog').showModal();
 }
+clockPeriod.oninput = () => {
+  independentPeriod = clockPeriod.value;
+  previewClock();
+};
+followGlobal.onchange = displayClockMode;
 el<HTMLFormElement>('clock-form').onsubmit = event => {
   event.preventDefault();
   if (!clockTarget) return;
-  const value = input('clock-period').value === '' ? undefined : Math.round(input('clock-period').valueAsNumber * 1000) / stepPs;
-  if (value !== undefined && (!Number.isSafeInteger(value) || value < 2 || value % 2)) {
+  const value = followGlobal.checked ? undefined : Math.round(clockPeriod.valueAsNumber * 1000) / stepPs;
+  if (value !== undefined && (!clockPeriod.validity.valid || !Number.isSafeInteger(value) || value < 2 || value % 2)) {
     el('clock-error').textContent = t('invalidClock');
+    clockPeriod.focus();
     return;
   }
   if (value === undefined) clockOverrides.delete(clockTarget.id);
@@ -970,78 +1146,14 @@ el<HTMLFormElement>('clock-form').onsubmit = event => {
   dialog('clock-dialog').close();
 };
 
-function renderPalette() {
-  const names = { '0': t('logicLow'), '1': t('logicHigh'), x: t('logicUnknown'), z: t('logicHighZ') };
-  const entries = Object.entries(palette) as [Logic, string][];
-  el('legend').replaceChildren(...entries.map(([state, color]) => {
-    const key = document.createElement('span');
-    const dot = document.createElement('i');
-    dot.className = 'legend-dot'; dot.style.backgroundColor = color;
-    key.append(dot, names[state]);
-    return key;
-  }));
-}
-const componentColors = [
-  ['input', 'inputColor', '#5b8fb2', '#1b374d'], ['output', 'output', '#bb8b56', '#4a3220'],
-  ['inout', 'inoutColor', '#5c9c90', '#203d38'], ['other', 'otherColor', '#445368', '#1c2633'],
-] as const;
-function diagramColorControl(variable: string, captionText: () => string, initial: string) {
-  const label = document.createElement('label');
-  const control = document.createElement('input');
-  control.type = 'color';
-  let color = initial;
-  try { color = localStorage.getItem(variable) ?? initial; } catch { /* Use the session color. */ }
-  control.value = color;
-  document.documentElement.style.setProperty(variable, control.value);
-  control.oninput = () => {
-    document.documentElement.style.setProperty(variable, control.value);
-    try { localStorage.setItem(variable, control.value); } catch { /* Keep the session color. */ }
-  };
-  const caption = document.createElement('span');
-  label.append(caption, control);
-  return { label, refresh: () => { caption.textContent = captionText(); } };
-}
-const componentControls = componentColors.flatMap(([kind, name, stroke, fill]) => [
-  diagramColorControl('--' + kind + '-stroke', () => t('colorBorder', { name: t(name) }), stroke),
-  diagramColorControl('--' + kind + '-fill', () => t('colorFill', { name: t(name) }), fill),
-]);
-componentControls.push(
-  diagramColorControl('--bus-outline', () => t('busBorder'), '#d4dbea'),
-  diagramColorControl('--critical-color', () => t('criticalPath'), '#ff73b5'),
-  diagramColorControl('--diagram-background', () => t('canvasColor'), '#121820'),
-);
-function showPalette() {
-  el('color-controls').replaceChildren(...(Object.keys(palette) as Logic[]).map(state => {
-    const label = document.createElement('label');
-    const control = document.createElement('input');
-    control.type = 'color'; control.value = palette[state];
-    control.oninput = () => {
-      palette[state] = control.value;
-      try { localStorage.setItem('verilog-palette', JSON.stringify(palette)); } catch { /* Session palette remains available. */ }
-      renderPalette(); draw();
-    };
-    label.append(state.toUpperCase(), control);
-    return label;
-  }));
-  el('color-controls').append(...componentControls.map(control => control.label));
-  dialog('color-dialog').showModal();
-}
-
-function split(id: string, variable: string, measure: (event: PointerEvent) => number) {
-  const bar = el(id);
-  bar.onpointerdown = event => { bar.setPointerCapture(event.pointerId); };
-  bar.onpointermove = event => {
-    if (bar.hasPointerCapture(event.pointerId)) document.documentElement.style.setProperty(variable, measure(event) + 'px');
-  };
+function discardUnchangedDemo() {
+  const demo = files.get('demo');
+  if (demo && !demo.dirty) disposeFile(demo);
 }
 
 bindWorker();
 on('new', 'click', () => {
-  const demo = files.get('demo');
-  if (demo && demo.model.getValue() === demo.saved) {
-    files.delete('demo');
-    demo.model.dispose();
-  }
+  discardUnchangedDemo();
   let index = files.size;
   while ([...files.values()].some(file => file.source.name === `design${index}.sv`)) index++;
   switchTab(addFile({ id: crypto.randomUUID(), name: `design${index}.sv`, text: '' }));
@@ -1049,12 +1161,9 @@ on('new', 'click', () => {
 });
 function openSources(sources: Source[]) {
   if (!sources.length) return;
-  const demo = files.get('demo');
-  if (demo && demo.model.getValue() === demo.saved) {
-    files.delete('demo');
-    demo.model.dispose();
-  }
-  for (const source of sources) switchTab(addFile(source));
+  discardUnchangedDemo();
+  const ids = sources.map(addFile);
+  switchTab(ids[ids.length - 1]);
   inputsChanged();
 }
 on('open', 'click', () => {
@@ -1063,82 +1172,18 @@ on('open', 'click', () => {
 on('save', 'click', () => { void save(); });
 editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => { void save(); });
 editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyS, () => { void save(true); });
-const optionHints: Record<string, MessageKey> = {
-  'mode-rtl': 'rtlHint',
-  'mode-gate': 'gateHint',
-  standard: 'standardHint',
-  top: 'topHint',
-  hierarchy: 'hierarchyHint',
-  optimize: 'optimizeHint',
-  observe: 'observeHint',
-  abc: 'abcHint',
-  'live-lint': 'lintHint',
-  includes: 'includesHint',
-  defines: 'definesHint',
-  parameters: 'parametersHint',
-  'extra-commands': 'commandsHint',
-};
-function renderOptionHints() {
-  for (const [id, hint] of Object.entries(optionHints)) {
-    el(id).title = t(hint);
-    const label = el(id).closest('label');
-    if (label) label.title = t(hint);
-  }
-}
-on('settings', 'click', () => {
-  const form = el<HTMLFormElement>('settings-form');
-  const settingsBefore = JSON.stringify(options());
-  const checked = input('live-lint').checked;
-  const values = [...form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('input,textarea,select')]
-    .map(control => ({ control, value: control.value, checked: control instanceof HTMLInputElement && control.checked }));
-  const panel = dialog('settings-dialog');
-  panel.returnValue = '';
-  form.onsubmit = event => {
-    if ((event.submitter as HTMLButtonElement)?.value === 'apply'
-      && (settingsBefore !== JSON.stringify(options()) || checked !== input('live-lint').checked)) inputsChanged();
-  };
-  panel.addEventListener('close', () => {
-    if (panel.returnValue !== 'apply') for (const saved of values) {
-      saved.control.value = saved.value;
-      if (saved.control instanceof HTMLInputElement) saved.control.checked = saved.checked;
-    }
-  }, { once: true });
-  panel.showModal();
+const selectMode = bindTabs({ rtl: 'mode-rtl', gate: 'mode-gate' }, mode => {
+  if (selectedMode === mode) return;
+  setModeTab(mode);
+  void synthesize();
 });
-on('add-include', 'click', () => { void (async () => {
-  const path = await window.desktop.directory();
-  if (path) el<HTMLTextAreaElement>('includes').value = [...lines('includes'), path].join('\n');
-})(); });
 function setModeTab(mode: BuildOptions['mode']) {
   const focusTab = document.activeElement?.closest('.mode-tabs');
   selectedMode = mode;
-  for (const level of modes) {
-    const tab = button('mode-' + level);
-    tab.setAttribute('aria-selected', String(level === mode));
-    tab.tabIndex = level === mode ? 0 : -1;
-  }
-  el('schematic').setAttribute('aria-labelledby', 'mode-' + mode);
+  selectMode(mode);
   if (focusTab) button('mode-' + mode).focus();
 }
-for (const mode of modes) {
-  const tab = button('mode-' + mode);
-  tab.onclick = () => {
-    if (selectedMode === mode) return;
-    setModeTab(mode);
-    void synthesize();
-  };
-  tab.onkeydown = event => {
-    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-    event.preventDefault();
-    const target = event.key === 'Home' ? 'rtl' : event.key === 'End' ? 'gate' : modes.find(level => level !== mode)!;
-    button('mode-' + target).click();
-  };
-}
-on('synthesize', 'click', () => { setEditorWidth(.25); void synthesize(); });
-on('log-toggle', 'click', () => showLog(el('log-pane').hidden));
-on('show-signals', 'click', () => { inspector = 'signals'; renderInspector(); });
-on('show-memory', 'click', () => { inspector = 'memory'; renderInspector(); });
-on('show-parts', 'click', () => { inspector = 'parts'; renderInspector(); });
+on('synthesize', 'click', () => { workspace.showSplit(); void synthesize(); });
 on('signal-filter', 'input', renderInspector);
 on('rewind', 'click', () => { stop(); seek(0); });
 on('step', 'click', () => seek(cursor + 1));
@@ -1147,21 +1192,19 @@ on('play', 'click', toggleRun);
 on('diagram-in', 'click', () => schematic.scale(1.25));
 on('diagram-out', 'click', () => schematic.scale(.8));
 on('diagram-fit', 'click', () => schematic.fit());
-on('critical-path', 'click', () => {
-  const toggle = button('critical-path');
-  toggle.setAttribute('aria-pressed', String(toggle.getAttribute('aria-pressed') !== 'true'));
-  refreshCriticalPath();
-});
+function bindToggle(id: string, changed: () => void) {
+  const control = button(id);
+  control.onclick = () => {
+    control.setAttribute('aria-pressed', String(control.getAttribute('aria-pressed') !== 'true'));
+    changed();
+  };
+}
+bindToggle('critical-path', refreshCriticalPath);
 on('wave-in', 'click', () => zoomWave(.5));
 on('wave-out', 'click', () => zoomWave(2));
 on('wave-fit', 'click', () => setView(0, end));
-on('speed', 'input', () => { el('speed-label').textContent = input('speed').value + ' ns/s'; });
 bindWaveRange();
-on('follow', 'click', () => {
-  const toggle = button('follow');
-  toggle.setAttribute('aria-pressed', String(toggle.getAttribute('aria-pressed') !== 'true'));
-  focusCursor(); request();
-});
+bindToggle('follow', () => { focusCursor(); request(); });
 function changeAllDelays(zero: boolean) {
   if (!design) return;
   stop();
@@ -1177,9 +1220,6 @@ function changeAllDelays(zero: boolean) {
 }
 on('zero-delays', 'click', () => changeAllDelays(true));
 on('reset-delays', 'click', () => changeAllDelays(false));
-on('colors', 'click', showPalette);
-on('value-cancel', 'click', () => dialog('value-dialog').close());
-on('clock-cancel', 'click', () => dialog('clock-dialog').close());
 const timingErrors = { 'step-size': 'invalidStepField', period: 'invalidPeriodField', end: 'invalidEndField' } as Record<string, MessageKey>;
 const timingForm = el<HTMLFormElement>('timing');
 let timingTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1230,32 +1270,14 @@ timingForm.onkeydown = event => {
 };
 timingForm.onsubmit = event => { event.preventDefault(); applyTiming(); };
 
-const workspace = el('workspace');
-let editorFraction = 1;
-function setEditorWidth(fraction: number) {
-  editorFraction = Math.max(0, Math.min(1, fraction));
-  workspace.dataset.editor = editorFraction === 0 ? 'hidden' : editorFraction === 1 ? 'full' : 'split';
-  workspace.style.setProperty('--editor-width', editorFraction * 100 + '%');
-}
-on('editor-less', 'click', () => setEditorWidth(editorFraction > .2501 ? .25 : 0));
-on('editor-more', 'click', () => setEditorWidth(editorFraction < .2499 ? .25 : 1));
-const divider = el('editor-split');
-divider.onpointerdown = event => {
-  if (event.button === 0 && event.target === divider) divider.setPointerCapture(event.pointerId);
-};
-divider.onpointermove = event => {
-  if (!divider.hasPointerCapture(event.pointerId)) return;
-  const bounds = workspace.getBoundingClientRect();
-  const fraction = (event.clientX - bounds.left) / bounds.width;
-  setEditorWidth(fraction < .02 ? 0 : fraction > .98 ? 1 : fraction);
-};
-split('inspect-split', '--inspect-width', event => Math.max(174, Math.min(innerWidth - 580, innerWidth - event.clientX - 9)));
-split('wave-split', '--wave-height', event => Math.max(130, Math.min(innerHeight - 310, innerHeight - event.clientY - 27)));
 function renderLanguage() {
   memory.language();
   const locale = getLocale();
   document.documentElement.lang = locale;
-  for (const choice of languageChoices) choice.setAttribute('aria-pressed', String(choice.value === locale));
+  for (const choice of languageChoices) {
+    choice.setAttribute('aria-pressed', String(choice.value === locale));
+    if (choice.value === locale) el('language-name').textContent = choice.textContent;
+  }
   el('editor-language-note').hidden = locale === startupLocale;
   for (const element of document.querySelectorAll<HTMLElement>('[data-i18n]')) {
     element.textContent = t(element.dataset.i18n as MessageKey);
@@ -1265,17 +1287,13 @@ function renderLanguage() {
       element.setAttribute(name, t(element.getAttribute(`data-i18n-${name}`) as MessageKey));
     }
   }
-  renderOptionHints();
-  renderLog();
-  status(statusContent, el('status').classList.contains('error'));
+  problems.language();
+  status(statusContent, el('notice').dataset.tone === 'error');
   lintStatus(lintContent);
   renderSynthesisStatus();
-  el('play-label').textContent = t(playing ? 'pause' : 'run');
   el('signal-menu').hidden = true;
   renderTabs();
   renderInspector();
-  renderPalette();
-  for (const control of componentControls) control.refresh();
   refreshCriticalPath();
   schematic.refreshLanguage();
   waveform.refreshLanguage();
@@ -1299,7 +1317,7 @@ renderLanguage();
 async function openDesktopFiles(startup = false) {
   const { sources, failed } = await window.desktop.takeFiles();
   openSources(sources);
-  if (sources.length && editorFraction === 0) setEditorWidth(.25);
+  if (sources.length) workspace.revealEditor();
   if (startup && !sources.length && !failed.length && !files.size) {
     switchTab(addFile({ id: 'demo', name: 'counter.sv', text: sample }));
     queueLint();

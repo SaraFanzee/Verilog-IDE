@@ -122,9 +122,9 @@ app.whenReady().then(async () => {
     const selected = await evaluate(`document.getElementById('${tab}').getAttribute('aria-selected') === 'true'`);
     await click(selected ? 'synthesize' : tab);
   };
-  const editTime = (id, number) => evaluate(`(() => {
+  const editField = (id, text) => evaluate(`(() => {
     const field = document.getElementById(${JSON.stringify(id)});
-    field.value = ${JSON.stringify(number)};
+    field.value = ${JSON.stringify(text)};
     field.dispatchEvent(new Event('input', { bubbles: true }));
   })()`);
   const checkCircles = () => evaluate(`[...document.querySelectorAll('#schematic circle')].every(circle => {
@@ -134,8 +134,12 @@ app.whenReady().then(async () => {
   const waveClick = (time, row) => evaluate(`(() => {
     const wave = document.getElementById('wave');
     const rect = wave.getBoundingClientRect();
-    const x = 150 + (wave.clientWidth - 162) * ${time} / 100;
-    wave.dispatchEvent(new MouseEvent('click', { clientX: rect.left + x, clientY: rect.top + 28 + 33 * ${row} + 14, bubbles: true }));
+    const start = Number(document.getElementById('range-start').getAttribute('aria-valuenow'));
+    const end = Number(document.getElementById('range-end').getAttribute('aria-valuenow'));
+    const x = 1 + (wave.clientWidth - 2) * (${time} - start) / (end - start);
+    const target = ${row} < 0 ? document.querySelector('.watch-heading') : document.querySelectorAll('.watch-row')[${row}];
+    const box = target.getBoundingClientRect();
+    wave.dispatchEvent(new MouseEvent('click', { clientX: Math.ceil(rect.left + x), clientY: box.top + box.height / 2, bubbles: true }));
   })()`);
   async function wait(expression, info) {
     for (let attempt = 0; attempt < 90; attempt++) {
@@ -168,27 +172,30 @@ app.whenReady().then(async () => {
     return;
   }
   await wait("document.querySelector('.monaco-editor') && document.getElementById('lint-status').textContent.includes('语法通过')", 'live lint');
-  await click('editor-less');
+  assert.equal(await value('source-filename'), 'counter.sv');
+  assert.equal(await value('source-module'), 'counter');
+  assert(await evaluate("document.getElementById('lint-status').classList.contains('passed')"));
+  await evaluate("window.initialSourceTab = document.querySelector('#tabs [role=tab]'); void 0");
+  await click('editor-side');
   await click('show-parts');
   assert(await evaluate(`(() => {
     const heading = document.querySelector('.part-delay-heading').getBoundingClientRect();
     const zero = document.getElementById('zero-delays').getBoundingClientRect();
     const reset = document.getElementById('reset-delays').getBoundingClientRect();
-    return heading.width > 0 && heading.bottom <= zero.top && zero.top === reset.top && heading.right === reset.right;
-  })()`), 'delay buttons share a row below the right-aligned delay heading');
+    return heading.width > 0 && zero.bottom <= heading.top && zero.top === reset.top && zero.right <= reset.left;
+  })()`), 'delay actions share a row above the component columns');
   await click('show-signals');
-  await click('editor-more');
+  await click('editor-full');
   assert.equal(Menu.getApplicationMenu(), null);
   assert.deepEqual(await evaluate("[...document.querySelectorAll('.editor-panel .panel-header .file-actions button')].map(button => button.id)"), ['new', 'open', 'save']);
-  for (const prefix of ['diagram', 'wave']) {
-    const id = prefix + '-fit';
-    assert.deepEqual(await evaluate(`(() => {
-      const button = document.getElementById('${id}');
-      return [button.previousElementSibling.id, button.nextElementSibling.id, !!button.querySelector('svg path'), !!button.getAttribute('aria-label')];
-    })()`), [prefix + '-out', prefix + '-in', true, true]);
-  }
-  assert(await evaluate("document.querySelector('#colors img').naturalWidth > 0 && document.getElementById('colors').getAttribute('aria-label') === '配色'"));
-  assert.equal(await evaluate("document.querySelector('.appbar').getBoundingClientRect().height"), 32);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.diagram-zoom > *')].map(control => control.id)"),
+    ['diagram-out', 'diagram-scale', 'diagram-in', 'diagram-fit']);
+  assert(await evaluate("document.querySelector('#wave-out + #wave-in + #wave-fit') !== null"));
+  assert(await evaluate("['diagram-fit', 'wave-fit', 'colors'].every(id => { const b = document.getElementById(id); return b.querySelector('svg path') && b.getAttribute('aria-label'); })"));
+  assert(await evaluate("[...document.querySelectorAll('.diagram-zoom button')].every(b => b.disabled)"));
+  assert.equal(await value('diagram-scale'), '—');
+  assert.equal(await evaluate("document.getElementById('colors').getAttribute('aria-label')"), '配色');
+  assert.equal(await evaluate("document.querySelector('.appbar').getBoundingClientRect().height"), 44);
   if (process.platform === 'win32') {
     await wait("navigator.windowControlsOverlay?.visible", 'native window controls are visible');
   }
@@ -229,14 +236,14 @@ app.whenReady().then(async () => {
   };
   const languageOpen = "document.querySelector('#language-options:popover-open')";
   assert.equal(await evaluate(`Boolean(${languageOpen})`), false);
-  assert(await evaluate(`(async () => {
-    const mask = getComputedStyle(document.querySelector('.language-icon')).maskImage;
-    if (!mask.startsWith('url(')) return false;
-    const image = new Image();
-    image.src = mask.slice(5, -2);
-    await image.decode();
-    return image.naturalWidth > 0;
-  })()`), 'language icon loads from the built app');
+  assert(await evaluate(`['.brand-mark', '#interface-language svg', '#synthesize svg'].every(selector =>
+    document.querySelector(selector).getBBox().width > 0)`), 'toolbar vector icons are visible');
+  assert.equal(await value('file-name'), 'counter.sv');
+  assert.equal(await value('file-kind'), 'SV');
+  assert.equal(await value('source-language'), 'SystemVerilog');
+  assert.equal(await value('language-name'), '简体中文');
+  assert(await evaluate("document.getElementById('simulation-state').hidden"));
+  assert.equal(await value('build-state'), '未综合');
   await pressAt('#interface-language');
   await wait(languageOpen, 'mouse opens the language chooser');
   assert(await evaluate(`(() => {
@@ -293,56 +300,163 @@ app.whenReady().then(async () => {
   await webContents.insertText('Q');
   const sampleRestored = "document.querySelector('.view-lines').textContent.includes('counter')";
   await wait("document.querySelector('.view-lines').textContent.trim() === 'Q'", 'editor select all');
+  await wait("document.getElementById('source-module').textContent === ''", 'clear breadcrumb after removing a module');
+  assert(await evaluate("window.initialSourceTab === document.querySelector('#tabs [role=tab]')"));
+  await click('new');
+  assert.equal(await evaluate("document.querySelectorAll('#tabs [role=tab]').length"), 2);
+  await evaluate("document.querySelector('.monaco-editor textarea').focus()");
+  await webContents.insertText('module first; endmodule\n// module ignored;\nmodule second; endmodule');
+  await wait("document.getElementById('source-module').textContent === 'second'", 'follow edited module');
+  await key('Home', ['control']);
+  await wait("document.getElementById('source-module').textContent === 'first'", 'follow source cursor');
+  await evaluate("window.initialSourceTab.click()");
+  assert.equal(await value('source-module'), '');
+  await evaluate("document.querySelectorAll('#tabs [role=tab]')[1].click()");
+  assert.equal(await value('source-module'), 'first');
+  await evaluate("document.querySelector('.monaco-editor textarea').focus()");
+  await key('a', ['control']); await key('Backspace');
+  await wait("!document.querySelector('#tabs [aria-selected=true]').hasAttribute('data-dirty')", 'clear unsaved mark when text matches saved content');
+  await evaluate("document.querySelector('#tabs [aria-selected=true] + .close-tab').click()");
+  assert.equal(await value('source-filename'), 'counter.sv');
   await language('en');
   assert.equal(await evaluate("document.querySelector('.view-lines').textContent.trim()"), 'Q');
+  assert(await evaluate("document.getElementById('active-file').hasAttribute('data-dirty')"));
   assert.equal(await evaluate("document.querySelector('#tabs [data-dirty]').getAttribute('aria-label')"), 'counter.sv (unsaved)');
   await language('zh-CN');
   await evaluate("document.querySelector('.monaco-editor textarea').focus()");
   await key('z', ['control']); await wait(sampleRestored, 'editor undo');
   await key('y', ['control']); await wait('!' + sampleRestored, 'editor redo');
   await key('z', ['control']); await wait(sampleRestored, 'restore source');
-  assert(await evaluate("document.querySelector('.results').getBoundingClientRect().width === 0"));
-  const splitterGeometry = () => evaluate(`(() => {
-    const splitter = document.getElementById('editor-split');
-    const box = splitter.getBoundingClientRect();
-    const line = getComputedStyle(splitter, '::before');
-    const left = parseFloat(line.left);
-    const right = box.width - left - parseFloat(line.width);
-    const buttons = [...splitter.querySelectorAll('button')].filter(button => button.getClientRects().length);
-    return { left, right, buttons: buttons.map(button => {
-      const rect = button.getBoundingClientRect();
-      const artwork = getComputedStyle(button, '::before');
-      const [xScale, yScale] = artwork.scale.split(' ').map(Number);
-      const edge = button.id === 'editor-less' ? rect.right : rect.left;
-      return [rect.width, rect.height, Math.abs(xScale) * parseFloat(artwork.width),
-        yScale * parseFloat(artwork.height), edge - box.left - box.width / 2,
-        rect.top + rect.height / 2 - box.top - box.height / 2];
-    }) };
-  })()`);
-  const buttonGeometry = [12, 208, 7, 144, 0, 0];
-  assert.deepEqual(await splitterGeometry(), { left: 4, right: 4, buttons: [buttonGeometry] }, 'full editor splitter');
-  await click('editor-less');
-  assert.deepEqual(await splitterGeometry(), { left: 4, right: 4, buttons: [buttonGeometry, buttonGeometry] }, 'split editor splitter');
-  await click('editor-less');
-  assert.equal(await evaluate("document.getElementById('workspace').dataset.editor"), 'hidden');
-  assert.deepEqual(await splitterGeometry(), { left: 4, right: 4, buttons: [buttonGeometry] }, 'hidden editor splitter');
-  await click('editor-more'); await click('editor-more');
+  await wait("!document.querySelector('#tabs [data-dirty]')", 'undo restored the saved model');
+  await key('Home', ['control']);
+  await wait("document.getElementById('source-module').textContent === 'counter'", 'restore module after undo');
+  const checkLayout = async mode => {
+    const layout = await evaluate(`(() => {
+      const width = selector => document.querySelector(selector).clientWidth;
+      return [
+        document.getElementById('workspace').dataset.editor,
+        [...document.querySelectorAll('#editor-layout [aria-pressed=true]')].map(b => b.value),
+        width('.editor-panel'), width('.diagram-row'), width('#editor-split'),
+        width('.transport'), width('.wave-panel'), width('#workspace')
+      ];
+    })()`);
+    const [current, selected, editor, diagram, divider, transport, wave, total] = layout;
+    assert.equal(current, mode);
+    assert.deepEqual(selected, [mode]);
+    assert.equal(editor > 0, mode !== 'hidden');
+    assert.equal(diagram > 0, mode !== 'full');
+    assert.equal(divider > 0, mode === 'split');
+    assert(Math.abs(editor + diagram + divider - total) <= 1);
+    assert.equal(transport, mode === 'full' ? 0 : total);
+    assert.equal(wave, transport);
+    return editor;
+  };
+  await checkLayout('full');
+  await pressAt('#editor-hide');
+  await wait("document.getElementById('workspace').dataset.editor === 'hidden'", 'hide editor from title bar');
+  await checkLayout('hidden');
+  await click('editor-side');
+  await checkLayout('split');
+  await click('editor-full');
+  await checkLayout('full');
   assert(await evaluate("!!document.querySelector('.editor-panel .panel-header .synth-actions #synthesize + #settings')"));
-  assert.equal(await evaluate("document.getElementById('settings').getBoundingClientRect().width"), 12);
+  assert.equal(await evaluate("document.getElementById('settings').getBoundingClientRect().width"), 24);
   assert(await evaluate("!!document.querySelector('.diagram-panel .panel-header [role=tablist] #mode-rtl[aria-selected=true] + #mode-gate[aria-selected=false]')"));
   await click('settings');
-  await evaluate("document.getElementById('extra-commands').value='check'; document.querySelector('#settings-form button[value=apply]').click()");
+  const settingsTab = "document.querySelector('#settings-form [aria-selected=true]').id";
+  const settingsOpen = "document.getElementById('settings-dialog').open";
+  assert.equal(await evaluate(settingsTab), 'general-tab');
+  assert.equal(await value('settings-save'), '保存');
+  assert(await evaluate("document.getElementById('general-settings').scrollHeight <= document.getElementById('general-settings').clientHeight"), 'general settings fit without scrolling');
+  assert.match(await value('option-hint'), /--std 1800-2023/);
+  await click('abc');
+  assert.match(await value('option-hint'), /ABC/);
+  const moveTab = async (keyName, id) => {
+    await key(keyName);
+    await wait(`document.activeElement.id === '${id}'`, 'focus ' + id);
+    assert(await evaluate(`(() => {
+      const active = document.activeElement;
+      const panel = document.getElementById(active.getAttribute('aria-controls'));
+      return !panel.hidden && panel.getAttribute('aria-labelledby') === active.id &&
+        [...active.closest('[role=tablist]').querySelectorAll('[role=tab]')].every(tab =>
+          tab.tabIndex === (tab === active ? 0 : -1) && tab.getAttribute('aria-selected') === String(tab === active));
+    })()`), 'one selected tab connected to the visible panel: ' + id);
+  };
+  await evaluate("document.getElementById('general-tab').focus()");
+  await moveTab('End', 'commands-tab');
+  await moveTab('Home', 'general-tab');
+  await moveTab('Right', 'inputs-tab');
+  await evaluate("document.getElementById('defines').value='WIDTH=8'");
+  await click('commands-tab');
+  await evaluate("document.getElementById('extra-commands').value='check'");
+  await click('general-tab');
+  await evaluate("document.getElementById('top').value='invalid module'");
+  await click('inputs-tab');
+  await click('settings-save');
+  assert(await evaluate(settingsOpen + " && document.activeElement.id === 'top'"));
+  assert.equal(await evaluate(settingsTab), 'general-tab');
+  await click('settings-cancel');
+  await click('settings');
+  assert(await evaluate("['defines', 'top', 'extra-commands'].every(id => !document.getElementById(id).value) && !document.getElementById('abc').checked"));
+  await click('commands-tab');
+  await evaluate("document.getElementById('extra-commands').value='check'");
+  await click('settings-save');
+  assert.equal(await evaluate(settingsOpen), false);
+  await click('settings');
+  await click('commands-tab');
+  assert.equal(await evaluate("document.getElementById('extra-commands').value"), 'check');
+  await evaluate("document.getElementById('extra-commands').value='discard'");
+  await key('Escape');
+  await wait('!' + settingsOpen, 'Escape cancels setting changes');
+  assert.deepEqual(synthesisModes, []);
+  console.log('OK synthesis settings tabs, contextual hints, validation, cancel and save without synthesis');
   await click('synthesize');
   await wait("document.querySelector('#schematic svg') && document.getElementById('preview').textContent.includes('100 ns')", 'synthesis and waveform');
   await click('mode-rtl');
-  assert.deepEqual(synthesisModes, ['rtl']);
+  await evaluate("document.getElementById('mode-rtl').focus()");
+  await moveTab('Home', 'mode-rtl');
+  assert.deepEqual(synthesisModes, ['rtl'], 'reselecting the active mode does not trigger synthesis');
   assert.equal(await evaluate("document.getElementById('duration').value"), 'period');
   assert((await value('log')).includes('check\nwrite_json design.json'));
   assert(await evaluate("Math.abs(document.querySelector('.editor-panel').clientWidth / document.getElementById('workspace').clientWidth - .25) < .01"));
+  assert.equal(await value('scope-name'), 'counter');
+  assert.equal(await value('build-level'), 'RTL行为级');
+  assert.equal(await value('mode-rtl'), 'RTL');
+  assert.equal(await value('diagram-scale'), '100%');
+  await click('diagram-in');
+  assert.equal(await value('diagram-scale'), '125%');
+  await click('diagram-out');
+  assert.equal(await value('diagram-scale'), '100%');
+  assert(await evaluate("document.querySelector('#critical-delay').hidden && !!document.querySelector('.diagram-actions #critical-path + #colors')"));
+  assert.equal(await value('simulation-label'), '已暂停');
+  assert.equal(await value('simulation-time'), await value('time-readout'));
+  assert(await evaluate("!document.getElementById('active-file').hasAttribute('data-dirty')"));
+  const originalEditorWidth = await checkLayout('split');
+  const grip = await evaluate(`(() => {
+    const rect = document.getElementById('editor-split').getBoundingClientRect();
+    return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
+  })()`);
+  webContents.sendInputEvent({ type: 'mouseDown', ...grip, button: 'left', clickCount: 1 });
+  webContents.sendInputEvent({ type: 'mouseMove', ...grip, x: grip.x + 60, modifiers: ['leftButtonDown'] });
+  webContents.sendInputEvent({ type: 'mouseUp', ...grip, x: grip.x + 60, button: 'left', clickCount: 1 });
+  await wait(`document.querySelector('.editor-panel').clientWidth > ${originalEditorWidth + 50}`, 'resize source panel');
+  const resizedWidth = await checkLayout('split');
+  await click('editor-hide');
+  await checkLayout('hidden');
+  await click('editor-full');
+  await checkLayout('full');
+  await click('editor-side');
+  assert.equal(await checkLayout('split'), resizedWidth, 'remember the dragged split across both focus modes');
   assert(await evaluate("document.querySelector('.bus-wire + .wire-hit title').textContent.includes('4 bit')"));
   assert.match(await evaluate("document.querySelector('.bus-wire + .wire-hit title').textContent"), /\n到达延迟 · \d+(?:\.\d+)? (ps|ns)$/);
-  assert.equal(await value('show-signals'), '声明信号');
-  assert.deepEqual(await evaluate("['step', 'cycle'].map(id => document.querySelector('#' + id + ' path').getAttribute('d').match(/v8/g).length)"), [1, 2]);
+  assert.equal(await value('show-signals'), '信号');
+  assert.equal(await evaluate("document.querySelectorAll('.signal-columns span').length"), 5);
+  await evaluate("document.getElementById('show-signals').focus()");
+  await moveTab('Right', 'show-parts');
+  await moveTab('Left', 'show-signals');
+  await moveTab('Left', 'show-memory');
+  await moveTab('Right', 'show-signals');
+  assert(await evaluate("document.querySelector('#step path').getAttribute('d') !== document.querySelector('#cycle path').getAttribute('d')"), 'distinct step and cycle icons');
   assert(await evaluate(`[...document.querySelectorAll('#signals .signal-row')].every(row => {
     const columns = ['.watch-mark', '.signal-name', '.tag', '.signal-value', '.radix-chip']
       .map(selector => row.querySelector(selector)?.getBoundingClientRect()).filter(Boolean);
@@ -367,11 +481,7 @@ app.whenReady().then(async () => {
       && icons.every(icon => icon.nextElementSibling.matches('.signal-name')
         && icon.parentElement.title === '点击以在波形图中添加/移除');
   })()`), 'clock, input and output icons precede names and show the waveform action tooltip');
-  assert(await evaluate(`(() => {
-    const clock = document.querySelector('.signal-icon.clock path');
-    const cutout = (x, y) => !clock.isPointInFill(new DOMPoint(x, y));
-    return cutout(2.75, 10.5) && cutout(13.25, 10.5) && cutout(8, 4.875) && cutout(4, 11.125);
-  })()`), 'clock cutout reaches the same margins on the left and right and is vertically centered');
+  assert.equal(await evaluate("document.querySelector('.signal-icon.clock').getAttribute('aria-label')"), '时钟');
   assert.equal(await evaluate("document.getElementById('follow').getAttribute('aria-pressed')"), 'true');
   const followColor = await evaluate("getComputedStyle(document.getElementById('follow')).backgroundColor");
   await click('follow');
@@ -402,14 +512,39 @@ app.whenReady().then(async () => {
   })()`;
   assert(await evaluate(headersFit), 'editor buttons and centered module name at normal width');
   assert(await evaluate(sameRow));
-  assert(await evaluate("document.getElementById('timing').getBoundingClientRect().bottom >= document.getElementById('play').getBoundingClientRect().top"));
+  const playbackSettings = "document.querySelector('#playback-settings:popover-open')";
+  assert.equal(await evaluate('!!' + playbackSettings), false);
+  await pressAt('#timing-toggle');
+  await wait(playbackSettings, 'open timing and speed');
+  assert(await evaluate(`(() => {
+    const panel = document.getElementById('playback-settings').getBoundingClientRect();
+    const bar = document.querySelector('.playback').getBoundingClientRect();
+    return Math.abs(panel.left - bar.left) < 1 && Math.abs(panel.right - bar.right) < 1 &&
+      panel.top >= bar.bottom && panel.bottom < innerHeight;
+  })()`), 'timing panel aligns under playback controls');
+  const setSpeed = position => evaluate(`(() => {
+    const slider = document.getElementById('speed');
+    slider.valueAsNumber = ${position};
+    slider.dispatchEvent(new Event('input', { bubbles: true }));
+    return slider.getAttribute('aria-valuetext');
+  })()`);
+  assert.equal(await value('speed-label'), '10 ns/s');
+  for (const [position, rate] of [[0, 1], [25, 3.16], [50, 10], [75, 31.62], [100, 100]]) {
+    assert.equal(await setSpeed(position), rate + ' ns/s');
+    assert.equal(await value('speed-label'), rate + ' ns/s');
+  }
+  await pressAt('#speed');
+  await wait("document.getElementById('speed-label').textContent === '10 ns/s'", 'pointer at logarithmic midpoint');
+  await key('Escape');
+  await wait('!' + playbackSettings, 'close timing with Escape');
+  console.log('OK logarithmic speed range, pointer midpoint, accessible rate and timing panel');
   const [initialWidth, initialHeight] = window.getSize();
   window.setSize(950, initialHeight);
   await wait('innerWidth <= 950', 'narrow window');
   assert(await evaluate(headersFit), 'editor buttons and centered module name at minimum window width');
   assert(await evaluate(sameRow));
   const clippedButtons = `(() => {
-    const controls = [...document.querySelectorAll('.panel-header button, .transport button, .part-actions button, #log-toggle')]
+    const controls = [...document.querySelectorAll('.panel-header button, .diagram-zoom button, .transport button, .part-actions button, .diagnostic-bar button')]
       .filter(button => button.getClientRects().length);
     const outside = (inner, outer) => inner.left < outer.left - 1 || inner.right > outer.right + 1
       || inner.top < outer.top - 1 || inner.bottom > outer.bottom + 1;
@@ -433,9 +568,14 @@ app.whenReady().then(async () => {
   assert.equal((await value('synthesize')).trim(), 'Synthesize');
   assert.equal(await evaluate("document.getElementById('save').getAttribute('aria-label')"), 'Save');
   assert.equal(await evaluate("document.querySelector('#schematic svg') === window.schematicBeforeSwitch"), true);
+  assert.equal(await value('language-name'), 'English');
+  assert.equal(await value('simulation-label'), 'Paused');
+  assert.equal(await value('build-level'), 'RTL');
   assert.equal(await value('play-label'), 'Run');
+  assert.equal(await evaluate("document.getElementById('timing-toggle').title"), 'Timing and speed');
   await click('play');
   assert.equal(await value('play-label'), 'Pause');
+  assert.equal(await value('simulation-label'), 'Running');
   await click('play');
   await click('rewind');
   await click('show-parts');
@@ -456,31 +596,119 @@ app.whenReady().then(async () => {
   window.setSize(initialWidth, initialHeight);
   await wait('innerWidth > 950', 'normal window');
   assert.equal(await evaluate("document.querySelector('#timing button')"), null);
-  await editTime('end', '80');
+  await click('timing-toggle');
+  await wait(playbackSettings, 'show timing fields');
+  await editField('end', '80');
   await wait("document.getElementById('time-readout').textContent === '0 / 80 ns'", 'end applied while typing');
-  await editTime('period', '.075');
+  await editField('period', '.075');
   await wait("document.getElementById('status').textContent.includes('正偶数倍')", 'invalid draft');
+  assert.equal(await evaluate("document.getElementById('notice').dataset.tone"), 'error');
   await click('cycle');
   await wait("document.getElementById('time-readout').textContent === '1 / 80 ns'", 'previous valid period retained');
-  await editTime('period', '2');
+  await editField('period', '2');
   await evaluate("document.getElementById('period').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))");
   await click('cycle');
   await wait("document.getElementById('time-readout').textContent === '3 / 80 ns'", 'revised period applied');
-  await editTime('step-size', '100');
+  await editField('step-size', '100');
   await wait("document.getElementById('time-readout').textContent === '0 / 80 ns'", 'new step resets cursor');
   await click('step');
   await wait("document.getElementById('time-readout').textContent === '0.1 / 80 ns'", 'new step applied');
-  await editTime('end', '100'); await editTime('step-size', '50'); await editTime('period', '1');
+  await editField('end', '100'); await editField('step-size', '50'); await editField('period', '1');
   await wait("document.getElementById('time-readout').textContent === '0 / 100 ns'", 'restored timing');
   await click('step');
   await wait("document.getElementById('time-readout').textContent === '0.05 / 100 ns'", '50 ps step');
+  assert.equal(await evaluate("document.getElementById('playback-progress').value"), 0.0005);
+  await click('timing-toggle');
+  await wait('!' + playbackSettings, 'collapse timing fields');
+  assert.equal(await value('simulation-time'), '0.05 / 100 ns');
   await click('rewind');
+  const fieldsAligned = (a, b) => evaluate(`(() => {
+    const mid = id => { const r = document.getElementById(id).getBoundingClientRect(); return r.y + r.height / 2; };
+    return Math.abs(mid('${a}') - mid('${b}')) < 1;
+  })()`);
+  const changeSelect = (id, option) => evaluate(`(() => {
+    const select = document.getElementById('${id}');
+    select.value = '${option}';
+    select.dispatchEvent(new Event('change'));
+  })()`);
+  const openPart = name => evaluate(`document.querySelector('.part[data-name="${name}"]').dispatchEvent(new MouseEvent('click',{bubbles:true}))`);
+  await click('wave-in');
+  await click('wave-in');
+  await waveClick(6.25, 3);
+  assert.equal(await value('value-name'), 'data_in');
+  assert.equal(await value('value-time'), '6.25 ns');
+  assert.equal(await value('value-range'), '6–7 ns');
+  assert(await fieldsAligned('value-duration', 'value-range'));
+  await changeSelect('value-duration', 'step');
+  assert.equal(await value('value-range'), '6.25–6.3 ns');
+  await changeSelect('value-duration', 'end');
+  assert.equal(await value('value-range'), '6.25–100 ns');
+  await changeSelect('value-radix', 'hex');
+  await editField('value-input', 'A');
+  assert.equal(await value('value-binary'), '1010');
+  await changeSelect('value-radix', 'int');
+  assert.equal(await evaluate("document.getElementById('value-input').value"), '-6');
+  await changeSelect('value-radix', 'bin');
+  await editField('value-input', '10XZ');
+  await changeSelect('value-radix', 'hex');
+  assert.equal(await evaluate("document.getElementById('value-radix').value"), 'bin');
+  assert.equal(await value('value-binary'), '10XZ');
+  await editField('value-input', 'ZZZZ');
+  await changeSelect('value-radix', 'hex');
+  assert.equal(await evaluate("document.getElementById('value-input').value"), 'Z');
+  await click('value-cancel');
+  assert.equal(await evaluate("document.querySelector('#value-dialog').open"), false);
+  await click('wave-fit');
+  await openPart('data_in');
+  assert(await evaluate("document.querySelector('#value-duration:disabled').value === 'end'"));
+  await click('value-cancel');
+
+  const clockState = () => evaluate(`[document.querySelector('#clock-follow').checked, document.querySelector('#clock-period').disabled,
+    document.querySelector('#clock-period').value, document.querySelector('#clock-frequency').textContent]`);
+  const saveClock = () => evaluate("document.getElementById('clock-form').requestSubmit()");
+  await openPart('clk');
+  assert.deepEqual(await clockState(), [true, true, '1', '1000 MHz']);
+  assert(await fieldsAligned('clock-period', 'clock-frequency'));
+  await click('clock-follow');
+  assert.equal(await evaluate("document.querySelector('#clock-period').stepUp(); document.querySelector('#clock-period').value"), '1.1');
+  await editField('clock-period', '0.05');
+  await saveClock();
+  assert(await evaluate("document.querySelector('#clock-dialog').open && !!document.querySelector('#clock-error').textContent"));
+  await editField('clock-period', '2');
+  await click('clock-follow');
+  assert.deepEqual(await clockState(), [true, true, '1', '1000 MHz']);
+  await click('clock-follow');
+  assert.deepEqual(await clockState(), [false, false, '2', '500 MHz']);
+  await saveClock();
+  await openPart('clk');
+  assert.deepEqual(await clockState(), [false, false, '2', '500 MHz']);
+  await click('clock-follow');
+  await saveClock();
+  await openPart('clk');
+  assert.deepEqual(await clockState(), [true, true, '1', '1000 MHz']);
+  await click('clock-follow');
+  await editField('clock-period', '4');
+  await click('clock-cancel');
+  assert.equal(await evaluate("document.querySelector('#clock-dialog').open"), false);
+  await openPart('clk');
+  assert.deepEqual(await clockState(), [true, true, '1', '1000 MHz'], 'cancel discards an independent period');
+  await click('clock-cancel');
+  console.log('OK clock modes, frequency, stimulus intervals and lossless radix changes');
   await click('colors');
   assert.equal(await evaluate("document.querySelectorAll('#color-controls input').length"), 15);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('#logic-colors label span')].map(l=>l.textContent)"),
+    ['0 · 低电平', '1 · 高电平', 'X · 不确定', 'Z · 高阻']);
+  await evaluate("document.querySelector('[aria-controls=part-colors]').click()");
   assert(await evaluate(`(() => {
-    const controls = [...document.querySelectorAll('#color-controls label')];
-    const input = controls.find(label => label.textContent === '输入（含时钟）填充').querySelector('input');
-    const output = controls.find(label => label.textContent === '输出填充').querySelector('input');
+    const rows = [...document.querySelectorAll('#part-colors .color-row')];
+    return rows.length === 4 && rows.every(row => {
+      const [stroke, fill] = row.querySelectorAll('input');
+      return stroke.offsetWidth && stroke.offsetTop === fill.offsetTop;
+    });
+  })()`), 'part border and fill pickers share a row');
+  assert(await evaluate(`(() => {
+    const input = document.querySelector('#color-input-colorFill + input');
+    const output = document.querySelector('#color-output-colorFill + input');
     const previous = [input.value, output.value];
     const set = (control, value) => { control.value = value; control.dispatchEvent(new Event('input')); };
     try {
@@ -493,8 +721,9 @@ app.whenReady().then(async () => {
       });
     } finally { set(input, previous[0]); set(output, previous[1]); }
   })()`), 'signal symbols update with the schematic palette');
+  await evaluate("document.querySelector('[aria-controls=canvas-colors]').click()");
   assert(await evaluate(`(() => {
-    const control = [...document.querySelectorAll('#color-controls label')].find(l => l.textContent === '总线边框').querySelector('input');
+    const control = document.querySelector('#canvas-colors [data-i18n=busBorder] ~ input');
     const buses = [...document.querySelectorAll('path.bus-wire, line.bus-wire')];
     const old = control.value, core = buses[0].getAttribute('stroke');
     control.value = '#de139c'; control.dispatchEvent(new Event('input'));
@@ -514,8 +743,43 @@ app.whenReady().then(async () => {
     webContents.sendInputEvent({type:'mouseMove', x:x+dx, y, modifiers:['leftButtonDown']});
     webContents.sendInputEvent({type:'mouseUp', x:x+dx, y, button:'left', clickCount:1});
   };
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.watch-heading span')].map(item => item.textContent)"), ['信号', '值', '进制']);
+  assert(await evaluate(`(() => {
+    const [name, value, base] = document.querySelectorAll('.watch-heading span');
+    const box = el => el.getBoundingClientRect();
+    const center = el => box(el).left + box(el).width / 2;
+    return box(name).right <= box(value).left && [...document.querySelectorAll('.watch-row')].every(row =>
+      center(value) === center(row.querySelector('.watch-value')) && center(base) === center(row.querySelector('.radix-chip'))
+      && box(row.querySelector('.watch-name')).right <= box(value).left);
+  })()`), 'waveform columns match their headings');
+  const marker = "parseFloat(document.getElementById('range-cursor').style.left)";
+  const cursorVisible = `(() => {
+    const wave = document.getElementById('wave');
+    const pixels = wave.getContext('2d').getImageData(0, Math.round(7 * devicePixelRatio), wave.width, 1).data;
+    let amber = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (pixels[i] === 250 && pixels[i+1] === 196 && pixels[i+2] === 107) amber++;
+    }
+    return amber > 52 * devicePixelRatio;
+  })()`;
+  assert(await evaluate(cursorVisible), 'cursor badge fits at time zero');
+  await waveClick(50, -1);
+  await wait(marker + " === 50", 'time scale seeks to 50 ns and updates the window marker');
+  await click('wave-in');
+  assert.equal(await value('range-label'), '25–75 ns');
+  await waveClick(37.5, -1);
+  await wait(marker + " === 37.5", 'time scale accounts for zoom and window offset');
+  await click('wave-out');
+  await waveClick(100, -1);
+  await wait(marker + " === 100", 'seek to end');
+  assert(await evaluate(cursorVisible), 'cursor badge fits at the end');
+  await click('rewind');
+  await wait(marker + " === 0", 'rewind resets the window marker');
+  console.log('OK waveform columns, cursor labels at both edges and timeline seeks after zoom');
   await dragHandle('range-start', 80);
   await wait("Number(document.getElementById('range-start').getAttribute('aria-valuenow')) > 0", 'range start drag');
+  assert(!await evaluate(cursorVisible), 'hide the time badge outside the visible interval');
+  assert.equal(await evaluate(marker), 0, 'panning leaves the absolute time marker in place');
   await dragHandle('range-end', -80);
   await wait("Number(document.getElementById('range-end').getAttribute('aria-valuenow')) < 100", 'range end drag');
   const initialSpan = await evaluate("document.getElementById('range-window').style.width");
@@ -524,8 +788,7 @@ app.whenReady().then(async () => {
   await wait(`document.getElementById('range-window').style.left !== ${JSON.stringify(initialStart)}`, 'range pan');
   assert.equal(await evaluate("document.getElementById('range-window').style.width"), initialSpan);
   await click('wave-fit');
-  await evaluate("document.getElementById('speed').value='100'; document.getElementById('speed').dispatchEvent(new Event('input'))");
-  assert.equal(await value('speed-label'), '100 ns/s');
+  await setSpeed(100);
   await click('play');
   assert(await evaluate("document.querySelectorAll('.pause-icon rect').length === 2 && getComputedStyle(document.querySelector('.pause-icon')).display !== 'none' && document.getElementById('play').textContent.trim() === '暂停'"));
   await wait("parseFloat(document.getElementById('time-readout').textContent) >= 10", 'wall-clock playback');
@@ -534,6 +797,8 @@ app.whenReady().then(async () => {
   await click('rewind');
   assert(await evaluate("document.querySelector('.schematic-node.mux') && document.querySelector('.schematic-node.input').tagName === 'path' && document.querySelector('.schematic-node.output').tagName === 'path'").then(Boolean));
   assert(await evaluate("[...document.querySelectorAll('.wire-label')].some(label => label.textContent.includes('next_count'))"));
+  assert(await evaluate("document.querySelector('#schematic svg').lastElementChild.matches('.net-labels')"),
+    'wire labels paint above components and pin stubs');
   const wireLabelKinds = await evaluate(`[...document.querySelectorAll('.net-labels .wire-label')].map(label => {
     const route = document.querySelector('.net-route[data-net="' + CSS.escape(label.dataset.net) + '"] .schematic-wire');
     const x = Number(label.getAttribute('x'));
@@ -576,11 +841,22 @@ app.whenReady().then(async () => {
   await click('show-parts');
   assert(await evaluate(`(() => {
     const rows = [...document.querySelectorAll('#parts li')];
-    const total = rows.reduce((sum, row) => sum + Number(row.querySelector('button span:last-child').textContent.slice(1)), 0);
+    const total = rows.reduce((sum, row) => sum + Number(row.querySelector('.part-quantity').textContent), 0);
     return total > 0 && Number(document.getElementById('inspector-count').textContent) === total;
   })()`), 'component count is the sum of instances');
+  const pinPaint = `[...document.querySelectorAll('#schematic .symbol-pin')].map(pin => {
+    const { stroke, strokeWidth, opacity, vectorEffect } = getComputedStyle(pin);
+    return [stroke, strokeWidth, opacity, vectorEffect];
+  })`;
+  const normalPins = await evaluate(pinPaint);
   await click('critical-path');
   assert.equal(await evaluate("document.getElementById('critical-path').getAttribute('aria-pressed')"), 'true');
+  assert(await evaluate(`(() => {
+    const bounds = id => document.querySelector(id).getBoundingClientRect();
+    const delay = bounds('#critical-delay'), zoom = bounds('.diagram-zoom'), canvas = bounds('#schematic');
+    return delay.width > 0 && delay.top >= canvas.bottom && delay.left < canvas.left + 15
+      && delay.right < zoom.left && zoom.right >= canvas.right - 10 && zoom.top >= canvas.bottom;
+  })()`), 'critical delay and zoom controls occupy opposite ends below the drawing');
   const timing = await value('critical-delay');
   assert.match(timing, /[1-9]\d* (ps|ns)/);
   assert(await evaluate("document.querySelectorAll('.critical-wires path').length >= 2 && document.querySelectorAll('.critical-part').length >= 2"));
@@ -596,21 +872,34 @@ app.whenReady().then(async () => {
       }))],
     };
   })()`;
+  assert.deepEqual(await evaluate(pinPaint), normalPins, 'highlight preserves signal paint on every pin');
+  assert(await evaluate(`[...document.querySelectorAll('.critical-pin')].every(line =>
+    line.previousElementSibling.matches('.symbol-pin') && getComputedStyle(line).pointerEvents === 'none')`),
+    'highlight leaves pin tooltips and context menus accessible');
+  const alignedPins = `['.bus-wire', ':not(.bus-wire)'].every(kind => {
+    const pin = getComputedStyle(document.querySelector('.symbol-pin' + kind));
+    const wire = getComputedStyle(document.querySelector('.schematic-wire' + kind));
+    return pin.strokeWidth === wire.strokeWidth && pin.vectorEffect === wire.vectorEffect
+      && pin.opacity === wire.opacity && [pin.strokeLinecap, wire.strokeLinecap].includes('square');
+  })`;
+  assert(await evaluate(alignedPins), 'bus and single-wire contacts overlap with matching stroke widths');
   const fittedStrokes = await evaluate(criticalStrokes);
   assert(fittedStrokes.busPins > 0, 'fixture includes critical bus pins');
   assert.deepEqual(fittedStrokes.strokes, ['2.6px non-scaling-stroke']);
   for (let step = 0; step < 10; step++) await click('diagram-out');
+  assert(await evaluate(alignedPins), 'pin widths still match in overview');
   const reducedStrokes = await evaluate(criticalStrokes);
   assert(reducedStrokes.busWidth < 1 && reducedStrokes.busWidth < fittedStrokes.busWidth);
   assert.equal(reducedStrokes.busPins, fittedStrokes.busPins);
   assert.deepEqual(reducedStrokes.strokes, fittedStrokes.strokes);
+  assert.equal(await value('diagram-scale'), '11%');
   await click('diagram-fit');
+  assert.equal(await value('diagram-scale'), '100%');
   await click('colors');
   assert(await evaluate(`(() => {
-    const controls = [...document.querySelectorAll('#color-controls label')];
-    const pick = name => controls.find(l => l.textContent === name).querySelector('input');
+    const pick = key => document.querySelector('#canvas-colors [data-i18n=' + key + '] ~ input');
     const set = (c, value) => { c.value = value; c.dispatchEvent(new Event('input')); };
-    const path = pick('关键路径'), canvas = pick('画布背景');
+    const path = pick('criticalPath'), canvas = pick('canvasColor');
     const oldPath = path.value, oldCanvas = canvas.value;
     try {
       set(path, '#28d7ad'); set(canvas, '#354456');
@@ -669,19 +958,22 @@ app.whenReady().then(async () => {
   const width = Number((await evaluate(viewport)).split(' ')[2]);
   await evaluate("document.getElementById('schematic').dispatchEvent(new WheelEvent('wheel',{deltaY:-100,clientX:500,clientY:400,cancelable:true}))");
   assert(Number((await evaluate(viewport)).split(' ')[2]) < width);
+  assert.equal(await value('diagram-scale'), '115%');
   const pan = await evaluate(viewport);
   webContents.sendInputEvent({ type: 'mouseDown', x: 520, y: 270, button: 'left', clickCount: 1 });
   webContents.sendInputEvent({ type: 'mouseMove', x: 560, y: 300, modifiers: ['leftButtonDown'] });
   webContents.sendInputEvent({ type: 'mouseUp', x: 560, y: 300, button: 'left', clickCount: 1 });
   await wait(`${viewport} !== ${JSON.stringify(pan)}`, 'left-button panning');
+  assert.equal(await value('diagram-scale'), '115%');
+  console.log('OK schematic header and footer, relative zoom, mouse wheel, panning, fit and palette');
   await mkdir('.test-output', { recursive: true });
   await writeFile('.test-output/workbench.png', (await webContents.capturePage()).toPNG());
-  await click('editor-less');
+  await click('editor-hide');
   await evaluate("for (const id of ['mode-gate','mode-rtl','mode-gate','mode-rtl']) document.getElementById(id).click()");
   await wait("document.querySelector('#schematic[aria-busy=false][aria-labelledby=mode-rtl] svg')", 'rapid mode switches');
   assert.deepEqual(synthesisModes, ['rtl', 'gate', 'rtl']);
   assert.equal(await evaluate("document.getElementById('workspace').dataset.editor"), 'hidden');
-  await click('editor-more');
+  await click('editor-side');
   const source = process.env.VERILOG_IDE_SMOKE_SOURCE;
   if (source) {
     ipcMain.removeHandler('open');
@@ -723,7 +1015,7 @@ app.whenReady().then(async () => {
     ipcMain.handle('open', async () => files);
     await click('open'); await wait("document.getElementById('tabs').textContent.includes('Lab6_2.v')", 'ALU fixtures');
     await click('settings');
-    await evaluate("document.getElementById('top').value='ALU'; document.querySelector('#settings-form button[value=apply]').click()");
+    await evaluate("document.getElementById('top').value='ALU'; document.getElementById('settings-save').click()");
     await buildMode('rtl');
     await wait("document.querySelector('#schematic svg[aria-label=ALU] .bus-adapter')", 'ALU adapters');
     assert.equal(await evaluate("document.querySelectorAll('.part[data-name=src1] .symbol-pin').length"), 1);
@@ -859,8 +1151,9 @@ app.whenReady().then(async () => {
      endmodule`}]);
   await click('open');
   await wait("document.getElementById('tabs').textContent.includes('tri_test.v')", 'tri-state fixture');
+  assert.equal(await evaluate("document.querySelector('#tabs [aria-selected=true]').dataset.kind"), 'V');
   await click('settings');
-  await evaluate("document.getElementById('top').value='tri_test'; document.getElementById('extra-commands').value='tribuf'; document.querySelector('#settings-form button[value=apply]').click()");
+  await evaluate("document.getElementById('top').value='tri_test'; document.getElementById('extra-commands').value='tribuf'; document.getElementById('settings-save').click()");
   await buildMode('rtl');
   await wait("document.querySelectorAll('#schematic svg[aria-label=tri_test] .schematic-node.tribuf').length === 3", 'tri-state buffers');
   async function checkSymbolBounds(kind) {
@@ -894,15 +1187,17 @@ app.whenReady().then(async () => {
     await click('diagram-in');
   }
   await click('settings');
-  await evaluate("document.getElementById('top').value='tri_gate'; document.getElementById('extra-commands').value=''; document.querySelector('#settings-form button[value=apply]').click()");
+  await evaluate("document.getElementById('top').value='tri_gate'; document.getElementById('extra-commands').value=''; document.getElementById('settings-save').click()");
   await buildMode('gate');
   await wait("document.querySelectorAll('#schematic svg[aria-label=tri_gate] .schematic-node.tribuf').length === 3", 'three separately mapped TBUFs');
   await click('show-parts');
   assert(await evaluate(`(() => {
     const rows = [...document.querySelectorAll('#parts li')];
-    const total = rows.reduce((sum, row) => sum + Number(row.querySelector('button span:last-child').textContent.slice(1)), 0);
+    const total = rows.reduce((sum, row) => sum + Number(row.querySelector('.part-quantity').textContent), 0);
     return total > rows.length && Number(document.getElementById('inspector-count').textContent) === total;
   })()`), 'repeated component types count once per instance');
+  assert.equal(await evaluate("[...document.querySelectorAll('.part-row')].find(r=>r.querySelector('.part-name').textContent==='$_TBUF_').querySelector('.part-quantity').textContent"), '3');
+  console.log('OK component badge sums all instances, including three identical TBUFs');
   assert(await evaluate("[...document.querySelectorAll('.schematic-node.tribuf')].every(body => body.parentNode.querySelector('title').textContent.includes('$_TBUF_'))"));
   await checkSymbolBounds('tribuf');
   const topControl = `[...document.querySelectorAll('#schematic .part')].filter(p => p.querySelector('.schematic-node.mux, .schematic-node.tribuf')).every(part => {
@@ -914,7 +1209,7 @@ app.whenReady().then(async () => {
   assert(await evaluate(topControl));
   console.log('OK tri-state symbols preserve their size and route their controls from above');
   await click('settings');
-  await evaluate("document.getElementById('top').value='gate_outlines'; document.getElementById('optimize').checked=false; document.querySelector('#settings-form button[value=apply]').click()");
+  await evaluate("document.getElementById('top').value='gate_outlines'; document.getElementById('optimize').checked=false; document.getElementById('settings-save').click()");
   await buildMode('rtl');
   await wait("document.querySelector('#schematic svg[aria-label=gate_outlines] .schematic-node.xnor')", 'NOT, XOR and XNOR in one path');
   assert(await evaluate(`(() => {
@@ -927,8 +1222,8 @@ app.whenReady().then(async () => {
       && xor.parentNode.querySelector('.symbol-detail').getAttribute('d') === xnor.parentNode.querySelector('.symbol-detail').getAttribute('d');
   })()`), 'XNOR adds the bubble without changing the XOR artwork');
   await click('colors');
-  await evaluate(`for (const [label, color] of [['其他元件边框', '#7554b0'], ['关键路径', '#28d7ad']]) {
-    const input = [...document.querySelectorAll('#color-controls label')].find(node => node.textContent === label).querySelector('input');
+  await evaluate(`for (const [selector, color] of [['#color-other-colorBorder + input', '#7554b0'], ['#canvas-colors [data-i18n=criticalPath] ~ input', '#28d7ad']]) {
+    const input = document.querySelector(selector);
     input.value = color;
     input.dispatchEvent(new Event('input'));
   }`);
@@ -957,7 +1252,7 @@ app.whenReady().then(async () => {
   ]);
   console.log('OK NOT, XOR and XNOR details follow the critical-path and component border colors');
   await click('settings');
-  await evaluate("document.getElementById('top').value='long_ports'; document.querySelector('#settings-form button[value=apply]').click()");
+  await evaluate("document.getElementById('top').value='long_ports'; document.getElementById('settings-save').click()");
   await buildMode('rtl');
   await wait("document.querySelector('#schematic svg[aria-label=long_ports] .schematic-node.module')", 'custom module with long ports');
   const moduleLabels = await evaluate(`(() => {
@@ -977,7 +1272,7 @@ app.whenReady().then(async () => {
   });
   console.log('OK custom module port labels fit with a gap between them');
   await click('settings');
-  await evaluate("document.getElementById('top').value='bus_fanout'; document.getElementById('optimize').checked=true; document.querySelector('#settings-form button[value=apply]').click()");
+  await evaluate("document.getElementById('top').value='bus_fanout'; document.getElementById('optimize').checked=true; document.getElementById('settings-save').click()");
   await buildMode('rtl');
   await wait("document.querySelector('#schematic svg[aria-label=bus_fanout] .bus-direction')", 'direction markers on bus adapters');
   const busFanout = await evaluate(`(() => {
@@ -1012,7 +1307,7 @@ app.whenReady().then(async () => {
   assert(await evaluate(topControl));
   console.log('OK adapters show direction and PMUX candidates have independent input pins');
   await click('settings');
-  await evaluate("document.getElementById('top').value='binary_select'; document.querySelector('#settings-form button[value=apply]').click()");
+  await evaluate("document.getElementById('top').value='binary_select'; document.getElementById('settings-save').click()");
   await buildMode('rtl');
   await wait("document.querySelector('#schematic svg[aria-label=binary_select] .schematic-node.mux')", 'binary-select mux');
   assert(await evaluate(topControl));
@@ -1020,7 +1315,7 @@ app.whenReady().then(async () => {
     .map(label => label.firstChild.textContent).filter(name => /^D[0-3]$/.test(name))`), ['D0','D1','D2','D3']);
   await checkWires('binary-select mux with a vertical control');
   await click('settings');
-  await evaluate("document.getElementById('top').value='feedback_loop'; document.querySelector('#settings-form button[value=apply]').click()");
+  await evaluate("document.getElementById('top').value='feedback_loop'; document.getElementById('settings-save').click()");
   await buildMode('rtl');
   await wait("document.querySelector('#schematic svg[aria-label=feedback_loop]')", 'combinational feedback schematic');
   await click('critical-path');
@@ -1029,12 +1324,15 @@ app.whenReady().then(async () => {
   await click('critical-path');
   console.log('OK feedback diagnostics display the loop and the affected endpoint');
   await click('settings');
-  await evaluate("document.getElementById('top').value='through_path'; document.querySelector('#settings-form button[value=apply]').click()");
+  await evaluate("document.getElementById('top').value='through_path'; document.getElementById('settings-save').click()");
   await buildMode('rtl');
   await wait("document.querySelector('#schematic svg[aria-label=through_path] .part[data-name=data_memory]')", 'hierarchical path through an address slice');
+  const addressTitle = await evaluate(`[...document.querySelectorAll('.wire-hit title')]
+    .find(title => title.textContent.includes('mem_addr · 8 bit'))?.textContent`);
+  assert.match(addressTitle, /到达延迟 · [1-9]\d* ps/, 'constant low lanes preserve the aligned bus delay');
   await click('show-signals');
-  const groups = () => evaluate(`[...document.querySelectorAll('#signals .scope-toggle')].map(b => [b.textContent,b.getAttribute('aria-expanded')])`);
-  const toggleGroup = name => evaluate(`[...document.querySelectorAll('#signals .scope-toggle')].find(b => b.textContent === ${JSON.stringify(name)}).click()`);
+  const groups = () => evaluate(`[...document.querySelectorAll('#signals .scope-toggle')].map(b => [b.querySelector('.group-name').textContent,b.getAttribute('aria-expanded')])`);
+  const toggleGroup = name => evaluate(`[...document.querySelectorAll('#signals .scope-toggle')].find(b => b.querySelector('.group-name').textContent === ${JSON.stringify(name)}).click()`);
   const filterSignals = text => evaluate(`(() => {
     const input = document.querySelector('#signal-filter');
     input.value = ${JSON.stringify(text)};
@@ -1048,9 +1346,18 @@ app.whenReady().then(async () => {
   assert(expandedGroups.some(([name,state]) => name === 'alignment' && state === 'false'));
   const signalsFirst = "document.querySelector('#signals .signal-group ~ .signal-row') === null";
   assert(await evaluate(signalsFirst), 'local signals precede child modules at every level');
+  const fullCount = await value('inspector-count');
+  await filterSignals('THROUGH_PATH');
+  assert.equal(await value('inspector-count'), fullCount, 'search also matches top module name');
+  assert.equal(await evaluate("document.querySelectorAll('#signals .signal-row').length"), Number(fullCount));
+  await filterSignals('not_a_signal');
+  assert.equal(await value('inspector-count'), '0');
+  assert(await evaluate("!document.querySelector('#no-signals').hidden"));
   await filterSignals('lsu');
   assert(await evaluate(signalsFirst), 'filtered signals also precede child modules');
   await filterSignals('LSU.alignment.aligned');
+  assert.equal(await value('inspector-count'), '1');
+  assert(await evaluate("document.querySelector('#no-signals').hidden"));
   assert.equal(await evaluate("document.querySelectorAll('#signals .signal-row').length"), 1);
   assert.equal(await evaluate("document.querySelector('#signals .signal-name').textContent"), 'aligned');
   assert((await groups()).every(([,state]) => state === 'true'));
@@ -1090,12 +1397,19 @@ app.whenReady().then(async () => {
   })()`);
   assert.deepEqual(addressPath, [true, true], 'highlight both routed nets across hierarchical address forwarding');
   await click('critical-path');
+  await evaluate("document.querySelector('.part[data-name=data_memory]').dispatchEvent(new MouseEvent('click'))");
+  assert.equal(await value('scope-name'), 'through_path / data_memory');
+  await evaluate("document.querySelector('#scope-path button').click()");
+  assert.equal(await value('scope-name'), 'through_path');
   console.log('OK critical path follows both wires across a nested module feedthrough');
   await click('settings');
-  await evaluate("document.getElementById('top').value='memory_test'; document.querySelector('#settings-form button[value=apply]').click()");
+  await evaluate("document.getElementById('top').value='memory_test'; document.getElementById('settings-save').click()");
+  await wait("document.getElementById('build-state').classList.contains('stale')", 'stale synthesis in status bar');
   await buildMode('rtl');
   await wait("document.querySelector('#schematic svg[aria-label=memory_test]')", 'memory schematic');
   await click('show-memory');
+  assert.equal(await evaluate("document.querySelectorAll('.memory-list button').length"), Number(await value('inspector-count')));
+  assert.match(await evaluate("document.querySelector('#memory-pane button[title=ram] small').textContent"), /^\d+ × \d+$/);
   const word = "document.querySelector('#memory-editor [data-index=\"0\"]')?.textContent";
   const setWord = async text => {
     await click('mem-edit');
@@ -1104,6 +1418,48 @@ app.whenReady().then(async () => {
   };
   await evaluate("document.querySelector('#memory-pane button[title=ram]').click()");
   await wait(word + " === '07'", 'RAM initial value');
+  assert(await evaluate("document.querySelector('#mem-live').checked && !document.querySelector('#mem-apply').getClientRects().length"));
+  assert.equal(await value('mem-selection'), '0x00 · 07 · HEX');
+  assert.equal(await value('mem-page'), '1 / 1');
+  assert(await evaluate(`(() => {
+    const grid = document.querySelector('.mem-grid');
+    return getComputedStyle(grid.querySelector('thead th')).position === 'sticky'
+      && getComputedStyle(grid.querySelector('tbody th')).position === 'sticky'
+      && document.querySelectorAll('.mem-key span').length === 5;
+  })()`));
+  await click('mem-more');
+  await wait("document.querySelector('#mem-files:popover-open')", 'memory import/export menu');
+  assert.equal(await evaluate("document.querySelectorAll('#mem-file option').length"), 6);
+  await key('Escape');
+  await wait("!document.querySelector('#mem-files:popover-open')", 'close memory file menu');
+  const selectMemoryFormat = (id, option) => evaluate(`(() => {
+    const control = document.getElementById('mem-' + ${JSON.stringify(id)});
+    control.value = ${JSON.stringify(option)};
+    control.dispatchEvent(new Event('change'));
+  })()`);
+  await selectMemoryFormat('cols', '2');
+  assert.equal(await evaluate("document.querySelectorAll('.mem-grid tbody tr').length"), 2);
+  await selectMemoryFormat('base', 'bin');
+  assert.equal(await value('mem-selection'), '0x00 · 00000111 · BIN');
+  await selectMemoryFormat('base', 'hex');
+  await evaluate("document.querySelector('#mem-address').value='0x03'");
+  await click('mem-go');
+  assert.match(await value('mem-selection'), /^0x03/);
+  await evaluate("document.querySelector('#mem-search').value='07'");
+  await click('mem-find');
+  assert.equal(await value('mem-selection'), '0x00 · 07 · HEX');
+  await evaluate("document.querySelector('.mem-grid').focus()");
+  await key('Right', ['shift']);
+  await wait("document.querySelectorAll('.mem-grid .picked').length === 2", 'keyboard range selection');
+  await click('mem-fill');
+  await evaluate("document.querySelector('#memory-change textarea').value='2A';document.querySelector('#memory-change .primary').click()");
+  await wait("[...document.querySelectorAll('.mem-grid .picked')].every(cell => cell.textContent === '2A')", 'range fill');
+  await click('mem-undo');
+  await wait(word + " === '07'", 'undo range fill');
+  await selectMemoryFormat('cols', '4');
+  await evaluate("document.querySelector('#mem-address').value='0'");
+  await click('mem-go');
+  console.log('OK memory tabs, file menu, selection details, radix, address, search and range fill');
   await setWord('A5');
   await wait(word + " === 'A5'", 'deposit');
   await click('mem-undo');
@@ -1124,11 +1480,25 @@ app.whenReady().then(async () => {
   await setWord('11 22 33 44 55');
   assert(await evaluate("document.querySelector('#memory-change').open && !!document.querySelector('.mem-error').textContent"));
   await evaluate("document.querySelector('#memory-change button').click()");
+  assert.equal(await evaluate("document.querySelector('#memory-change').open"), false);
   assert.equal(await evaluate(word),'07');
   await evaluate("document.querySelector('#memory-pane button[title=rom]').click()");
   assert(await evaluate("document.querySelector('#mem-edit').disabled"));
-  await evaluate("document.querySelector('#mem-mode').value='init';document.querySelector('#mem-mode').dispatchEvent(new Event('change'))");
+  assert.match(await value('mem-readonly'), /ROM/);
+  await click('mem-init');
+  assert(await evaluate("document.querySelector('#mem-init').checked && document.querySelector('.mem-key').hidden && document.querySelector('#mem-events').hidden && document.querySelector('#mem-apply').disabled"));
+  assert.equal(await value('mem-apply'), '应用并重新综合');
   await setWord('3C');
+  assert.equal(await evaluate(word), '3C');
+  await click('mem-live');
+  assert.equal(await evaluate(word), '0C', 'staged value does not replace live ROM');
+  await click('mem-init');
+  assert.equal(await evaluate(word), '3C');
+  assert(await evaluate("!document.querySelector('#mem-apply').disabled"));
+  await language('en');
+  assert.equal(await value('mem-apply'), 'Apply & synthesize');
+  assert(await evaluate("document.querySelector('#mem-init').checked && document.querySelector('#mem-cols').value === '4'"));
+  await language('zh-CN');
   await click('mem-apply');
   await wait("!document.querySelector('#synthesize').disabled && document.querySelector('#mem-apply').disabled", 'ROM synthesis');
   await click('cycle');
@@ -1151,7 +1521,69 @@ app.whenReady().then(async () => {
   await wait(editMenu, 'English editor context menu');
   const englishActions = await evaluate(`[...${editMenu}.querySelectorAll('.action-label')].map(el => el.textContent.trim())`);
   assert(englishActions.includes('Cut') && englishActions.includes('Undo') && englishActions.includes('Command Palette'));
+  assert.equal(await value('settings-save'), 'Save');
   console.log('OK bilingual workbench, narrow layouts, saved locale and English Monaco menu');
+  await key('Escape');
+  ipcMain.removeHandler('open');
+  ipcMain.handle('open', async () => [
+    { id: 'diag-counter', name: 'counter.sv', text: `module counter (
+  input logic clk, reset, en,
+  input logic [7:0] data_in,
+  output logic [3:0] count
+);
+  always_ff @(posedge clk)
+    if (reset)
+      count <= 4'd32;
+    else if (enb)
+      count <= data_in;
+endmodule` },
+    { id: 'diag-bus', name: 'bus.v', text: 'module bus; endmodule' },
+  ]);
+  await click('open');
+  await wait("document.querySelector('#diagnostics [data-severity=error]')", 'live diagnostics');
+  assert.equal(await value('source-filename'), 'bus.v');
+  assert.equal(await value('error-count'), '1');
+  assert.equal(await value('warning-count'), '1');
+  assert.equal(await value('problem-count'), '3');
+  assert(await evaluate("document.getElementById('log-pane').hidden"));
+  await click('diagnostic-tab');
+  const errorRow = '#diagnostics [data-severity=error]';
+  assert.match(await evaluate("document.querySelector('#diagnostics [data-severity=error] small').textContent"), /counter.sv.*Ln 9, Col 14/);
+  // Wait for the newly expanded panel and Monaco's resized viewport to be painted.
+  await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))");
+  await pressAt(errorRow);
+  await wait("document.querySelector('#diagnostics [data-severity=error][aria-current]')", 'diagnostic row selected');
+  await wait("document.getElementById('source-filename').textContent === 'counter.sv' && document.querySelector('.monaco-editor textarea:focus')", 'diagnostic jumps to its file');
+  await wait("document.querySelector('.line-numbers.active-line-number')?.textContent.trim() === '9'", 'Monaco selects the right line');
+  const rawLog = await value('log');
+  assert(rawLog.includes('enb') && rawLog.includes('warning:'));
+  await language('zh-CN');
+  assert.match(await evaluate("document.querySelector('#diagnostics [aria-current] small').textContent"), /9 行，14 列/);
+  await click('log-tab');
+  assert.equal(await value('log'), rawLog);
+  assert(await evaluate("document.getElementById('diagnostics').hidden && !document.getElementById('log').hidden"));
+  await evaluate("document.getElementById('log-tab').focus()");
+  await moveTab('Left', 'diagnostic-tab');
+  const resize = await evaluate(`(() => {
+    const r = document.getElementById('diagnostic-grip').getBoundingClientRect();
+    return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+  })()`);
+  const panelHeight = "document.getElementById('log-pane').clientHeight";
+  const initialPanel = await evaluate(panelHeight);
+  webContents.sendInputEvent({ type:'mouseDown', ...resize, button:'left', clickCount:1 });
+  webContents.sendInputEvent({ type:'mouseMove', ...resize, y: resize.y - 90, modifiers:['leftButtonDown'] });
+  webContents.sendInputEvent({ type:'mouseUp', ...resize, y: resize.y - 90, button:'left', clickCount:1 });
+  await wait(panelHeight + ' > ' + (initialPanel + 60), 'drag output panel up');
+  const resizedPanel = await evaluate(panelHeight);
+  await click('log-toggle');
+  assert.equal(await evaluate(panelHeight), 0);
+  await click('log-toggle');
+  assert.equal(await evaluate(panelHeight), resizedPanel);
+  await click('log-toggle');
+  await click('synthesize');
+  await wait("!document.getElementById('synthesize').disabled && !document.getElementById('log-pane').hidden", 'build failure opens output panel');
+  assert((await value('log')).includes('[job.ys]'));
+  console.log('OK diagnostic counts, source navigation, tab switching, raw output, resize and collapse');
   clearTimeout(timeout);
   console.log('OK Electron UI: editor, live lint, synthesis, schematic input, stepping and historical edit');
   app.exit();

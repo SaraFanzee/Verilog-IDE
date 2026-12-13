@@ -9,11 +9,32 @@
 </head>
 <body>
   <header class="appbar">
-    <div class="brand"><span class="brand-mark" aria-hidden="true">▱</span>Verilog IDE</div>
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="4.5" y="4.5" width="15" height="15" rx="2.5"/><rect x="9" y="9" width="6" height="6" rx="1"/>
+        <path d="M9 2v2.5M15 2v2.5M9 19.5V22M15 19.5V22M2 9h2.5M2 15h2.5M19.5 9H22M19.5 15H22"/>
+      </svg>Verilog IDE
+    </div>
+    <div id="active-file" hidden><span id="file-kind"></span><span id="file-name"></span></div>
     <div class="spacer"></div>
     <p id="editor-language-note" data-i18n="editorLanguageOnRestart" hidden></p>
+    <div id="editor-layout" role="group" data-i18n-aria-label="editorLayout">
+      <button id="editor-full" value="full" data-i18n-title="editorFull" data-i18n-aria-label="editorFull">
+        <svg viewBox="0 0 20 16" aria-hidden="true"><rect x="1" y="1" width="18" height="14" rx="2"/><path d="m7 5-3 3 3 3m6-6 3 3-3 3"/></svg>
+        <span data-i18n="editorFull"></span>
+      </button>
+      <button id="editor-side" value="split" data-i18n-title="editorSide" data-i18n-aria-label="editorSide">
+        <svg viewBox="0 0 20 16" aria-hidden="true"><rect x="1" y="1" width="18" height="14" rx="2"/><path d="M8 1v14m0-5h11"/></svg>
+        <span data-i18n="editorSide"></span>
+      </button>
+      <button id="editor-hide" value="hidden" data-i18n-title="editorHide" data-i18n-aria-label="editorHide">
+        <svg viewBox="0 0 20 16" aria-hidden="true"><rect x="1" y="1" width="18" height="14" rx="2"/><path d="M1 10h18M5 6h3V4h4v2h3"/></svg>
+        <span data-i18n="editorHide"></span>
+      </button>
+    </div>
     <button id="interface-language" type="button" popovertarget="language-options" data-i18n-aria-label="language" data-i18n-title="language" aria-describedby="editor-language-note">
-      <span class="language-icon" aria-hidden="true"></span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5h13M8 2v3m4 0c-1 5-4 9-9 12M5 9c1 2 3 4 6 6m1 7 5-12 5 12m-8.5-4h7"/></svg>
+      <span id="language-name"></span>
     </button>
     <div id="language-options" popover role="group" data-i18n-aria-label="language">
       <button type="button" value="zh-CN" lang="zh-CN" translate="no" aria-pressed="true">简体中文</button>
@@ -22,144 +43,381 @@
   </header>
   <main>
     <section id="workspace" class="workspace" data-editor="full">
-      <section class="editor-panel panel" data-i18n-aria-label="editorA11y">
-        <div class="panel-header"><h2 data-i18n="editor"></h2>
-          <div class="file-actions" role="group" data-i18n-aria-label="sourceFiles">
-            <button id="new" class="file-icon" data-i18n-title="new" data-i18n-aria-label="new"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h9l5 5v13H5z M14 3v6h5 M9 14h6 M12 11v6"/></svg></button>
-            <button id="open" class="file-icon" data-i18n-title="open" data-i18n-aria-label="open"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18V5h6l2 2h8v3 M3 19l3-9h16l-3 9z"/></svg></button>
-            <button id="save" class="file-icon" data-i18n-title="save" data-i18n-aria-label="save"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h13l3 3v15H4z M8 3v6h8V3 M8 21v-8h8v8"/></svg></button>
-          </div>
-          <span id="lint-status"></span>
-          <div class="synth-actions"><button id="synthesize" class="primary icon-button"><svg class="button-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3l8 5-8 5z"/></svg><span data-i18n="synthesize"></span></button><button id="settings" class="primary icon-button" data-i18n-aria-label="synthSettings" data-i18n-title="synthSettings" aria-haspopup="dialog"><svg class="button-icon filled-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5h12l-6 6z"/></svg></button></div>
-        </div>
-        <div id="tabs" class="tabs" role="tablist"></div>
-        <div id="editor"></div>
-        <div class="diagnostic">
-          <button id="log-toggle" aria-expanded="false"><span data-i18n="diagnostics"></span> <span id="problem-count"></span></button>
-          <div id="log-pane" hidden><div id="diagnostics"></div><pre id="log"></pre></div>
-        </div>
-      </section>
-      <div class="splitter vertical" id="editor-split"><div class="split-actions"><button id="editor-less" data-i18n-aria-label="editorLess" data-i18n-title="editorLess">◀</button><button id="editor-more" data-i18n-aria-label="editorMore" data-i18n-title="editorMore">▶</button></div></div>
-      <div class="results">
-  <section class="transport" data-i18n-aria-label="simulationControls">
-    <form id="timing">
-      <label><span data-i18n="timeStep"></span><input id="step-size" type="number" min="1" max="1000000" value="50" required><span>ps</span></label>
-      <label><span data-i18n="clockPeriod"></span><input id="period" type="number" min="0.002" step="0.001" max="10000000" value="1" required><span>ns</span></label>
-      <label><span data-i18n="endTime"></span><input id="end" type="number" min="0.001" step="0.001" max="1000000000" value="100" required><span>ns</span></label>
-    </form>
-    <div class="playback">
-      <div class="transport-buttons">
-        <button id="rewind" class="icon-button" data-i18n-title="rewindHint" data-i18n-aria-label="rewind"><svg class="button-icon filled-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="10"/></svg></button>
-        <button id="step" class="icon-button" data-i18n-title="stepHint" data-i18n-aria-label="step"><svg class="button-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4l5 4-5 4 M12 4v8"/></svg></button>
-        <button id="cycle" class="icon-button" data-i18n-title="cycleHint" data-i18n-aria-label="cycle"><svg class="button-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4l5 4-5 4 M10 4v8 M14 4v8"/></svg></button>
-        <button id="play" class="run"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="play-icon" d="M3 1.5 14 8 3 14.5Z"/><g class="pause-icon"><rect x="3" y="2" width="3.5" height="12"/><rect x="9.5" y="2" width="3.5" height="12"/></g></svg><span id="play-label" data-i18n="run"></span></button>
-      </div>
-      <label class="speed"><span data-i18n="speed"></span><input type="range" id="speed" min="1" max="100" value="10"><output id="speed-label">10 ns/s</output></label>
-      <output id="time-readout" data-i18n-aria-label="timeReadout">0 / 100 ns</output>
-    </div>
-  </section>
-      <div class="diagram-row">
-      <section class="diagram-panel panel" data-i18n-aria-label="synthSchematic">
-        <div class="panel-header">
-          <div class="diagram-heading">
-            <h2 data-i18n="schematic"></h2>
-            <div class="mode-tabs" role="tablist" data-i18n-aria-label="synthLevel">
-              <button id="mode-rtl" role="tab" aria-controls="schematic" aria-selected="true" data-i18n="rtl"></button>
-              <button id="mode-gate" role="tab" aria-controls="schematic" aria-selected="false" tabindex="-1" data-i18n="gate"></button>
+      <section class="transport" data-i18n-aria-label="simulationControls">
+        <div class="playback">
+          <button id="rewind" data-i18n-title="rewindHint" data-i18n-aria-label="rewind"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></svg></button>
+          <button id="step" data-i18n-title="stepHint" data-i18n-aria-label="step"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M11 5l10 7-10 7z"/></svg></button>
+          <button id="cycle" data-i18n-title="cycleHint" data-i18n-aria-label="cycle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5l10 7-10 7zM19 5v14"/></svg></button>
+          <button id="play"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="play-icon" d="M5 3l15 9-15 9z"/><g class="pause-icon"><rect x="5" y="4" width="4" height="16" rx="1"/><rect x="15" y="4" width="4" height="16" rx="1"/></g></svg><span id="play-label"></span></button>
+          <output id="time-readout" data-i18n-aria-label="timeReadout"><strong id="current-time"></strong><span id="total-time"></span></output>
+          <button id="timing-toggle" popovertarget="playback-settings" data-i18n-title="playbackSettings" data-i18n-aria-label="playbackSettings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h4m4 0h10M3 12h10m4 0h4M3 18h6m4 0h8"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="11" cy="18" r="2"/></svg></button>
+          <div id="playback-settings" popover role="group" data-i18n-aria-label="playbackSettings">
+            <form id="timing">
+              <label><span data-i18n="stepSize"></span><span><input id="step-size" type="number" min="1" max="1000000" value="50" required>ps</span></label>
+              <label><span data-i18n="clockPeriod"></span><span><input id="period" type="number" min="0.002" step="0.001" max="10000000" value="1" required>ns</span></label>
+              <label><span data-i18n="endTime"></span><span><input id="end" type="number" min="0.001" step="0.001" max="1000000000" value="100" required>ns</span></label>
+            </form>
+            <div class="speed">
+              <label for="speed" data-i18n="speed"></label>
+              <input type="range" id="speed" min="0" max="100" step="0.5" value="50">
+              <output id="speed-label" for="speed"></output>
             </div>
           </div>
-          <div id="scope-path"></div>
-          <div class="diagram-actions">
-            <button id="critical-path" class="toggle-button" aria-pressed="false" disabled data-i18n="criticalPath"></button>
-            <button id="diagram-out" class="icon-button" data-i18n-title="diagramOut" data-i18n-aria-label="diagramOut"><svg class="button-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10"/></svg></button>
-            <button id="diagram-fit" class="fit-view" data-i18n-title="diagramFit" data-i18n-aria-label="diagramFit"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6V3h3 M10 3h3v3 M13 10v3h-3 M6 13H3v-3"/></svg></button>
-            <button id="diagram-in" class="icon-button" data-i18n-title="diagramIn" data-i18n-aria-label="diagramIn"><svg class="button-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M8 3v10"/></svg></button>
-            <button id="colors" class="palette-icon" data-i18n-title="colors" data-i18n-aria-label="colors"><img src="color-disc-icon.png" alt=""></button>
-          </div>
         </div>
-        <div id="schematic" role="tabpanel" aria-labelledby="mode-rtl"><div class="empty" data-i18n="emptySchematic"></div></div>
-        <div class="diagram-legend"><div id="legend" data-i18n-aria-label="logicColors"></div><output id="critical-delay" hidden></output></div>
+        <progress id="playback-progress" aria-hidden="true" value="0"></progress>
       </section>
-      <div class="splitter vertical" id="inspect-split" aria-hidden="true"></div>
-      <aside class="inspector panel" data-i18n-aria-label="inspector">
-        <div class="panel-header with-tabs">
-          <button class="selected" id="show-signals" data-i18n="signals"></button><button id="show-parts" data-i18n="parts"></button><button id="show-memory" data-i18n="memories"></button>
-          <span class="spacer"></span><span id="inspector-count"></span>
-        </div>
-        <div id="memory-pane" hidden></div>
-        <div id="signal-pane">
-          <input id="signal-filter" type="search" data-i18n-placeholder="findSignals" data-i18n-aria-label="findSignals">
-          <ul id="signals"></ul>
-        </div>
-        <div id="part-pane" hidden>
-          <div class="part-columns">
-            <span data-i18n="typeCount"></span><span class="part-delay-heading" data-i18n="delaySteps"></span>
-            <div class="part-actions"><button id="zero-delays" data-i18n-title="zeroAll" data-i18n="zero"></button><button id="reset-delays" data-i18n-title="resetAll" data-i18n="defaults"></button></div>
+      <div class="work-row">
+        <section class="editor-panel panel" data-i18n-aria-label="editorA11y">
+          <div class="panel-header"><h2 data-i18n="editor"></h2>
+            <div class="file-actions" role="group" data-i18n-aria-label="sourceFiles">
+              <button id="new" class="file-icon" data-i18n-title="new" data-i18n-aria-label="new"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h9l5 5v13H5z M14 3v6h5 M9 14h6 M12 11v6"/></svg></button>
+              <button id="open" class="file-icon" data-i18n-title="open" data-i18n-aria-label="open"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18V5h6l2 2h8v3 M3 19l3-9h16l-3 9z"/></svg></button>
+              <button id="save" class="file-icon" data-i18n-title="save" data-i18n-aria-label="save"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h13l3 3v15H4z M8 3v6h8V3 M8 21v-8h8v8"/></svg></button>
+            </div>
+            <span id="lint-status"></span>
+            <div class="synth-actions">
+              <button id="synthesize" class="primary icon-button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 7 10-5 10 5-10 5ZM2 12l10 5 10-5M2 17l10 5 10-5"/></svg><span data-i18n="synthesize"></span></button>
+              <button id="settings" class="primary icon-button" data-i18n-aria-label="synthSettings" data-i18n-title="synthSettings" aria-haspopup="dialog"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
+            </div>
           </div>
-          <ul id="parts"></ul>
+          <div id="tabs" class="tabs" role="tablist" data-i18n-aria-label="sourceFiles"></div>
+          <div id="source-path" hidden>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 2h8l4 4v12H4zM12 2v5h4M9 10l-2 2 2 2m2-4 2 2-2 2"/></svg>
+            <span id="source-filename"></span>
+            <svg class="path-arrow" viewBox="0 0 20 20" aria-hidden="true"><path d="m8 5 5 5-5 5"/></svg>
+            <svg class="path-box" viewBox="0 0 20 20" aria-hidden="true"><path d="m10 2 7.5 4v8L10 18l-7.5-4V6zM2.5 6l7.5 4 7.5-4M10 10v8"/></svg>
+            <span id="source-module"></span>
+          </div>
+          <div id="editor"></div>
+          <section class="diagnostic" data-i18n-aria-label="diagnostics">
+            <div id="diagnostic-grip" class="splitter horizontal" hidden aria-hidden="true"></div>
+            <div class="diagnostic-bar">
+              <div role="tablist" data-i18n-aria-label="diagnostics">
+                <button id="diagnostic-tab" role="tab" aria-controls="diagnostics" aria-selected="true">
+                  <span data-i18n="diagnosticTab"></span><span id="problem-count"></span>
+                </button>
+                <button id="log-tab" role="tab" aria-controls="log" aria-selected="false" tabindex="-1" data-i18n="logTab"></button>
+              </div>
+              <div class="spacer"></div>
+              <span class="summary" data-severity="error" data-i18n-title="diagError">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8"/><path d="m7.5 7.5 5 5m0-5-5 5"/></svg>
+                <span id="error-count"></span>
+              </span>
+              <span class="summary" data-severity="warning" data-i18n-title="diagWarning">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8.6 3.7a1.6 1.6 0 0 1 2.8 0l7 12A1.6 1.6 0 0 1 17 18H3a1.6 1.6 0 0 1-1.4-2.3zM10 8v4m0 2.5v.1"/></svg>
+                <span id="warning-count"></span>
+              </span>
+              <svg data-severity="note" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8"/><path d="M10 9v5m0-8v.1"/></svg>
+              <button id="log-toggle" aria-controls="log-pane" aria-expanded="false">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 5.5 5 5 5-5"/></svg>
+              </button>
+            </div>
+            <div id="log-pane" hidden>
+              <div id="diagnostics" role="tabpanel" aria-labelledby="diagnostic-tab" tabindex="0"></div>
+              <pre id="log" role="tabpanel" aria-labelledby="log-tab" tabindex="0" hidden></pre>
+            </div>
+          </section>
+        </section>
+        <div class="splitter vertical" id="editor-split" aria-hidden="true"></div>
+        <div class="diagram-row">
+          <section class="diagram-panel panel" data-i18n-aria-label="synthSchematic">
+            <div class="panel-header">
+              <div class="mode-tabs" role="tablist" data-i18n-aria-label="synthLevel">
+                <button id="mode-rtl" data-i18n-title="rtlHint" role="tab" aria-controls="schematic" aria-selected="true">RTL</button>
+                <button id="mode-gate" data-i18n-title="gateHint" role="tab" aria-controls="schematic" aria-selected="false" tabindex="-1" data-i18n="gateTab"></button>
+              </div>
+              <nav id="scope-path" data-i18n-aria-label="scopePath"></nav>
+              <div class="diagram-actions">
+                <button id="critical-path" aria-pressed="false" disabled data-i18n-title="criticalPath" data-i18n-aria-label="criticalPath">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/><path d="M9 18h9a3 3 0 0 0 0-6H6a3 3 0 0 1 0-6h9"/></svg>
+                  <span data-i18n="criticalPath"></span>
+                </button>
+                <button id="colors" data-i18n-title="colors" data-i18n-aria-label="colors" aria-haspopup="dialog">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22a10 10 0 1 1 10-10c0 3-2 5-5 5h-2a1.5 1.5 0 0 0-1.3 2.3A1.8 1.8 0 0 1 12 22Z"/><circle cx="6.5" cy="12" r=".7"/><circle cx="9" cy="7.5" r=".7"/><circle cx="14" cy="7" r=".7"/><circle cx="17.5" cy="11" r=".7"/></svg>
+                </button>
+              </div>
+            </div>
+            <div id="schematic" role="tabpanel" aria-labelledby="mode-rtl"><div class="empty" data-i18n="emptySchematic"></div></div>
+            <div class="diagram-footer">
+              <output id="critical-delay" hidden></output>
+              <div class="diagram-zoom" role="group" data-i18n-aria-label="diagramZoom">
+                <button id="diagram-out" disabled data-i18n-title="diagramOut" data-i18n-aria-label="diagramOut"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+                <output id="diagram-scale" data-i18n-aria-label="diagramZoom" data-i18n-title="zoomRelative">—</output>
+                <button id="diagram-in" disabled data-i18n-title="diagramIn" data-i18n-aria-label="diagramIn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg></button>
+                <button id="diagram-fit" disabled data-i18n-title="diagramFit" data-i18n-aria-label="diagramFit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V5a2 2 0 0 1 2-2h4 M15 3h4a2 2 0 0 1 2 2v4 M21 15v4a2 2 0 0 1-2 2h-4 M9 21H5a2 2 0 0 1-2-2v-4"/></svg></button>
+              </div>
+            </div>
+          </section>
+          <div class="splitter vertical" id="inspect-split" aria-hidden="true"></div>
+          <aside class="inspector panel" data-i18n-aria-label="inspector">
+            <div class="panel-header inspector-header">
+              <div role="tablist" data-i18n-aria-label="inspector">
+                <button id="show-signals" role="tab" aria-controls="signal-pane" aria-selected="true" data-i18n="signals"></button>
+                <button id="show-parts" role="tab" aria-controls="part-pane" aria-selected="false" tabindex="-1" data-i18n="parts"></button>
+                <button id="show-memory" role="tab" aria-controls="memory-pane" aria-selected="false" tabindex="-1" data-i18n="memories"></button>
+              </div>
+              <output id="inspector-count"></output>
+            </div>
+            <div id="signal-pane" role="tabpanel" aria-labelledby="show-signals">
+              <label class="signal-search">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>
+                <input id="signal-filter" type="search" spellcheck="false" data-i18n-placeholder="findSignals" data-i18n-aria-label="findSignals">
+              </label>
+              <div class="inspector-list">
+                <div class="signal-columns">
+                  <span data-i18n="watchColumn"></span><span data-i18n="signalColumn"></span><span data-i18n="widthColumn"></span>
+                  <span data-i18n="currentValue"></span><span data-i18n="radix"></span>
+                </div>
+                <ul id="signals"></ul>
+                <p id="no-signals" data-i18n="noSignals" hidden></p>
+              </div>
+            </div>
+            <div id="part-pane" role="tabpanel" aria-labelledby="show-parts" hidden>
+              <div class="part-actions">
+                <button id="zero-delays" data-i18n-title="zeroAll"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 13 11-11 8 8-11 11H8l-5-5zM7 9l8 8M11 21h11"/></svg><span data-i18n="zero"></span></button>
+                <button id="reset-delays" data-i18n-title="resetAll"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v6h6M3 9a9 9 0 1 1 0 6"/></svg><span data-i18n="defaults"></span></button>
+              </div>
+              <div class="inspector-list">
+                <div class="part-columns"><span data-i18n="partType"></span><span data-i18n="quantity"></span><span class="part-delay-heading" data-i18n="delaySteps"></span></div>
+                <ul id="parts"></ul>
+              </div>
+            </div>
+            <div id="memory-pane" role="tabpanel" aria-labelledby="show-memory" hidden></div>
+          </aside>
         </div>
-      </aside>
       </div>
-    <div class="splitter horizontal" id="wave-split" aria-hidden="true"></div>
-    <section class="wave-panel panel" data-i18n-aria-label="waveform">
-      <div class="panel-header">
-        <h2 data-i18n="waveform"></h2><span id="preview"></span><div class="spacer"></div>
-        <button id="follow" class="toggle-button" aria-pressed="true" data-i18n="follow"></button>
-        <label><span data-i18n="defaultRange"></span> <select id="duration"><option value="step" data-i18n="timeStep"></option><option value="period" selected data-i18n="withinCycle"></option><option value="end" data-i18n="untilEnd"></option></select></label>
-        <div class="wave-actions">
-          <button id="wave-out" class="icon-button" data-i18n-title="waveOut" data-i18n-aria-label="waveOut"><svg class="button-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10"/></svg></button>
-          <button id="wave-fit" class="fit-view" data-i18n-title="waveFit" data-i18n-aria-label="waveFit"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6V3h3 M10 3h3v3 M13 10v3h-3 M6 13H3v-3"/></svg></button>
-          <button id="wave-in" class="icon-button" data-i18n-title="waveIn" data-i18n-aria-label="waveIn"><svg class="button-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M8 3v10"/></svg></button>
+      <div class="splitter horizontal" id="wave-split" aria-hidden="true"></div>
+      <section class="wave-panel panel" data-i18n-aria-label="waveform">
+        <div class="panel-header">
+          <h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 13 6-6 4 4 8-8M3 21v-3m5 3v-6m5 6v-5m5 5V11"/></svg><span data-i18n="waveform"></span></h2>
+          <span id="preview"></span>
+          <button id="follow" aria-pressed="true" data-i18n-title="follow" data-i18n-aria-label="follow">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5q0-2 2-2h2m10 0h2q2 0 2 2v2M3 17v2q0 2 2 2h2m10 0h2q2 0 2-2v-2M3 12h18"/></svg>
+            <span data-i18n="follow"></span>
+          </button>
+          <label><span data-i18n="defaultRange"></span>
+            <select id="duration" data-i18n-aria-label="defaultRange" data-i18n-title="defaultRange"><option value="step" data-i18n="timeStep"></option><option value="period" selected data-i18n="withinCycle"></option><option value="end" data-i18n="untilEnd"></option></select>
+          </label>
+          <div class="wave-actions">
+            <button id="wave-out" data-i18n-title="waveOut" data-i18n-aria-label="waveOut"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="M16 16l5 5M7.5 10.5h6"/></svg></button>
+            <button id="wave-in" data-i18n-title="waveIn" data-i18n-aria-label="waveIn"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="M16 16l5 5M7.5 10.5h6m-3-3v6"/></svg></button>
+            <button id="wave-fit" data-i18n-title="waveFit" data-i18n-aria-label="waveFit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5"/></svg></button>
+          </div>
         </div>
-      </div>
-      <div id="wave-scroll"><canvas id="wave" data-i18n-aria-label="waveA11y" tabindex="0"></canvas></div>
-      <div class="wave-nav"><span data-i18n="timeWindow"></span><div id="wave-range"><div id="range-window" tabindex="0" role="slider" data-i18n-aria-label="panWindow"><button id="range-start" role="slider" data-i18n-aria-label="windowStart"></button><button id="range-end" role="slider" data-i18n-aria-label="windowEnd"></button></div></div><span id="range-label"></span></div>
-    </section>
-    </div>
+        <div id="wave-scroll">
+          <div class="wave-surface">
+            <div class="watch-column">
+              <div class="watch-heading"><span data-i18n="signalColumn"></span><span data-i18n="waveValue"></span><span data-i18n="radix"></span></div>
+              <div class="watch-list"></div>
+            </div>
+            <canvas id="wave" data-i18n-aria-label="waveA11y" tabindex="0"></canvas>
+          </div>
+        </div>
+        <div class="wave-nav">
+          <span data-i18n="timeWindow"></span>
+          <div id="wave-range">
+            <div id="range-window" tabindex="0" role="slider" data-i18n-aria-label="panWindow">
+              <button id="range-start" role="slider" data-i18n-aria-label="windowStart"></button>
+              <button id="range-end" role="slider" data-i18n-aria-label="windowEnd"></button>
+            </div>
+            <span id="range-cursor" aria-hidden="true"></span>
+          </div>
+          <span id="range-label"></span>
+        </div>
+      </section>
     </section>
   </main>
-  <footer><span id="status" role="status" data-i18n="ready"></span><div class="spacer"></div><span id="net-status" data-i18n="unsynthesized"></span></footer>
+  <footer>
+    <div id="notice">
+      <svg viewBox="0 0 20 20" aria-hidden="true">
+        <circle cx="10" cy="10" r="8"/>
+        <path class="check" d="m6.5 10 2.5 2.5 4.5-5"/>
+        <path class="alert" d="M10 6v5m0 3v.1"/>
+        <path class="info" d="M10 9v5m0-8v.1"/>
+      </svg>
+      <span id="status" role="status" data-i18n="ready"></span>
+    </div>
+    <div id="simulation-state" hidden>
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path class="paused" d="M4 3h2v10H4zm6 0h2v10h-2z"/>
+        <path class="running" d="M4 2l9 6-9 6z"/>
+        <path class="ended" d="M3 3h10v10H3z"/>
+      </svg>
+      <span id="simulation-label"></span><span id="simulation-time"></span>
+    </div>
+    <div class="spacer"></div>
+    <div id="net-status">
+      <span id="build-state"></span>
+      <span id="scope-status" hidden>
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m10 2 7.5 4v8L10 18l-7.5-4V6zM2.5 6l7.5 4 7.5-4M10 10v8"/></svg>
+        <span id="scope-name"></span>
+      </span>
+      <span id="build-level" hidden></span>
+    </div>
+    <span id="source-language" hidden></span>
+  </footer>
   <div id="signal-menu" class="signal-menu" role="menu" hidden></div>
-  <dialog id="settings-dialog">
-    <form method="dialog" id="settings-form">
-      <h2 data-i18n="synthAndLint"></h2>
-      <div class="dialog-grid">
-        <label><span data-i18n="languageStandard"></span><select id="standard"><option value="1800-2023">SystemVerilog 2023</option><option value="1800-2017">SystemVerilog 2017</option><option value="1364-2005">Verilog 2005</option></select></label>
-        <label><span data-i18n="topModule"></span><input id="top" data-i18n-placeholder="autoTop" pattern="[a-zA-Z0-9_$]+"></label>
+  <dialog id="settings-dialog" aria-labelledby="settings-title">
+    <form method="dialog" id="settings-form" autocomplete="off">
+      <h2 id="settings-title">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h4m4 0h10M3 12h10m4 0h4M3 18h6m4 0h8"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="11" cy="18" r="2"/></svg>
+        <span data-i18n="synthAndLint"></span>
+      </h2>
+      <div role="tablist" aria-labelledby="settings-title">
+        <button type="button" id="general-tab" role="tab" aria-controls="general-settings" aria-selected="true" data-i18n="generalSettings"></button>
+        <button type="button" id="inputs-tab" role="tab" aria-controls="input-settings" aria-selected="false" tabindex="-1" data-i18n="inputSettings"></button>
+        <button type="button" id="commands-tab" role="tab" aria-controls="command-settings" aria-selected="false" tabindex="-1" data-i18n="commandSettings"></button>
       </div>
-      <div class="check-grid">
-        <label><input id="hierarchy" type="checkbox" checked> <span data-i18n="preserveHierarchy"></span></label>
-        <label><input id="optimize" type="checkbox" checked> <span data-i18n="rtlOptimization"></span></label>
-        <label><input id="observe" type="checkbox" checked> <span data-i18n="preserveProbes"></span></label>
-        <label><input id="abc" type="checkbox"> <span data-i18n="abcMapping"></span></label>
-        <label><input id="live-lint" type="checkbox" checked> <span data-i18n="liveLint"></span></label>
+      <section id="general-settings" role="tabpanel" aria-labelledby="general-tab">
+        <div class="dialog-grid">
+          <label><span data-i18n="languageStandard"></span><select id="standard"><option value="1800-2023">SystemVerilog 2023</option><option value="1800-2017">SystemVerilog 2017</option><option value="1364-2005">Verilog 2005</option></select></label>
+          <label><span data-i18n="topModule"></span><input id="top" data-i18n-placeholder="autoTop" pattern="[a-zA-Z0-9_$]+" spellcheck="false"></label>
+        </div>
+        <div class="settings-flags">
+          <label><span data-i18n="preserveHierarchy"></span><input id="hierarchy" type="checkbox" role="switch" checked></label>
+          <label><span data-i18n="preserveProbes"></span><input id="observe" type="checkbox" role="switch" checked></label>
+          <label><span data-i18n="rtlOptimization"></span><input id="optimize" type="checkbox" role="switch" checked></label>
+          <label><span data-i18n="abcMapping"></span><input id="abc" type="checkbox" role="switch"></label>
+          <label><span data-i18n="liveLint"></span><input id="live-lint" type="checkbox" role="switch" checked></label>
+        </div>
+        <aside class="command-hint"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 5 7 7-7 7m9 0h7"/></svg><span id="option-hint" aria-live="polite"></span></aside>
+      </section>
+      <section id="input-settings" role="tabpanel" aria-labelledby="inputs-tab" hidden>
+        <div class="directory-heading">
+          <label for="includes" data-i18n-title="includesHint"><span data-i18n="includeDirs"></span> <code>-I</code></label>
+          <button type="button" id="add-include"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18V5h6l2 2h8v3 M3 19l3-9h16l-3 9z"/></svg><span data-i18n="browse"></span></button>
+        </div>
+        <textarea id="includes" rows="2" spellcheck="false" data-i18n-title="includesHint" data-i18n-placeholder="directoryPerLine"></textarea>
+        <label data-i18n-title="definesHint"><span data-i18n="macros"></span> <code>-D</code><textarea id="defines" rows="2" spellcheck="false" data-i18n-placeholder="macroExample"></textarea></label>
+        <label data-i18n-title="parametersHint"><span data-i18n="parameterOverrides"></span> <code>-G</code><textarea id="parameters" rows="2" spellcheck="false" data-i18n-placeholder="parameterExample"></textarea></label>
+      </section>
+      <section id="command-settings" role="tabpanel" aria-labelledby="commands-tab" hidden>
+        <label><span data-i18n="extraYosys"></span><textarea id="extra-commands" rows="10" spellcheck="false" aria-describedby="commands-hint" data-i18n-placeholder="extraYosysExample"></textarea></label>
+        <aside class="command-hint"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 5 7 7-7 7m9 0h7"/></svg><span id="commands-hint" data-i18n="commandsHint"></span></aside>
+      </section>
+      <div class="dialog-actions">
+        <button type="button" id="settings-cancel" commandfor="settings-dialog" command="close" data-i18n="cancel"></button>
+        <button type="submit" id="settings-save" class="primary" value="save" data-i18n="save"></button>
       </div>
-      <label><span data-i18n="includeDirs"></span> <button type="button" id="add-include" data-i18n="browse"></button><textarea id="includes" rows="2" data-i18n-placeholder="directoryPerLine"></textarea></label>
-      <label><span data-i18n="macros"></span><textarea id="defines" rows="2" data-i18n-placeholder="macroExample"></textarea></label>
-      <label><span data-i18n="parameterOverrides"></span><textarea id="parameters" rows="2" data-i18n-placeholder="parameterExample"></textarea></label>
-      <label data-i18n-title="extraYosysHint"><span data-i18n="extraYosys"></span><textarea id="extra-commands" rows="2" spellcheck="false" data-i18n-placeholder="extraYosysExample"></textarea></label>
-      <div class="dialog-actions"><button value="cancel" formnovalidate data-i18n="cancel"></button><button value="apply" class="primary" data-i18n="apply"></button></div>
     </form>
   </dialog>
-  <dialog id="color-dialog"><form method="dialog">
-    <h2 data-i18n="schematicColors"></h2><div id="color-controls" class="dialog-grid"></div>
-    <div class="dialog-actions"><button value="close" class="primary" data-i18n="done"></button></div>
-  </form></dialog>
-  <dialog id="value-dialog">
+  <section id="memory-editor" role="dialog" aria-labelledby="mem-title" hidden>
+    <header>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5h20v5a2 2 0 0 0 0 4v2H2v-2a2 2 0 0 0 0-4zM6 9v3m4-3v3m4-3v3m4-3v3M5 16v3m4-3v3m6-3v3m4-3v3"/></svg>
+      <strong id="mem-title"></strong><span id="mem-size"></span><time></time>
+      <button id="mem-close" class="close-icon" data-i18n-title="close" data-i18n-aria-label="close"></button>
+    </header>
+    <div class="mem-tools">
+      <div id="mem-mode" role="radiogroup" data-i18n-aria-label="memoryMode">
+        <label><input type="radio" name="memory-mode" id="mem-live" checked><span data-i18n="memoryLive"></span></label>
+        <label><input type="radio" name="memory-mode" id="mem-init"><span data-i18n="memoryInitial"></span></label>
+      </div>
+      <select id="mem-base" data-i18n-aria-label="radix"><option value="hex">HEX</option><option value="bin">BIN</option><option value="uint">DEC</option><option value="int">SDEC</option></select>
+      <select id="mem-cols" data-i18n-title="memoryColumns" data-i18n-aria-label="memoryColumns"></select>
+      <select id="mem-view" data-i18n-aria-label="memoryAddressMode"></select>
+    </div>
+    <div class="mem-findbar">
+      <div><input id="mem-address" spellcheck="false" data-i18n-aria-label="memoryAddress" data-i18n-title="memoryAddress"><button id="mem-go" data-i18n="memoryGo"></button></div>
+      <div><input id="mem-search" spellcheck="false" data-i18n-placeholder="value" data-i18n-aria-label="value"><button id="mem-find" data-i18n="memoryFind"></button></div>
+      <div class="mem-pages">
+        <button id="mem-prev" data-i18n-title="previousPage" data-i18n-aria-label="previousPage"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button>
+        <span id="mem-page"></span>
+        <button id="mem-next" data-i18n-title="nextPage" data-i18n-aria-label="nextPage"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+      </div>
+    </div>
+    <div class="mem-grid" tabindex="0"><table aria-labelledby="mem-title"><thead></thead><tbody></tbody></table></div>
+    <div class="mem-key">
+      <span data-i18n="memoryRead"></span><span data-i18n="memoryWrite"></span><span data-i18n="memoryChanged"></span><span data-i18n="memoryDeposit"></span><span>X / Z</span>
+    </div>
+    <div class="mem-info">
+      <span id="mem-selection"></span><span id="mem-readonly"></span>
+      <button id="mem-events" aria-controls="mem-log" aria-expanded="false"></button>
+    </div>
+    <div id="mem-log" class="mem-log" hidden></div>
+    <div class="mem-actions">
+      <button id="mem-edit" class="primary"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5l5 5M3 21l5-1L21 7l-4-4L4 16z"/></svg><span data-i18n="memoryEdit"></span></button>
+      <button id="mem-fill" data-i18n="memoryFill"></button>
+      <button id="mem-copy" data-i18n-title="copy" data-i18n-aria-label="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2"/></svg><span data-i18n="copy"></span></button>
+      <button id="mem-undo" data-i18n-title="undo" data-i18n-aria-label="undo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l-6 6 6 6M3 11h14a4 4 0 0 1 0 8h-2"/></svg></button>
+      <button id="mem-redo" data-i18n-title="redo" data-i18n-aria-label="redo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 6 6-6 6m6-6H7a4 4 0 0 0 0 8h2"/></svg></button>
+      <button id="mem-more" popovertarget="mem-files" data-i18n-title="memoryFiles" data-i18n-aria-label="memoryFiles"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.1m6.9 0h.1m6.9 0h.1" stroke-width="3.5"/></svg></button>
+      <div id="mem-files" popover>
+        <select id="mem-file" data-i18n-aria-label="memoryFileFormat" data-i18n-title="memoryFileFormat"></select>
+        <button id="mem-import" data-i18n="memoryImport" data-i18n-title="memoryImportHint"></button>
+        <button id="mem-export" data-i18n="memoryExport" data-i18n-title="memoryExportHint"></button>
+      </div>
+    </div>
+    <div class="mem-apply" hidden><span data-i18n="memoryRestart"></span><button id="mem-apply" data-i18n="memoryApply"></button></div>
+    <div class="mem-note" role="status"></div>
+  </section>
+  <dialog id="memory-change" aria-labelledby="mem-change-title">
+    <form>
+      <h2 id="mem-change-title"></h2>
+      <label><span></span><textarea rows="4" spellcheck="false" required></textarea></label>
+      <div class="mem-error" role="alert"></div>
+      <div class="dialog-actions"><button type="button" commandfor="memory-change" command="close" data-i18n="cancel"></button><button class="primary"></button></div>
+    </form>
+  </dialog>
+  <dialog id="color-dialog" class="tool-dialog" aria-labelledby="color-title">
+    <form method="dialog">
+      <h2 id="color-title"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22a10 10 0 1 1 10-10c0 3-2 5-5 5h-3a2 2 0 0 0-1.6 3.2Q14 22 12 22Z"/><path d="M7 12h.1M10 7h.1M15 7h.1M18 12h.1" stroke-width="3"/></svg><span data-i18n="schematicColors"></span></h2>
+      <div class="tool-body">
+        <div class="color-groups" role="radiogroup" aria-labelledby="color-title">
+          <label><input type="radio" name="colors" aria-controls="logic-colors" checked><span data-i18n="logicColors"></span></label>
+          <label><input type="radio" name="colors" aria-controls="part-colors"><span data-i18n="parts"></span></label>
+          <label><input type="radio" name="colors" aria-controls="canvas-colors"><span data-i18n="canvasColors"></span></label>
+        </div>
+        <div id="color-controls">
+          <div id="logic-colors"></div>
+          <div id="part-colors" hidden></div>
+          <div id="canvas-colors" hidden></div>
+        </div>
+      </div>
+      <div class="dialog-actions"><small data-i18n="colorsImmediate"></small><button value="close" class="primary" data-i18n="done"></button></div>
+    </form>
+  </dialog>
+  <dialog id="value-dialog" class="tool-dialog" aria-labelledby="value-title value-name">
     <form id="value-form">
-      <h2 id="value-title" data-i18n="stimulus"></h2><p id="value-time"></p>
-      <div class="dialog-grid"><label><span data-i18n="radix"></span><select id="value-radix"><option value="bin" data-i18n="binary"></option><option value="hex" data-i18n="hex"></option><option value="uint" data-i18n="unsigned"></option><option value="int" data-i18n="signed"></option></select></label>
-      <label><span data-i18n="value"></span><input id="value-input" spellcheck="false" required></label></div>
-      <label id="value-duration-label"><span data-i18n="effectiveRange"></span><select id="value-duration"><option value="step" data-i18n="timeStep"></option><option value="period" data-i18n="withinCycle"></option><option value="end" data-i18n="untilEnd"></option></select></label>
-      <p id="value-error" class="error" role="alert"></p>
-      <div class="dialog-actions"><button type="button" id="value-cancel" data-i18n="cancel"></button><button type="submit" class="primary" data-i18n="apply"></button></div>
+      <h2 id="value-title"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 12h5l2-5 4 10 2-5h5"/></svg><span data-i18n="stimulus"></span><time id="value-time"></time></h2>
+      <div class="tool-body">
+        <div class="signal-target"><strong id="value-name"></strong><span id="value-width"></span></div>
+        <div class="value-fields">
+          <label><span data-i18n="radix"></span><select id="value-radix">
+            <option value="bin" data-i18n-title="binary">BIN</option><option value="hex" data-i18n-title="hex">HEX</option>
+            <option value="uint" data-i18n-title="unsigned">DEC</option><option value="int" data-i18n-title="signed">SDEC</option>
+          </select></label>
+          <label><span data-i18n="value"></span><input id="value-input" spellcheck="false" autocomplete="off" required aria-describedby="value-error"></label>
+        </div>
+        <div class="binary-preview"><span data-i18n="binary"></span><output id="value-binary" for="value-input value-radix"></output></div>
+        <div class="tool-pair">
+          <label><span data-i18n="effectiveRange"></span><select id="value-duration">
+            <option value="step" data-i18n="oneStep"></option><option value="period" data-i18n="withinCycle"></option><option value="end" data-i18n="untilEnd"></option>
+          </select></label>
+          <output id="value-range" for="value-duration"></output>
+        </div>
+        <p id="value-error" class="error" role="alert"></p>
+      </div>
+      <div class="dialog-actions"><button type="button" id="value-cancel" commandfor="value-dialog" command="close" data-i18n="cancel"></button><button type="submit" class="primary" data-i18n="writeStimulus"></button></div>
     </form>
   </dialog>
-  <dialog id="clock-dialog"><form id="clock-form">
-    <h2 id="clock-title" data-i18n="clockInput"></h2><label><span data-i18n="independentClock"></span><input id="clock-period" type="number" min="0.002" step="0.001" data-i18n-placeholder="useGlobalClock"></label>
-    <p id="clock-error" class="error"></p>
-    <div class="dialog-actions"><button type="button" id="clock-cancel" data-i18n="cancel"></button><button type="submit" class="primary" data-i18n="apply"></button></div>
-  </form></dialog>
+  <dialog id="clock-dialog" class="tool-dialog" aria-labelledby="clock-title clock-name">
+    <form id="clock-form" novalidate>
+      <h2 id="clock-title"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6v6h5"/></svg><span data-i18n="clockSettings"></span></h2>
+      <div class="tool-body">
+        <div class="signal-target">
+          <strong id="clock-name"></strong>
+          <label class="clock-follow"><span data-i18n="followGlobal"></span><input id="clock-follow" type="checkbox" role="switch"></label>
+        </div>
+        <div class="tool-pair">
+          <label><span data-i18n="clockPeriod"></span> (ns)<input id="clock-period" type="number" required aria-describedby="clock-hint clock-error"></label>
+          <div class="clock-rate"><span data-i18n="frequency"></span><output id="clock-frequency" for="clock-period clock-follow"></output></div>
+        </div>
+        <small id="clock-hint"></small>
+        <p id="clock-error" class="error" role="alert"></p>
+      </div>
+      <div class="dialog-actions"><button type="button" id="clock-cancel" commandfor="clock-dialog" command="close" data-i18n="cancel"></button><button type="submit" class="primary" data-i18n="save"></button></div>
+    </form>
+  </dialog>
   <script src="renderer.js"></script>
 </body>
 </html>

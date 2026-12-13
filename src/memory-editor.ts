@@ -5,9 +5,8 @@ import type { Memory, Image, Deposit } from './memory';
 import type { Frame } from './sim-worker';
 
 const tr = (zh: string, en: string) => getLocale() === 'en' ? en : zh;
-const hex = (n: number) => (n < 0 ? '-' : '') + Math.abs(n).toString(16).toUpperCase().padStart(4, '0');
+const hex = (n: number) => (n < 0 ? '-0x' : '0x') + Math.abs(n).toString(16).toUpperCase().padStart(2, '0');
 const key = (m: Memory | Image) => JSON.stringify([m.module, m.name]);
-const title = (m: Memory) => (m.rom ? 'ROM' : 'RAM') + ' · ' + m.words.length + ' × ' + m.width + ' b';
 interface History { events: Deposit[]; images: Image[] }
 interface Actions {
   pause(): void;
@@ -19,43 +18,19 @@ interface Actions {
 }
 export function memoryEditor(actions: Actions) {
   const panel = document.getElementById('memory-pane')!;
-  const win = document.createElement('section');
-  win.id = 'memory-editor';
-  win.hidden = true;
-  win.innerHTML = `
-    <header><strong></strong><button id="mem-close">×</button></header>
-    <div class="mem-tools">
-      <select id="mem-mode"></select>
-      <select id="mem-base"><option value="hex">HEX</option><option value="bin">BIN</option><option value="uint">DEC</option><option value="int">SDEC</option></select>
-      <select id="mem-cols"><option>1</option><option>2</option><option selected>4</option><option>8</option><option>16</option></select>
-      <select id="mem-view"></select>
-      <button id="mem-prev">‹</button><input id="mem-address" spellcheck="false" size="7">
-      <button id="mem-go"></button><button id="mem-next">›</button>
-      <input id="mem-search" size="9"><button id="mem-find"></button>
-    </div>
-    <div class="mem-grid"><table><thead></thead><tbody></tbody></table></div>
-    <div class="mem-info"></div>
-    <div class="mem-tools">
-      <button id="mem-edit" class="primary"></button><button id="mem-fill"></button>
-      <button id="mem-copy"></button><select id="mem-file"></select><button id="mem-import"></button><button id="mem-export"></button>
-      <button id="mem-undo">↶</button><button id="mem-redo">↷</button>
-      <button id="mem-events"></button><button id="mem-apply"></button>
-    </div>
-    <div class="mem-key"></div>
-    <div class="mem-log" hidden></div><div class="mem-note" role="status"></div>`;
-  const modal = document.createElement('dialog');
-  modal.id = 'memory-change';
-  modal.innerHTML = `<form><h2></h2><label><span></span><textarea rows="5" spellcheck="false" required></textarea></label>
-    <div class="mem-error" role="alert"></div><div class="dialog-actions"><button type="button"></button><button class="primary"></button></div></form>`;
-  document.body.append(win, modal);
+  const win = document.getElementById('memory-editor')!;
+  const modal = document.querySelector<HTMLDialogElement>('#memory-change')!;
+  const files = document.getElementById('mem-files')!;
   const button = (id: string) => win.querySelector<HTMLButtonElement>('#mem-' + id)!;
   const input = (id: string) => win.querySelector<HTMLInputElement>('#mem-' + id)!;
-  const mode = win.querySelector<HTMLSelectElement>('#mem-mode')!;
   const view = win.querySelector<HTMLSelectElement>('#mem-view')!;
   const fileType = win.querySelector<HTMLSelectElement>('#mem-file')!;
   const cols = win.querySelector<HTMLSelectElement>('#mem-cols')!;
   const base = win.querySelector<HTMLSelectElement>('#mem-base')!;
   const log = win.querySelector<HTMLElement>('.mem-log')!;
+  const table = win.querySelector('table')!;
+  const initialMode = input('init');
+  let gridKey = '';
   const note = (text = '') => { win.querySelector('.mem-note')!.textContent = text; };
   let memories: Memory[] = [], banks: Memory[] = [];
   let frame: Frame | undefined;
@@ -66,7 +41,7 @@ export function memoryEditor(actions: Actions) {
   let displayedLog: Deposit[] | undefined;
   let displayedRadix: Radix | undefined;
   let filter = '';
-  const init = () => mode.value === 'init';
+  const init = () => initialMode.checked;
   const width = () => banks.reduce((n,m) => n + m.width, 0);
   const count = () => banks[0].words.length;
   const stride = () => view.value === 'bytes' ? Math.ceil(width()/8) : 1;
@@ -91,25 +66,29 @@ export function memoryEditor(actions: Actions) {
     return value;
   }
   function select(i: number, extend = false) {
+    const focused = table.contains(document.activeElement);
     selected = Math.max(0, Math.min(i, count() - 1));
     if (!extend) anchor = selected;
     page = Math.floor(selected / pageSize()) * pageSize();
     input('address').value = address(selected);
     note();
     render();
-    win.querySelector<HTMLElement>('[data-index="' + selected + '"]')?.scrollIntoView({ block:'nearest', inline:'nearest' });
+    const cell = table.querySelector<HTMLElement>('[data-index="' + selected + '"]');
+    if (focused) cell?.focus({ preventScroll: true });
+    cell?.scrollIntoView({ block:'nearest', inline:'nearest' });
   }
   function open(group: Memory[]) {
     banks = group;
-    win.style.height = 'min(' + Math.min(685, 315 + 26*Math.ceil(count()/4)) + 'px, 78vh)';
+    cols.value = width() > 64 ? '1' : width() > 32 ? '2' : '4';
+    const rows = Math.min(16, Math.ceil(count()/Number(cols.value)));
+    win.style.height = 'min(' + (290 + 32*rows) + 'px, 78vh)';
     win.hidden = false;
     log.hidden = true;
     win.style.left = Math.min(win.offsetLeft, Math.max(0,innerWidth-win.offsetWidth))+'px';
     win.style.top = Math.min(win.offsetTop, Math.max(0,innerHeight-win.offsetHeight))+'px';
-    mode.value = 'live';
+    input('live').checked = true;
     view.value = 'words';
     view.options[2].disabled = count() !== 32 || banks[0].start !== 0;
-    cols.value = width() > 64 ? '1' : width() > 32 ? '2' : '4';
     select(0);
   }
   function list() {
@@ -117,6 +96,7 @@ export function memoryEditor(actions: Actions) {
     const search = document.createElement('input');
     search.type = 'search';
     search.placeholder = tr('搜索存储器','Find memory');
+    search.setAttribute('aria-label', search.placeholder);
     search.value = filter;
     const rows = document.createElement('div');
     const merge = document.createElement('button');
@@ -126,7 +106,13 @@ export function memoryEditor(actions: Actions) {
     merge.disabled = true;
     merge.textContent = tr('合并查看 · 先选低位','Combine · LSB first');
     merge.onclick = () => open([...group]);
-    panel.append(search, merge, order, rows);
+    const columns = document.createElement('div');
+    columns.className = 'memory-columns';
+    const dimensions = document.createElement('span');
+    dimensions.textContent = tr('深度 × 位宽','Depth × width');
+    columns.append(tr('存储器','Memory'), dimensions);
+    rows.className = 'memory-list';
+    panel.append(search, merge, order, columns, rows);
     if (!memories.length) rows.textContent = tr('未识别到存储器','No memories found');
     for (const m of memories) {
       const row = document.createElement('div');
@@ -134,11 +120,15 @@ export function memoryEditor(actions: Actions) {
       check.type = 'checkbox';
       check.setAttribute('aria-label', m.label);
       const item = document.createElement('button');
-      item.textContent = m.label;
+      const name = document.createElement('span');
+      name.textContent = m.label;
       item.title = m.label;
       const detail = document.createElement('small');
-      detail.textContent = title(m);
-      item.append(detail);
+      detail.textContent = m.words.length + ' × ' + m.width;
+      const type = document.createElement('span');
+      type.textContent = m.rom ? 'ROM' : 'RAM';
+      type.className = 'memory-kind';
+      item.append(type, name, detail);
       item.onclick = () => open([m]);
       check.onchange = () => {
         if (check.checked) group.push(m);
@@ -160,17 +150,9 @@ export function memoryEditor(actions: Actions) {
     searchRows();
   }
   function language() {
-    const labels = {
-      close: ['关闭','Close'], go: ['跳转','Go'], find: ['查找','Find'], edit: ['编辑','Edit'],
-      fill: ['填充','Fill'], copy: ['复制','Copy'], import: ['导入','Import'], export: ['导出','Export'],
-      undo: ['撤销','Undo'], redo: ['重做','Redo'], events: ['写入记录','Deposits'],
-      apply: ['应用并重新综合','Apply & synthesize'], prev: ['上一页','Previous'], next: ['下一页','Next'],
-    };
-    for (const [id, [zh,en]] of Object.entries(labels)) {
-      const b = button(id);
-      b.title = tr(zh,en);
-      if (!['close','undo','redo','prev','next'].includes(id)) b.textContent = b.title;
-    }
+    const columns = cols.value || '4';
+    cols.replaceChildren(...[1,2,4,8,16].map(n => new Option(n + tr(' 列', n === 1 ? ' col' : ' cols'), String(n))));
+    cols.value = columns;
     displayedLog = undefined;
     const layout = view.value, format = fileType.value;
     view.replaceChildren(new Option(tr('字地址','Word'),'words'), new Option(tr('字节地址','Byte'),'bytes'), new Option('RISC-V','abi'));
@@ -179,15 +161,7 @@ export function memoryEditor(actions: Actions) {
     fileType.replaceChildren(new Option(tr('文本','Text'),'text'), new Option('HEX','hex'), new Option('BIN TXT','binary'),
       new Option('CSV','csv'), new Option(tr('原始小端','Raw LE'),'le'), new Option(tr('原始大端','Raw BE'),'be'));
     fileType.value = format || 'text';
-    fileType.title = tr('导入导出格式 · 文本使用当前进制','File format · text uses display radix');
-    button('export').title = tr('导出选区，单选时导出全部','Export range or all if one selected');
-    button('import').title = tr('从选区起点导入，未覆盖的字保持不变','Import from selection start, keep remaining words');
-    const current = mode.value;
-    mode.replaceChildren(new Option(tr('仿真值','Simulation'),'live'), new Option(tr('初始值','Initial'),'init'));
-    mode.value = current || 'live';
-    cols.title = tr('每行字数','Words per row');
-    input('address').title = tr('字地址 · HEX','Word address · HEX');
-    input('search').placeholder = tr('数值','Value');
+    table.title = tr('双击编辑，拖动选择范围','Double-click to edit, drag to select');
     list();
     render();
   }
@@ -240,13 +214,42 @@ export function memoryEditor(actions: Actions) {
     }
     if (!events.length) log.textContent = tr('暂无写入记录','No deposits');
   }
+  // Keep cells and keyboard focus intact while a running simulation updates their values.
+  function layoutGrid(n: number) {
+    const label = view.selectedOptions[0].text;
+    const next = [page, count(), n, label, stride(), banks[0].start].join('/');
+    if (gridKey === next) return;
+    gridKey = next;
+    const heading = (row: HTMLTableRowElement, text: string, scope: 'col' | 'row') => {
+      const cell = document.createElement('th');
+      cell.scope = scope;
+      cell.textContent = text;
+      row.append(cell);
+    };
+    const head = table.tHead!, body = table.tBodies[0];
+    head.replaceChildren();
+    const row = head.insertRow();
+    heading(row, label + ' · HEX', 'col');
+    for (let j = 0; j < n; j++) heading(row, '+' + (j*stride()).toString(16).toUpperCase(), 'col');
+    body.replaceChildren();
+    for (let i = page; i < Math.min(count(), page + pageSize()); i += n) {
+      const line = body.insertRow();
+      heading(line, address(i), 'row');
+      for (let j = i; j < Math.min(i + n, count()); j++) {
+        const cell = line.insertCell();
+        cell.dataset.index = String(j);
+        if (view.value === 'abi') cell.dataset.register = register(j);
+      }
+    }
+  }
   function render() {
     if (win.hidden) return;
     const [lo,hi] = range();
     const n = Number(cols.value);
+    const initial = init();
     const changed = new Set(frame?.storageChanges);
     const reads = new Set<number>(), writes = new Set<number>();
-    if (!init() && frame && frame.computed >= frame.cursor) for (const bank of banks) {
+    if (!initial && frame && frame.computed >= frame.cursor) for (const bank of banks) {
       for (const port of bank.ports) {
         const bit = (b: import('./protocol').Bit) => typeof b === 'number' ? frame!.values[b] : b;
         const addr = port.address.map(bit).reverse().join('');
@@ -254,54 +257,51 @@ export function memoryEditor(actions: Actions) {
         (port.write ? writes : reads).add(parseInt(addr,2)-bank.start);
       }
     }
-    const legend = win.querySelector<HTMLElement>('.mem-key')!;
-    legend.hidden = init();
-    legend.textContent = tr('蓝线 读地址 · 橙线 写使能地址 · 绿色 本步变化 · 黄色 手动写入 · 红色 X/Z',
-      'Blue line: read · Orange line: write enabled · Green: changed · Gold: deposit · Red: X/Z');
-    const time = frame ? actions.ns(frame.cursor) + ' ns' : '…';
+    win.querySelector<HTMLElement>('.mem-key')!.hidden = initial;
+    win.querySelector<HTMLElement>('.mem-apply')!.hidden = !initial;
+    const time = win.querySelector('time')!;
+    time.hidden = initial;
+    time.textContent = frame ? actions.ns(frame.cursor) + ' ns' : '…';
     const caption = win.querySelector('strong')!;
-    caption.title = caption.textContent = (banks.length > 1 ? tr('低 → 高  ','Low → high  ') : '') + banks.map(m => m.label).join(' → ') + ' · ' + count() + ' × ' + width() + ' b' + (init() ? '' : ' · ' + time);
-    const head = win.querySelector('thead')!;
-    head.replaceChildren();
-    const row = head.insertRow();
-    row.insertCell().textContent = view.selectedOptions[0].text + ' · HEX';
-    for (let j = 0; j < n; j++) row.insertCell().textContent = '+' + (j*stride()).toString(16).toUpperCase();
-    const body = win.querySelector('tbody')!;
-    body.replaceChildren();
+    caption.title = caption.textContent = (banks.length > 1 ? tr('低 → 高  ','Low → high  ') : '') + banks.map(m => m.label).join(' → ');
+    win.querySelector('#mem-size')!.textContent = count() + ' × ' + width() + ' b';
+    win.querySelector('#mem-page')!.textContent = (page / pageSize() + 1) + ' / ' + Math.ceil(count() / pageSize());
+    layoutGrid(n);
     const marked = new Set(state.events.filter(e => e.time === frame?.cursor && banks.some(m => m.id === e.id)).map(e => e.index));
-    for (let i = page; i < Math.min(count(), page + pageSize()); i += n) {
-      const line = body.insertRow();
-      line.insertCell().textContent = address(i);
-      for (let j = i; j < Math.min(i + n, count()); j++) {
-        const cell = line.insertCell();
-        cell.dataset.index = String(j);
-        const value = read(j);
-        cell.textContent = value ? formatValue(value, radix()) : '—';
-        if (view.value === 'abi') cell.dataset.register = register(j);
-        cell.classList.toggle('changed',!init() && banks.some(m => m.words[j]?.some(b => typeof b === 'number' && changed.has(b))));
-        cell.classList.toggle('reading',reads.has(j));
-        cell.classList.toggle('writing',writes.has(j));
-        cell.title = address(j) + ' · ' + cell.textContent;
-        cell.classList.toggle('picked', j >= lo && j <= hi);
-        cell.classList.toggle('unknown', !!value?.some(b => b === 'x' || b === 'z'));
-        cell.classList.toggle('modified', init() ? banks.some(m => draft(m)[j].join('') !== m.initial[j].join('')) : marked.has(j));
-        cell.tabIndex = j === selected ? 0 : -1;
+    let current = '';
+    for (const cell of table.querySelectorAll<HTMLTableCellElement>('td[data-index]')) {
+      const j = Number(cell.dataset.index);
+      const value = read(j);
+      const text = value ? formatValue(value, radix()) : '—';
+      if (j === selected) current = text;
+      if (cell.textContent !== text) {
+        cell.textContent = text;
+        cell.title = address(j) + ' · ' + text;
       }
+      cell.classList.toggle('changed', !initial && banks.some(m => m.words[j]?.some(b => typeof b === 'number' && changed.has(b))));
+      cell.classList.toggle('reading', reads.has(j));
+      cell.classList.toggle('writing', writes.has(j));
+      cell.classList.toggle('picked', j >= lo && j <= hi);
+      cell.classList.toggle('unknown', !!value?.some(b => b === 'x' || b === 'z'));
+      cell.classList.toggle('modified', initial ? banks.some(m => draft(m)[j].join('') !== m.initial[j].join('')) : marked.has(j));
+      cell.tabIndex = j === selected ? 0 : -1;
     }
     const allowed = editable(selected);
-    win.querySelector('.mem-info')!.textContent = (lo === hi ? address(lo) : address(lo) + ' – ' + address(hi)) +
-      ' · ' + (allowed ? init() ? tr('暂存初值，应用后从零开始，清除写入记录','Draft · applying restarts and clears deposits') :
-      tr('双击写入一次 · 拖动选择范围','Double-click to deposit · drag to select') :
-      banks.some(m => m.rom) ? tr('ROM 只读，请切换到初始值','ROM · switch to Initial to edit') :
-      tr('只读 · 无独立存储映射','Read-only · no independent storage'));
-    for (const id of ['edit','import','fill']) button(id).disabled = !allowed || (!init() && !frame?.values.length);
+    const selection = win.querySelector<HTMLElement>('#mem-selection')!;
+    selection.title = selection.textContent = lo === hi ? address(lo) + ' · ' + current + ' · ' + base.selectedOptions[0].text
+      : address(lo) + ' – ' + address(hi) + ' · ' + (hi-lo+1) + tr(' 个字',' words');
+    win.querySelector('#mem-readonly')!.textContent = allowed ? '' : banks.some(m => m.rom)
+      ? tr('ROM 只读，请切换到初始值','ROM · switch to Initial to edit')
+      : tr('只读 · 无独立存储映射','Read-only · no independent storage');
+    for (const id of ['edit','import','fill']) button(id).disabled = !allowed || (!initial && !frame?.values.length);
     button('prev').disabled = !page;
     button('next').disabled = page + pageSize() >= count();
     button('undo').disabled = !undo.length;
     button('redo').disabled = !redo.length;
-    button('apply').hidden = !init();
     button('apply').disabled = state.images === applied;
-    button('events').textContent = tr('写入','Deposits') + ' (' + state.events.length + ')';
+    button('events').hidden = initial;
+    button('events').setAttribute('aria-expanded', String(!log.hidden));
+    button('events').textContent = tr('写入记录','Deposits') + ' (' + state.events.length + ')';
     renderLog();
   }
   function write(entries: Map<number, Vector>, time: number) {
@@ -345,9 +345,7 @@ export function memoryEditor(actions: Actions) {
     modal.querySelector('h2')!.textContent = address(lo) + (fill ? ' – ' + address(hi) : '') + ' · ' + format.toUpperCase() +
       ' · ' + (init() ? tr('初始值','Initial') : actions.ns(time) + ' ns');
     modal.querySelector('span')!.textContent = fill ? tr('填充值','Fill with') : tr('输入数值或粘贴连续数据','Enter a word or paste consecutive values');
-    const [cancel,save] = modal.querySelectorAll('button');
-    cancel.textContent = tr('取消','Cancel');
-    cancel.onclick = () => modal.close();
+    const save = modal.querySelector<HTMLButtonElement>('.primary')!;
     save.textContent = init() ? tr('暂存','Stage') : tr('写入一次','Deposit');
     modal.querySelector('form')!.onsubmit = e => {
       e.preventDefault();
@@ -384,6 +382,7 @@ export function memoryEditor(actions: Actions) {
     catch (e) { note(String(e)); }
   };
   button('export').onclick = () => {
+    files.hidePopover();
     try {
       const a = document.createElement('a');
       const format = fileType.value as FileFormat;
@@ -395,6 +394,7 @@ export function memoryEditor(actions: Actions) {
     } catch (e) { note(String(e)); }
   };
   button('import').onclick = () => {
+    files.hidePopover();
     actions.pause();
     const file = document.createElement('input');
     file.type = 'file';
@@ -426,8 +426,8 @@ export function memoryEditor(actions: Actions) {
     actions.pause();
     actions.apply(state.images);
   };
-  button('events').onclick = () => { log.hidden = !log.hidden; renderLog(); };
-  button('close').onclick = () => { win.hidden = true; };
+  button('events').onclick = () => { log.hidden = !log.hidden; render(); };
+  button('close').onclick = () => { files.hidePopover(); win.hidden = true; };
   button('prev').onclick = () => select(page - pageSize());
   button('next').onclick = () => select(page + pageSize());
   button('go').onclick = () => {
@@ -453,7 +453,10 @@ export function memoryEditor(actions: Actions) {
     if (view.value === 'abi') cols.value = '2';
     select(selected);
   };
-  mode.onchange = () => select(selected);
+  input('live').onchange = initialMode.onchange = () => {
+    log.hidden = true;
+    select(selected);
+  };
   base.onchange = cols.onchange = () => select(selected,true);
   const grid = win.querySelector<HTMLElement>('.mem-grid')!;
   function cellIndex(e: MouseEvent) {
@@ -465,10 +468,9 @@ export function memoryEditor(actions: Actions) {
     if (i === undefined || e.button !== 0) return;
     e.preventDefault();
     select(i,e.shiftKey);
-    grid.focus();
+    grid.focus({ preventScroll: true });
     if (e.detail === 2 && !e.shiftKey) edit();
   };
-  grid.tabIndex = 0;
   grid.onmousemove = e => {
     const i = cellIndex(e);
     if (e.buttons === 1 && i !== undefined && i !== selected) select(i,true);
@@ -490,7 +492,7 @@ export function memoryEditor(actions: Actions) {
   });
   const header = win.querySelector('header')!;
   header.onpointerdown = e => {
-    if (e.target === button('close')) return;
+    if (e.button !== 0 || button('close').contains(e.target as Node)) return;
     const dx = e.clientX - win.offsetLeft, dy = e.clientY - win.offsetTop;
     header.setPointerCapture(e.pointerId);
     header.onpointermove = ev => {
@@ -522,6 +524,7 @@ export function memoryEditor(actions: Actions) {
     resetEvents() { state = { ...state, events: [] }; undo=[]; redo=[]; render(); },
     changed: () => state.events.length > 0 || state.images.length > 0,
     load(next: Memory[], images: Image[] = []) {
+      files.hidePopover();
       modal.close();
       const ids = banks.map(m => m.id);
       memories = next;
