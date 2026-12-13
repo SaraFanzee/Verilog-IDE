@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hdlJob } from '../src/backend';
@@ -28,6 +28,43 @@ async function test(name: string, fn: () => unknown | Promise<unknown>) {
   await fn();
   console.log('OK', name);
 }
+
+await test('memory files resolve beside each source, including identical names in separate directories', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'memory files '));
+  try {
+    const files = [source('module top(input a, output [7:0] x,y,z); rom1 u(a,x,z); rom2 v(a,y); endmodule')];
+    for (const name of ['rom1', 'rom2']) {
+      const dir = join(root, name);
+      await mkdir(dir);
+      await writeFile(join(dir, 'data.hex'), name === 'rom1' ? 'A5 00' : '3C 00');
+      const text = name === 'rom1' ? `module rom1(input a, output [7:0] x,z);
+        reg [7:0] m[0:1], n[0:1];
+        initial begin
+          // $readmemh("ignored.hex", m);
+          $readmemh /* data */ ("data.hex", m);
+          $readmemb(
+            "../other data.bin", n, 0, 1);
+        end
+        assign x=m[a]; assign z=n[a]; endmodule` :
+        `module rom2(input a, output [7:0] y);
+        reg [7:0] m[0:1];
+        initial $readmemh("./data.hex",m);
+        assign y=m[a]; endmodule`;
+      files.push({ id: name, name: 'rom.sv', path: join(dir, 'rom.sv'), text });
+    }
+    await writeFile(join(root, 'other data.bin'), '10101010 00000000');
+    for (const absolute of [false, true]) {
+      if (absolute) files[2].text = files[2].text.replace('./data.hex', join(root, 'rom2', 'data.hex').replaceAll('\\', '/'));
+      const result = await hdlJob(files, options, false);
+      assert(result.ok && result.netlist && result.top, result.log);
+      const design = compile(result.netlist, result.top);
+      const sim = new Simulation(design, { period: 20, end: 100 });
+      sim.advance(100);
+      const read = (name: string) => formatValue(sim.value(design.signals.find(s => s.name === name)!.bits!, 100), 'hex');
+      assert.deepEqual(['x','y','z'].map(read), ['A5','3C','AA']);
+    }
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
 
 await test('radices and four-state vector input', () => {
   assert.deepEqual(parseValue('-2', 4, 'int'), ['0', '1', '1', '1']);

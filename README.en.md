@@ -18,6 +18,10 @@ See the [English changelog](CHANGELOG.en.md) or [Simplified Chinese changelog](C
 6. While paused, edit an input in the waveform to cover the current cycle, a single time step, or the rest of the run. The previous stimulus resumes after a temporary override. Editing past stimulus moves the cursor back to the first affected point. Scheduling a future edit preserves the current cursor.
 7. Click the waveform ruler to set the cursor. Major ticks are divided into ten equal parts. Drag either end of the time window to resize it, or drag the highlighted window to pan. Enable **Follow cursor** to keep the cursor in view. In the schematic, scroll to zoom around the pointer, drag to pan, and use the fit button to show the whole diagram.
 
+### External memory initialization
+
+Save the HDL source first. Place `rv32i_test.hex` beside `ROM.v` and use `initial $readmemh("rv32i_test.hex", mem);`. You can also use `initial $readmemb("../data/boot.bin", mem);`. Relative string literals resolve from the directory of the source containing the call. Absolute paths remain unchanged. Use absolute paths for filenames supplied through macros or parameters. Synthesize again after editing a data file.
+
 ## Schematics and simulation
 
 - Schematics use ANSI/IEEE 91-style logic gates, clock-marked registers, trapezoidal multiplexers, and orthogonal routing. Dots mark connected branches. Inputs and clocks are arranged on the left and outputs on the right. Dense gate-level diagrams can split a layer into multiple columns.

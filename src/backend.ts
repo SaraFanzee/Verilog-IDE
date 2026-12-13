@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, resolve, delimiter, parse } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve, delimiter, parse, win32 } from 'node:path';
 import type { BuildOptions, BuildResult, Diagnostic, Netlist, Source } from './protocol';
 
 const logHalfLimit = 1_000_000;
@@ -84,6 +84,28 @@ function overlayPath(path: string) {
   return join('src', drive, path.slice(root.length));
 }
 
+// Yosys runs in a temporary workspace. Qualify literal memory filenames in
+// the synthesis copy only, leaving editor text and lint positions intact.
+function memoryPaths(source: Source) {
+  if (!source.path || !source.text.includes('$readmem')) return source.text;
+  const directory = resolve(dirname(source.path)).replaceAll('\\', '/');
+  const prefix = JSON.stringify(directory.endsWith('/') ? directory : directory + '/').slice(1, -1);
+  // Skip comments and consume whole strings and escaped identifiers so that
+  // text resembling a system task inside them cannot start a match.
+  const tokens = /\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\])*"|\\\S+|[\w$]+|\S/g;
+  let previous = '', before = '';
+  return source.text.replace(tokens, token => {
+    if (token.startsWith('//') || token.startsWith('/*')) return token;
+    const filename = (before === '$readmemh' || before === '$readmemb') && previous === '(';
+    before = previous;
+    previous = token;
+    if (!filename || !token.startsWith('"') || token.length <= 2) return token;
+    const path = token.slice(1, -1);
+    if (isAbsolute(path) || win32.isAbsolute(path)) return token;
+    return '"' + prefix + token.slice(1);
+  });
+}
+
 function diagnostics(log: string, files: Map<string, Source>) {
   const result: Diagnostic[] = [];
   const lines = log.split(/\r?\n/);
@@ -123,7 +145,7 @@ export async function hdlJob(sources: Source[], options: BuildOptions, lint: boo
       if (files.has(relative)) throw new LocalizedError(message('duplicateFile', { name: source.name }));
       const path = join(workspace, relative);
       await mkdir(dirname(path), { recursive: true });
-      await writeFile(path, source.text, 'utf8');
+      await writeFile(path, lint ? source.text : memoryPaths(source), 'utf8');
       files.set(relative, source);
       if (source.path) {
         files.set(source.path.replaceAll('\\', '/'), source);
