@@ -81,7 +81,7 @@ npm test
 npm start
 ```
 
-打包命令会校验 Electron 下载文件，在 `release/` 创建带工具链的压缩包。Windows 需要系统自带的 `tar.exe`。Linux 构建需要 `unzip`、`tar` 和 `curl`（若 Electron ZIP 未缓存）。也可在 Windows 上用原生 Linux 工具链 tarball 交叉打包。
+打包命令会校验 Electron 下载文件，在 `release/` 创建带工具链的压缩包。Windows 需要系统自带的 `tar.exe`。Linux 构建需要 `unzip`、`tar` 和 `curl`（若 Electron ZIP 未缓存）。在 Linux 上制作 Windows 包还需要 `zip` 和 Windows x64 工具链。也可在 Windows 上用原生 Linux 工具链 tarball 交叉打包。
 
 ```powershell
 npm run package -- --platform win32 --toolchain C:/HDLTools

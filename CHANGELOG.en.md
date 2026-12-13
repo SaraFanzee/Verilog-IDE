@@ -2,6 +2,15 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## v1.2.0
+
+- Switch between Editor only, Side by side and Hide editor. The app starts in Editor only and switches to Side by side on synthesis. Waveforms span the workspace, and the split ratio is retained for the session.
+- See the current file and module in the source editor. Problems and Log have separate tabs. Click a diagnostic to jump to its line and column. Synthesis settings are grouped under General, Paths and parameters, and Yosys commands. Changes take effect on Save.
+- Browse signals by module instance. Only the top level is expanded initially, and search expands matching paths. The component list shows the total instance count.
+- Read the exact time at the waveform cursor and locate it in the overview. Adjust playback from 1 to 100 ns/s on a logarithmic scale. The memory editor separates Simulation and Initial values.
+- Schematic zoom now uses the fitted view as 100%. Short wires leave room for labels. Fixed arrival delays for buses with constant bits or buffers across module boundaries. Critical path highlights preserve pin signal colors.
+- Speed up wide bus splitting and joining, high-fanout routing and local layout refinement. Reduce checkpoint copying and idle time in the simulation worker, and speed up waveform generation and recomputation after stimulus edits.
+
 ## v1.1.0
 
 - Inspect RAM, ROM and register files at the simulation cursor in the new memory editor. Jump to addresses, search values, fill ranges, copy, paste, import and export data. Combine banks or display RISC-V register aliases.

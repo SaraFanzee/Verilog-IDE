@@ -66,7 +66,7 @@ Run `npm run build` and then `node_modules/.bin/electron test/electron-smoke.cjs
 
 Add a matching `## v<version>` section to `CHANGELOG.md` and `CHANGELOG.en.md` for each release. Packaging uses the version in `package.json` to include bilingual notes as `CHANGELOG.md` at the root of each archive. Run `npm run release:notes` to generate the bilingual `release/Verilog-IDE-<version>-更新日志.md` file for the GitHub Release body.
 
-Packaging verifies the Electron ZIP and writes the archives to `release/`. It uses the system `tar.exe` on Windows and `unzip`, `tar`, and `curl` on Linux when the Electron ZIP is unavailable locally.
+Packaging verifies the Electron ZIP and writes the archives to `release/`. It uses the system `tar.exe` on Windows and `unzip`, `tar`, and `curl` on Linux when the Electron ZIP is unavailable locally. Building the Windows archive on Linux also requires `zip` and the Windows x64 toolchain.
 
 ```powershell
 npm run package -- --platform win32 --toolchain C:/HDLTools

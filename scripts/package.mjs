@@ -100,6 +100,11 @@ if (windows) {
     if (error.code !== 'ENOENT') throw error;
   }
 }
-await run(tar, [windows ? '-acf' : '-czf', archive, '-C', release, basename(output)]);
+if (windows && process.platform !== 'win32') {
+  // GNU tar does not write ZIP archives, even with --auto-compress.
+  await run('zip', ['-qr', archive, basename(output)], { cwd: release });
+} else {
+  await run(tar, [windows ? '-acf' : '-czf', archive, '-C', release, basename(output)]);
+}
 console.log(await writeReleaseNotes(release, version, notes));
 console.log(archive);
