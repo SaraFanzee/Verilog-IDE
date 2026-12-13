@@ -168,6 +168,10 @@ app.whenReady().then(async () => {
     return;
   }
   await wait("document.querySelector('.monaco-editor') && document.getElementById('lint-status').textContent.includes('语法通过')", 'live lint');
+  assert.equal(await value('source-filename'), 'counter.sv');
+  assert.equal(await value('source-module'), 'counter');
+  assert(await evaluate("document.getElementById('lint-status').classList.contains('passed')"));
+  await evaluate("window.initialSourceTab = document.querySelector('#tabs [role=tab]'); void 0");
   await click('editor-side');
   await click('show-parts');
   assert(await evaluate(`(() => {
@@ -293,6 +297,24 @@ app.whenReady().then(async () => {
   await webContents.insertText('Q');
   const sampleRestored = "document.querySelector('.view-lines').textContent.includes('counter')";
   await wait("document.querySelector('.view-lines').textContent.trim() === 'Q'", 'editor select all');
+  await wait("document.getElementById('source-module').textContent === ''", 'clear breadcrumb after removing a module');
+  assert(await evaluate("window.initialSourceTab === document.querySelector('#tabs [role=tab]')"));
+  await click('new');
+  assert.equal(await evaluate("document.querySelectorAll('#tabs [role=tab]').length"), 2);
+  await evaluate("document.querySelector('.monaco-editor textarea').focus()");
+  await webContents.insertText('module first; endmodule\n// module ignored;\nmodule second; endmodule');
+  await wait("document.getElementById('source-module').textContent === 'second'", 'follow edited module');
+  await key('Home', ['control']);
+  await wait("document.getElementById('source-module').textContent === 'first'", 'follow source cursor');
+  await evaluate("window.initialSourceTab.click()");
+  assert.equal(await value('source-module'), '');
+  await evaluate("document.querySelectorAll('#tabs [role=tab]')[1].click()");
+  assert.equal(await value('source-module'), 'first');
+  await evaluate("document.querySelector('.monaco-editor textarea').focus()");
+  await key('a', ['control']); await key('Backspace');
+  await wait("!document.querySelector('#tabs [aria-selected=true]').hasAttribute('data-dirty')", 'clear unsaved mark when text matches saved content');
+  await evaluate("document.querySelector('#tabs [aria-selected=true] + .close-tab').click()");
+  assert.equal(await value('source-filename'), 'counter.sv');
   await language('en');
   assert.equal(await evaluate("document.querySelector('.view-lines').textContent.trim()"), 'Q');
   assert(await evaluate("document.getElementById('active-file').hasAttribute('data-dirty')"));
@@ -302,6 +324,8 @@ app.whenReady().then(async () => {
   await key('z', ['control']); await wait(sampleRestored, 'editor undo');
   await key('y', ['control']); await wait('!' + sampleRestored, 'editor redo');
   await key('z', ['control']); await wait(sampleRestored, 'restore source');
+  await key('Home', ['control']);
+  await wait("document.getElementById('source-module').textContent === 'counter'", 'restore module after undo');
   const checkLayout = async mode => {
     const layout = await evaluate(`(() => {
       const width = selector => document.querySelector(selector).clientWidth;
@@ -890,6 +914,7 @@ app.whenReady().then(async () => {
      endmodule`}]);
   await click('open');
   await wait("document.getElementById('tabs').textContent.includes('tri_test.v')", 'tri-state fixture');
+  assert.equal(await evaluate("document.querySelector('#tabs [aria-selected=true]').dataset.kind"), 'V');
   await click('settings');
   await evaluate("document.getElementById('top').value='tri_test'; document.getElementById('extra-commands').value='tribuf'; document.querySelector('#settings-form button[value=apply]').click()");
   await buildMode('rtl');

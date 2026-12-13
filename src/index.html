@@ -74,7 +74,14 @@
               <button id="settings" class="primary icon-button" data-i18n-aria-label="synthSettings" data-i18n-title="synthSettings" aria-haspopup="dialog"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
             </div>
           </div>
-          <div id="tabs" class="tabs" role="tablist"></div>
+          <div id="tabs" class="tabs" role="tablist" data-i18n-aria-label="sourceFiles"></div>
+          <div id="source-path" hidden>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 2h8l4 4v12H4zM12 2v5h4M9 10l-2 2 2 2m2-4 2 2-2 2"/></svg>
+            <span id="source-filename"></span>
+            <svg class="path-arrow" viewBox="0 0 20 20" aria-hidden="true"><path d="m8 5 5 5-5 5"/></svg>
+            <svg class="path-box" viewBox="0 0 20 20" aria-hidden="true"><path d="m10 2 7.5 4v8L10 18l-7.5-4V6zM2.5 6l7.5 4 7.5-4M10 10v8"/></svg>
+            <span id="source-module"></span>
+          </div>
           <div id="editor"></div>
           <div class="diagnostic">
             <button id="log-toggle" aria-expanded="false"><span data-i18n="diagnostics"></span> <span id="problem-count"></span></button>

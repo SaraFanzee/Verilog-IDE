@@ -13,6 +13,7 @@ import { defaultDelay } from './simulation';
 import { criticalPath } from './critical-path';
 import type { Duration } from './simulation';
 import { Waveform } from './wave';
+import { bindModulePath, createTab, fileKind } from './source-editor';
 import { bindWorkspace } from './workspace';
 
 declare global {
@@ -65,15 +66,31 @@ endmodule
 `;
 
 monaco.editor.defineTheme('workbench', {
-  base: 'vs-dark', inherit: true, rules: [], colors: {
-    'editor.background': '#10151e', 'editorLineNumber.foreground': '#728094',
-    'editor.lineHighlightBackground': '#202a37', 'editorCursor.foreground': '#54e0be',
+  base: 'vs-dark', inherit: true,
+  rules: [
+    { token: 'keyword', foreground: 'C4A2FF' },
+    ...['input', 'output', 'inout', 'wire', 'logic', 'reg', 'bit', 'int', 'integer', 'signed', 'unsigned', 'tri']
+      .map(name => ({ token: 'keyword.' + name, foreground: '89BCFF' })),
+    { token: 'number', foreground: 'F7BD83' },
+    { token: 'identifier', foreground: 'E6EDF6' },
+    { token: 'comment', foreground: '85AA9F' },
+    { token: 'string', foreground: 'E9C28F' },
+  ],
+  colors: {
+    'editor.background': '#10151e', 'editor.foreground': '#e6edf6',
+    'editorLineNumber.foreground': '#7f91a8', 'editorLineNumber.activeForeground': '#e6edf6',
+    'editor.lineHighlightBackground': '#1c293a', 'editor.lineHighlightBorder': '#00000000',
+    'editorCursor.foreground': '#54e0be', 'editor.selectionBackground': '#284865',
+    'editorBracketMatch.background': '#283b5166', 'editorBracketMatch.border': '#57708a',
   },
 });
 const editor = monaco.editor.create(el('editor'), {
-  theme: 'workbench', automaticLayout: true, fontSize: 13, minimap: { enabled: false },
-  fontFamily: 'Consolas, Liberation Mono, monospace', padding: { top: 11 }, scrollBeyondLastLine: false,
+  model: null, theme: 'workbench', automaticLayout: true, fontSize: 13, lineHeight: 22,
+  minimap: { enabled: false }, lineNumbersMinChars: 3, renderLineHighlight: 'all',
+  matchBrackets: 'near', guides: { indentation: false },
+  fontFamily: 'Consolas, Liberation Mono, monospace', padding: { top: 9 }, scrollBeyondLastLine: false,
 });
+bindModulePath(editor, el('source-module'));
 // Monaco already contributes Cut, Copy and Paste to its editor context menu.
 for (const [command, label, order] of [
   ['undo', 'undo', -2], ['redo', 'redo', -1], ['deleteRight', 'delete', 5], ['editor.action.selectAll', 'selectAll', 6],
@@ -83,7 +100,14 @@ for (const [command, label, order] of [
     run: target => { target.focus(); target.trigger('contextMenu', command, null); },
   });
 }
-interface FileTab { source: Source; model: monaco.editor.ITextModel; saved: string; view?: monaco.editor.ICodeEditorViewState | null }
+interface FileTab {
+  source: Source;
+  model: monaco.editor.ITextModel;
+  saved: string;
+  dirty: boolean;
+  tab: ReturnType<typeof createTab>;
+  view?: monaco.editor.ICodeEditorViewState | null;
+}
 const files = new Map<string, FileTab>();
 let active: string;
 let revision = 0;
@@ -223,9 +247,23 @@ function addFile(source: Source) {
   if (existing) return existing.source.id;
   const language = 'verilog';
   const model = monaco.editor.createModel(source.text, language, monaco.Uri.from({ scheme: 'hdl', path: '/' + source.id + '/' + source.name }));
-  const tab = { source, model, saved: source.text };
-  files.set(source.id, tab);
-  model.onDidChangeContent(() => { renderTabs(); inputsChanged(); });
+  // Monaco treats module/endmodule as brackets. Keep their keyword colors in each file.
+  model.updateOptions({ bracketColorizationOptions: { enabled: false, independentColorPoolPerBracketType: false } });
+  const file: FileTab = {
+    source, model, saved: model.getValue(), dirty: false,
+    tab: createTab(source, () => switchTab(source.id), () => closeTab(file)),
+  };
+  files.set(source.id, file);
+  el('tabs').append(file.tab.group);
+  model.onDidChangeContent(() => {
+    const dirty = model.getValueLength() !== file.saved.length || model.getValue() !== file.saved;
+    if (dirty !== file.dirty) {
+      file.dirty = dirty;
+      file.tab.update(source.id === active, dirty);
+      if (source.id === active) el('active-file').toggleAttribute('data-dirty', dirty);
+    }
+    inputsChanged();
+  });
   return source.id;
 }
 function switchTab(id: string) {
@@ -237,55 +275,37 @@ function switchTab(id: string) {
   editor.setModel(next.model);
   if (next.view) editor.restoreViewState(next.view);
   renderTabs();
+  next.tab.group.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 function renderTabs() {
+  for (const file of files.values()) file.tab.update(file.source.id === active, file.dirty);
   const current = files.get(active);
-  el('active-file').hidden = !current;
-  el('source-language').hidden = !current;
-  if (current) {
-    const { name, path } = current.source;
-    const kind = /\.(svh?|vh?)$/i.exec(name)?.[1].toUpperCase() ?? 'HDL';
-    el('file-kind').textContent = kind;
-    el('file-name').textContent = name;
-    el('active-file').title = path ?? name;
-    el('source-language').textContent = kind === 'HDL' ? kind : kind.startsWith('S') ? 'SystemVerilog' : 'Verilog';
-  }
-  el('tabs').replaceChildren(...[...files.values()].map(file => {
-    const group = document.createElement('div');
-    group.className = 'file-tab';
-    const tab = document.createElement('button');
-    tab.type = 'button';
-    tab.setAttribute('role', 'tab');
-    tab.setAttribute('aria-selected', String(file.source.id === active));
-    tab.textContent = file.source.name;
-    const dirty = file.saved !== file.model.getValue();
-    tab.toggleAttribute('data-dirty', dirty);
-    if (file === current) el('active-file').toggleAttribute('data-dirty', dirty);
-    if (dirty) tab.setAttribute('aria-label', t('dirtyFile', { name: file.source.name }));
-    tab.title = file.source.path ?? file.source.name;
-    tab.onclick = () => switchTab(file.source.id);
-    const close = document.createElement('button');
-    close.type = 'button';
-    close.className = 'close-tab close-icon';
-    close.setAttribute('aria-label', t('closeFile', { name: file.source.name }));
-    close.onclick = () => closeTab(file);
-    group.append(tab, close);
-    return group;
-  }));
+  el('active-file').hidden = el('source-language').hidden = el('source-path').hidden = !current;
+  if (!current) return;
+  const { name, path } = current.source;
+  const kind = fileKind(name);
+  el('file-kind').textContent = kind;
+  el('source-filename').textContent = el('file-name').textContent = name;
+  el('source-filename').title = el('active-file').title = path ?? name;
+  el('active-file').toggleAttribute('data-dirty', current.dirty);
+  el('source-language').textContent = kind === 'HDL' ? kind : kind.startsWith('S') ? 'SystemVerilog' : 'Verilog';
+}
+function disposeFile(file: FileTab) {
+  files.delete(file.source.id);
+  file.tab.group.remove();
+  file.model.dispose();
 }
 function closeTab(file: FileTab) {
-  if (file.saved !== file.model.getValue() && !window.confirm(t('discardFile', { name: file.source.name }))) return;
+  if (file.dirty && !window.confirm(t('discardFile', { name: file.source.name }))) return;
   const id = file.source.id;
   const before = [...files.keys()];
-  files.delete(id);
+  disposeFile(file);
   if (active === id) {
     const index = before.indexOf(id);
     const next = before[index + 1] ?? before[index - 1];
     if (next) switchTab(next);
-    else { active = ''; editor.setModel(null); }
+    else { active = ''; editor.setModel(null); renderTabs(); }
   }
-  file.model.dispose();
-  renderTabs();
   inputsChanged();
 }
 function renderSynthesisStatus() {
@@ -323,10 +343,11 @@ async function save(as = false) {
   const text = file.model.getValue();
   try {
     const path = await window.desktop.save({ ...file.source, text }, as);
-    if (!path) return;
+    if (!path || file.model.isDisposed()) return;
     file.source.path = path;
     file.source.name = path.split(/[\\/]/).at(-1)!;
     file.saved = text;
+    file.dirty = file.model.getValue() !== text;
     renderTabs();
     inputsChanged();
     status(message('savedFile', { name: file.source.name }));
@@ -336,7 +357,11 @@ async function save(as = false) {
 let lintContent: Message | string = '';
 function lintStatus(content: Message | string) {
   lintContent = content;
-  el('lint-status').textContent = translate(content);
+  const indicator = el('lint-status');
+  const key = typeof content === 'string' ? '' : content.key;
+  indicator.textContent = indicator.title = translate(content);
+  indicator.classList.toggle('passed', key === 'lintPassed');
+  indicator.classList.toggle('error', key === 'lintErrors' || key === 'lintFailed');
 }
 function queueLint() {
   clearTimeout(lintTimer);
@@ -368,7 +393,6 @@ async function lint() {
     const errors = result.diagnostics.filter(item => item.severity === 'error').length;
     lintStatus(errors ? message('lintErrors', { count: errors }) : !result.ok ? message('lintFailed')
       : result.diagnostics.length ? message('lintDiagnostics', { count: result.diagnostics.length }) : message('lintPassed'));
-    el('lint-status').classList.toggle('error', !result.ok);
     if (logMode === 'lint') renderLog(result);
   } catch (error) {
     if (started === revision) { lintStatus(message('lintFailed')); status(errorMessage(error), true); }
@@ -1068,13 +1092,14 @@ function showPalette() {
   dialog('color-dialog').showModal();
 }
 
+function discardUnchangedDemo() {
+  const demo = files.get('demo');
+  if (demo && !demo.dirty) disposeFile(demo);
+}
+
 bindWorker();
 on('new', 'click', () => {
-  const demo = files.get('demo');
-  if (demo && demo.model.getValue() === demo.saved) {
-    files.delete('demo');
-    demo.model.dispose();
-  }
+  discardUnchangedDemo();
   let index = files.size;
   while ([...files.values()].some(file => file.source.name === `design${index}.sv`)) index++;
   switchTab(addFile({ id: crypto.randomUUID(), name: `design${index}.sv`, text: '' }));
@@ -1082,12 +1107,9 @@ on('new', 'click', () => {
 });
 function openSources(sources: Source[]) {
   if (!sources.length) return;
-  const demo = files.get('demo');
-  if (demo && demo.model.getValue() === demo.saved) {
-    files.delete('demo');
-    demo.model.dispose();
-  }
-  for (const source of sources) switchTab(addFile(source));
+  discardUnchangedDemo();
+  const ids = sources.map(addFile);
+  switchTab(ids[ids.length - 1]);
   inputsChanged();
 }
 on('open', 'click', () => {

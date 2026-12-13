@@ -1,3 +1,4 @@
+import { moduleRanges, fileKind } from '../src/source-editor';
 import { checkStorage, type Memory } from '../src/memory';
 import { parseWords, importWords, exportWords } from '../src/memory-file';
 import assert from 'node:assert/strict';
@@ -30,6 +31,20 @@ async function test(name: string, fn: () => unknown | Promise<unknown>) {
   await fn();
   console.log('OK', name);
 }
+
+await test('source breadcrumbs skip comments, strings and definitions and keep unsaved modules', () => {
+  const text = [
+    '// module skip; endmodule', '/* module skip2; */', '`define SAMPLE module other;',
+    'module /* header */ automatic counter$1;', 'initial $display("endmodule module hidden;");',
+    'endmodule', 'module \\cpu.core ; endmodule module pending(',
+  ].join('\n');
+  const ranges = moduleRanges(text);
+  assert.deepEqual(ranges.map(range => range.name), ['counter$1', '\\cpu.core', 'pending']);
+  assert.equal(text.slice(ranges[0].start, ranges[0].nameOffset), 'module /* header */ automatic ');
+  assert.equal(text.slice(ranges[1].start, ranges[1].end), 'module \\cpu.core ; endmodule');
+  assert.equal(ranges[2].end, text.length);
+  assert.deepEqual(['mod.sv', 'code.V', 'defs.svh', 'defs.vh', 'other'].map(fileKind), ['SV', 'V', 'SVH', 'VH', 'HDL']);
+});
 
 await test('memory files resolve beside each source, including identical names in separate directories', async () => {
   const root = await mkdtemp(join(tmpdir(), 'memory files '));
