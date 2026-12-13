@@ -797,6 +797,8 @@ app.whenReady().then(async () => {
   await click('rewind');
   assert(await evaluate("document.querySelector('.schematic-node.mux') && document.querySelector('.schematic-node.input').tagName === 'path' && document.querySelector('.schematic-node.output').tagName === 'path'").then(Boolean));
   assert(await evaluate("[...document.querySelectorAll('.wire-label')].some(label => label.textContent.includes('next_count'))"));
+  assert(await evaluate("document.querySelector('#schematic svg').lastElementChild.matches('.net-labels')"),
+    'wire labels paint above components and pin stubs');
   const wireLabelKinds = await evaluate(`[...document.querySelectorAll('.net-labels .wire-label')].map(label => {
     const route = document.querySelector('.net-route[data-net="' + CSS.escape(label.dataset.net) + '"] .schematic-wire');
     const x = Number(label.getAttribute('x'));

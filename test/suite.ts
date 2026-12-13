@@ -13,7 +13,7 @@ import { makeCell } from '../src/cells';
 import type { Scope, Vector } from '../src/design';
 import { diagramConnections } from '../src/schematic-nets';
 import { routeChannels, routeNets, routePaths } from '../src/routing';
-import { optimizeLayout, refineLayout } from '../src/optimize-layout';
+import { optimizeLayout, refineLayout, spaceWireLabels } from '../src/optimize-layout';
 import type { Route, Terminal } from '../src/routing';
 import { defaultDelay } from '../src/simulation';
 import { criticalPath } from '../src/critical-path';
@@ -532,6 +532,30 @@ await test('crossing nets can swap adjacent components while leaving unrelated w
   assert.equal(routePaths(result.routes[0])[0].length, 2);
   assert.equal(routePaths(result.routes[1])[0].length, 2);
   assert.equal(result.routes[2], routes[2]);
+});
+
+await test('short labeled wires share clearance without moving pins off their components', () => {
+  const boxes = [{x:4,y:4,width:5,height:8}, {x:13,y:4,width:6,height:8}];
+  const joint = {x:11,y:10};
+  const routes: Route[] = [
+    {segments:[[{x:9,y:6},{x:13,y:6}]],joints:[]},
+    {segments:[[{x:9,y:8},{x:13,y:8}]],joints:[]},
+    {segments:[[{x:9,y:10},{x:13,y:10}], [joint,{x:11,y:15}]],joints:[joint]},
+  ];
+  const layout = {boxes,routes,width:24,height:19};
+  assert.equal(spaceWireLabels(layout,[0,4,0]),layout);
+  const expanded = spaceWireLabels(layout,[12,9,0]);
+  assert.equal(expanded.width,layout.width+8);
+  assert.equal(expanded.boxes[1].x,21);
+  assert.equal(expanded.boxes[1].width,6);
+  assert.equal(expanded.routes[0].segments[0][1].x,21);
+  assert.deepEqual(expanded.routes[2].joints[0],expanded.routes[2].segments[1][0]);
+  assert.equal(spaceWireLabels(expanded,[12,9,0]),expanded);
+  const vertical = spaceWireLabels({boxes:[],width:10,height:12,routes:[
+    {segments:[[{x:5,y:8},{x:5,y:4}]],joints:[]},
+  ]},[10]);
+  assert.equal(vertical.height,18);
+  assert.equal(vertical.routes[0].segments[0][0].y,14);
 });
 
 await test('compacted tracks are rechecked until a chain of blocked shortcuts is straight', () => {

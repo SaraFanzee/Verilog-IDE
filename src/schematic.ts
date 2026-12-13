@@ -27,13 +27,16 @@ function svg<K extends keyof SVGElementTagNameMap>(tag: K, attributes: Record<st
   for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, String(value));
   return element;
 }
+function wireLabelText(net: WireNet) {
+  const input = net.aliases.find(alias => alias.signal.direction === 'input');
+  return input?.label ?? net.aliases.map(alias => alias.label).join(', ');
+}
 function wireLabel(net: WireNet, a: Point, b: Point) {
   const x = (a.x + b.x) / 2;
   const y = (a.y + b.y) / 2;
   const label = svg('text', { class: 'wire-label', 'data-net': net.signal.id, x, y, 'text-anchor': 'middle', 'dominant-baseline': 'central' });
   if (a.x === b.x) label.setAttribute('transform', `rotate(90 ${x} ${y})`);
-  const inputAlias = net.aliases.find(alias => alias.signal.direction === 'input');
-  label.textContent = inputAlias?.label ?? net.aliases.map(alias => alias.label).join(', ');
+  label.textContent = wireLabelText(net);
   return label;
 }
 const short = (name: string, length: number) => name.length > length ? name.slice(0, length - 1) + '…' : name;
@@ -136,7 +139,10 @@ function layoutNodes(parts: Part[], nets: WireNet[], portWidths: Map<string, num
       edges.push({ id: 'e' + edges.length, sources: [`n${source.part}p${source.port}`], targets: [`n${target.part}p${target.port}`] });
     }
   }
-  return { nodes, elkNodes, edges, ends };
+  measure.font = '11px ' + getComputedStyle(document.documentElement).getPropertyValue('--mono').trim();
+  const labelLengths = nets.map(net => net.aliases.length && net.endpoints.length > 1
+    ? Math.ceil((measure.measureText(wireLabelText(net)).width + 12) / grid) : 0);
+  return { nodes, elkNodes, edges, ends, labelLengths };
 }
 
 export class Schematic {
@@ -241,7 +247,7 @@ export class Schematic {
     }
     const signalById = new Map(signals.map(signal => [signal.id, signal]));
     const { nets, parts } = diagramConnections(scope, signals);
-    const { nodes, elkNodes, edges, ends } = layoutNodes(parts, nets, this.portWidths);
+    const { nodes, elkNodes, edges, ends, labelLengths } = layoutNodes(parts, nets, this.portWidths);
     const layout = new Worker('./layout-worker.js');
     this.layout = layout;
     const done = () => { layout.terminate(); this.layout = undefined; };
@@ -280,8 +286,9 @@ export class Schematic {
       });
       this.overlay = svg('g', { class: 'critical-wires', 'aria-hidden': 'true' });
       drawing.append(this.overlay);
-      drawing.append(labels);
-      nodes.forEach((node, index) => this.drawPart(drawing, { ...node, box: data.boxes[index] }, signalById, nets));
+      const pinLabels = svg('g', { class: 'pin-labels' });
+      nodes.forEach((node, index) => this.drawPart(drawing, pinLabels, { ...node, box: data.boxes[index] }, signalById, nets));
+      drawing.append(pinLabels, labels);
       this.drawing = drawing;
       this.host.replaceChildren(drawing);
       const newPort = oldPosition ? nodes.findIndex(n => n.part.id === resizedPort) : -1;
@@ -293,7 +300,7 @@ export class Schematic {
       this.update(this.lastValues, this.palette, this.radixFor, this.highlights);
       this.setCriticalPath(this.critical);
     };
-    layout.postMessage({ boxes: nodes.map(node => node.box), kinds: nodes.map(node => node.kind), nodes: elkNodes, edges, groups: ends } satisfies LayoutRequest);
+    layout.postMessage({ boxes: nodes.map(node => node.box), kinds: nodes.map(node => node.kind), nodes: elkNodes, edges, groups: ends, labelLengths } satisfies LayoutRequest);
   }
 
   private displayPartName(part: Part) {
@@ -345,7 +352,7 @@ export class Schematic {
     drawing.append(group);
   }
 
-  private drawPart(drawing: SVGSVGElement, node: LayoutNode, signals: Map<string, Signal>, nets: WireNet[]) {
+  private drawPart(drawing: SVGSVGElement, pinLabels: SVGGElement, node: LayoutNode, signals: Map<string, Signal>, nets: WireNet[]) {
     const { box, kind, part, ports } = node;
     const width = px(box.width);
     const height = px(box.height);
@@ -472,7 +479,8 @@ export class Schematic {
           'schematic-label', right ? 'end' : 'start');
       }
       if (bar === undefined && available?.endpoints.length === 1 && available.aliases.length && !signal && (edge !== x || edgeY !== y)) {
-        group.append(wireLabel(available, { x, y }, { x: edge, y: edgeY }));
+        pinLabels.append(wireLabel(available, { x: px(box.x) + x, y: px(box.y) + y },
+          { x: px(box.x) + edge, y: px(box.y) + edgeY }));
       }
     }
     if (bar !== undefined) {

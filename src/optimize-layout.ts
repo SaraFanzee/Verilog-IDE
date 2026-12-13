@@ -267,6 +267,68 @@ function optimizeRound(layout: Layout) {
   return { layout: { boxes: layout.boxes.map(b => ({ ...b, ...move(b) })), routes, width: x.size, height: y.size }, stable: false };
 }
 
+// Insert space only between grid columns (or rows) that no component spans.
+// Moving all tracks at a cut together preserves pins, crossings and junctions.
+export function spaceWireLabels(layout: Layout, lengths: number[]): Layout {
+  function axisPlan(axis: 'x' | 'y', size: 'width' | 'height') {
+    const cuts = new Int32Array(layout[size] + 1);
+    for (const box of layout.boxes) {
+      cuts[box[axis]]++;
+      cuts[box[axis] + box[size]]--;
+    }
+    // For each coordinate, remember the latest safe cut before it.
+    let occupied = 0, last = 0;
+    for (let i = 0; i < cuts.length; i++) {
+      occupied += cuts[i];
+      cuts[i] = last;
+      if (!occupied) last = i + 1;
+    }
+    const needs = new Map<number, { start: number; extra: number }[]>();
+    function offsets() {
+      const offset = new Int32Array(cuts.length);
+      for (let i = 1; i < offset.length; i++) {
+        offset[i] = offset[i - 1];
+        // Parallel labels sharing a gap need only the largest shortfall.
+        for (const { start, extra } of needs.get(i) ?? []) offset[i] = Math.max(offset[i], offset[start] + extra);
+      }
+      return offset;
+    }
+    return { cuts, needs, offsets };
+  }
+  const x = axisPlan('x', 'width'), y = axisPlan('y', 'height');
+  layout.routes.forEach((route, index) => {
+    const required = lengths[index];
+    if (!required) return;
+    let best: { axis: typeof x; cut: number; start: number; extra: number } | undefined;
+    for (const path of routePaths(route)) for (let i = 1; i < path.length; i++) {
+      const a = path[i - 1], b = path[i];
+      const extra = required - distance(a, b);
+      if (extra <= 0) return;
+      const key = a.x === b.x ? 'y' : 'x';
+      const axis = key === 'x' ? x : y;
+      const start = Math.min(a[key], b[key]);
+      const cut = axis.cuts[Math.max(a[key], b[key])];
+      if (cut > start && (!best || extra < best.extra)) best = { axis, cut, start, extra };
+    }
+    if (best) {
+      const { axis, cut, start, extra } = best;
+      if (!axis.needs.has(cut)) axis.needs.set(cut, []);
+      axis.needs.get(cut)!.push({ start, extra });
+    }
+  });
+  if (!x.needs.size && !y.needs.size) return layout;
+  const dx = x.offsets(), dy = y.offsets();
+  const move = (p: Point) => ({ x: p.x + dx[p.x], y: p.y + dy[p.y] });
+  return {
+    width: layout.width + dx[layout.width], height: layout.height + dy[layout.height],
+    boxes: layout.boxes.map(box => ({ ...box, ...move(box) })),
+    routes: layout.routes.map(route => ({
+      joints: route.joints.map(move),
+      segments: route.segments.map(([a,b]): Segment => [move(a), move(b)]),
+    })),
+  };
+}
+
 export function optimizeLayout(initial: Layout): Layout {
   // Shortcuts strictly reduce grid length or segment count. Compaction only
   // contracts gaps. Rebuild the obstacle index on each new set of coordinates.
