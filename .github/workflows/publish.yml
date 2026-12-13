@@ -1,0 +1,70 @@
+name: Publish Verilog IDE v1.1.0
+on:
+  push:
+    branches: [publish-v1.1.0]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: deb1569e1db8f65cfc2d9839812ae6717e06cb63
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build the tagged application and reuse verified v1.0.3 runtimes
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run typecheck
+          npm run build
+          npm run release:notes
+          mkdir output
+          cp release/*更新日志.md output/Verilog-IDE-1.1.0-release-notes.md
+          for file in linux-x64.tar.gz win32-x64.zip; do
+            curl -fsSL --retry 3 "https://github.com/SaraFanzee/Verilog-IDE/releases/download/v1.0.3/Verilog-IDE-1.0.3-$file" -o "$file"
+          done
+          echo "da5a1a918a188c1b0dd28d8841baa8b3a805f3b7984c036d7080aa12a490b17e  linux-x64.tar.gz" | sha256sum -c
+          echo "52fe662048534b4bea135ecef3edb8306ee7e330841d83cdfe18bd42afeb4775  win32-x64.zip" | sha256sum -c
+          tar -xzf linux-x64.tar.gz
+          unzip -q win32-x64.zip
+          for p in linux win32; do
+            d="Verilog-IDE-1.1.0-$p-x64"
+            mv "Verilog-IDE-1.0.3-$p-x64" "$d"
+            mv "$d/resources/app" "previous-$p"
+            mkdir "$d/resources/app"
+            cp -r dist package.json "$d/resources/app/"
+            cp README*.md CHANGELOG.en.md LICENSE "$d/"
+            cp output/*notes.md "$d/CHANGELOG.md"
+          done
+          d=Verilog-IDE-1.1.0-linux-x64
+          ln -s ../bin/yosys-abc "$d/resources/toolchain/lib/yosys-abc"
+          export VERILOG_IDE_TOOLCHAIN="$PWD/$d/resources/toolchain"
+          npm test
+          tar -czf "output/$d.tar.gz" "$d"
+          zip -qr output/Verilog-IDE-1.1.0-win32-x64.zip Verilog-IDE-1.1.0-win32-x64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: output/*
+          compression-level: 0
+          retention-days: 1
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v1.1.0 -R SaraFanzee/Verilog-IDE --verify-tag --title "Verilog IDE v1.1.0" --notes-file Verilog-IDE-1.1.0-release-notes.md --latest Verilog-IDE-1.1.0-{win32-x64.zip,linux-x64.tar.gz,release-notes.md}
