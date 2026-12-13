@@ -140,6 +140,18 @@ let end = 2000;
 let viewSpan = end;
 const nsAt = (tick: number) => tick * stepPs / 1000;
 const simTiming = () => ({ period, end });
+const speed = input('speed');
+const playbackProgress = el<HTMLProgressElement>('playback-progress');
+function readPlaybackRate() {
+  // Each half of the track spans one decade: 1 → 10 → 100 ns/s.
+  const rate = Number((10 ** (speed.valueAsNumber / 50)).toFixed(2));
+  const label = rate + ' ns/s';
+  el('speed-label').textContent = label;
+  speed.setAttribute('aria-valuetext', label);
+  return rate;
+}
+let playbackRate = readPlaybackRate();
+speed.oninput = () => { playbackRate = readPlaybackRate(); };
 let playing = false;
 let playTimer: ReturnType<typeof setInterval> | undefined;
 let buildRevision = -1;
@@ -312,6 +324,14 @@ function renderSynthesisStatus() {
 }
 
 function renderPlaybackStatus() {
+  const unavailable = !design || !!simulationError;
+  button('play').disabled = button('rewind').disabled = unavailable;
+  button('step').disabled = button('cycle').disabled = unavailable || playing;
+  button('play').classList.toggle('playing', playing);
+  const label = el('play-label');
+  const action = t(playing ? 'pause' : 'run');
+  if (label.textContent !== action) label.textContent = action;
+
   const group = el('simulation-state');
   group.hidden = !design;
   if (!design) return;
@@ -815,14 +835,16 @@ function draw() {
   const values = frame?.values ?? [];
   schematic.update(values, palette, radixFor, chipType);
   waveform.update({ signals: watchedSignals(), start: viewStart, end: viewEnd(), cursor: displayCursor, stepPs, frame, palette, radixFor });
-  el('simulation-time').textContent = el('time-readout').textContent = `${nsAt(displayCursor)} / ${nsAt(end)} ns`;
+  const now = String(nsAt(displayCursor));
+  const total = ` / ${nsAt(end)} ns`;
+  el('current-time').textContent = now;
+  el('total-time').textContent = total;
+  el('simulation-time').textContent = now + total;
+  playbackProgress.value = displayCursor / end;
   renderPlaybackStatus();
   el('preview').textContent = !design ? '' : simulationError ? t('simUnavailable') : (frame?.computed ?? -1) < viewEnd()
     ? t('computing', { time: Math.max(0, nsAt(frame?.computed ?? 0)) })
     : t('computed', { time: nsAt(Math.min(end, frame!.computed)) });
-  for (const name of ['step', 'cycle', 'play', 'rewind']) button(name).disabled = !design || !!simulationError;
-  button('step').disabled ||= playing;
-  button('cycle').disabled ||= playing;
 }
 
 function updateNavigation() {
@@ -894,27 +916,19 @@ function seek(time: number) {
 function stop() {
   playing = false;
   clearInterval(playTimer);
-  button('play').classList.remove('playing');
-  el('play-label').textContent = t('run');
   renderPlaybackStatus();
-  button('step').disabled = !design || !!simulationError;
-  button('cycle').disabled = !design || !!simulationError;
 }
 function toggleRun() {
   if (playing) { stop(); return; }
   if (!design || simulationError) return;
   if (cursor >= end) seek(0);
   playing = true;
-  button('play').classList.add('playing');
-  el('play-label').textContent = t('pause');
   renderPlaybackStatus();
-  button('step').disabled = true;
-  button('cycle').disabled = true;
   let last = performance.now();
   let accruedPs = 0;
   playTimer = setInterval(() => {
     const now = performance.now();
-    accruedPs += (now - last) * input('speed').valueAsNumber;
+    accruedPs += (now - last) * playbackRate;
     last = now;
     if (frame?.cursor !== cursor || frame.computed < cursor) return;
     if (cursor >= end) { stop(); return; }
@@ -1159,7 +1173,6 @@ on('critical-path', 'click', () => {
 on('wave-in', 'click', () => zoomWave(.5));
 on('wave-out', 'click', () => zoomWave(2));
 on('wave-fit', 'click', () => setView(0, end));
-on('speed', 'input', () => { el('speed-label').textContent = input('speed').value + ' ns/s'; });
 bindWaveRange();
 on('follow', 'click', () => {
   const toggle = button('follow');
@@ -1255,7 +1268,6 @@ function renderLanguage() {
   status(statusContent, el('notice').dataset.tone === 'error');
   lintStatus(lintContent);
   renderSynthesisStatus();
-  el('play-label').textContent = t(playing ? 'pause' : 'run');
   el('signal-menu').hidden = true;
   renderTabs();
   renderInspector();

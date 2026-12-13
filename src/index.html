@@ -44,21 +44,27 @@
   <main>
     <section id="workspace" class="workspace" data-editor="full">
       <section class="transport" data-i18n-aria-label="simulationControls">
-        <form id="timing">
-          <label><span data-i18n="timeStep"></span><input id="step-size" type="number" min="1" max="1000000" value="50" required><span>ps</span></label>
-          <label><span data-i18n="clockPeriod"></span><input id="period" type="number" min="0.002" step="0.001" max="10000000" value="1" required><span>ns</span></label>
-          <label><span data-i18n="endTime"></span><input id="end" type="number" min="0.001" step="0.001" max="1000000000" value="100" required><span>ns</span></label>
-        </form>
         <div class="playback">
-          <div class="transport-buttons">
-            <button id="rewind" class="icon-button" data-i18n-title="rewindHint" data-i18n-aria-label="rewind"><svg class="button-icon filled-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="10"/></svg></button>
-            <button id="step" class="icon-button" data-i18n-title="stepHint" data-i18n-aria-label="step"><svg class="button-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4l5 4-5 4 M12 4v8"/></svg></button>
-            <button id="cycle" class="icon-button" data-i18n-title="cycleHint" data-i18n-aria-label="cycle"><svg class="button-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4l5 4-5 4 M10 4v8 M14 4v8"/></svg></button>
-            <button id="play" class="run"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="play-icon" d="M3 1.5 14 8 3 14.5Z"/><g class="pause-icon"><rect x="3" y="2" width="3.5" height="12"/><rect x="9.5" y="2" width="3.5" height="12"/></g></svg><span id="play-label" data-i18n="run"></span></button>
+          <button id="rewind" data-i18n-title="rewindHint" data-i18n-aria-label="rewind"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></svg></button>
+          <button id="step" data-i18n-title="stepHint" data-i18n-aria-label="step"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M11 5l10 7-10 7z"/></svg></button>
+          <button id="cycle" data-i18n-title="cycleHint" data-i18n-aria-label="cycle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5l10 7-10 7zM19 5v14"/></svg></button>
+          <button id="play"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="play-icon" d="M5 3l15 9-15 9z"/><g class="pause-icon"><rect x="5" y="4" width="4" height="16" rx="1"/><rect x="15" y="4" width="4" height="16" rx="1"/></g></svg><span id="play-label"></span></button>
+          <output id="time-readout" data-i18n-aria-label="timeReadout"><strong id="current-time"></strong><span id="total-time"></span></output>
+          <button id="timing-toggle" popovertarget="playback-settings" data-i18n-title="playbackSettings" data-i18n-aria-label="playbackSettings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h4m4 0h10M3 12h10m4 0h4M3 18h6m4 0h8"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="11" cy="18" r="2"/></svg></button>
+          <div id="playback-settings" popover role="group" data-i18n-aria-label="playbackSettings">
+            <form id="timing">
+              <label><span data-i18n="stepSize"></span><span><input id="step-size" type="number" min="1" max="1000000" value="50" required>ps</span></label>
+              <label><span data-i18n="clockPeriod"></span><span><input id="period" type="number" min="0.002" step="0.001" max="10000000" value="1" required>ns</span></label>
+              <label><span data-i18n="endTime"></span><span><input id="end" type="number" min="0.001" step="0.001" max="1000000000" value="100" required>ns</span></label>
+            </form>
+            <div class="speed">
+              <label for="speed" data-i18n="speed"></label>
+              <input type="range" id="speed" min="0" max="100" step="0.5" value="50">
+              <output id="speed-label" for="speed"></output>
+            </div>
           </div>
-          <label class="speed"><span data-i18n="speed"></span><input type="range" id="speed" min="1" max="100" value="10"><output id="speed-label">10 ns/s</output></label>
-          <output id="time-readout" data-i18n-aria-label="timeReadout">0 / 100 ns</output>
         </div>
+        <progress id="playback-progress" aria-hidden="true" value="0"></progress>
       </section>
       <div class="work-row">
         <section class="editor-panel panel" data-i18n-aria-label="editorA11y">

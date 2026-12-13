@@ -426,7 +426,7 @@ app.whenReady().then(async () => {
   assert(await evaluate("document.querySelector('.bus-wire + .wire-hit title').textContent.includes('4 bit')"));
   assert.match(await evaluate("document.querySelector('.bus-wire + .wire-hit title').textContent"), /\n到达延迟 · \d+(?:\.\d+)? (ps|ns)$/);
   assert.equal(await value('show-signals'), '声明信号');
-  assert.deepEqual(await evaluate("['step', 'cycle'].map(id => document.querySelector('#' + id + ' path').getAttribute('d').match(/v8/g).length)"), [1, 2]);
+  assert(await evaluate("document.querySelector('#step path').getAttribute('d') !== document.querySelector('#cycle path').getAttribute('d')"), 'distinct step and cycle icons');
   assert(await evaluate(`[...document.querySelectorAll('#signals .signal-row')].every(row => {
     const columns = ['.watch-mark', '.signal-name', '.tag', '.signal-value', '.radix-chip']
       .map(selector => row.querySelector(selector)?.getBoundingClientRect()).filter(Boolean);
@@ -486,7 +486,32 @@ app.whenReady().then(async () => {
   })()`;
   assert(await evaluate(headersFit), 'editor buttons and centered module name at normal width');
   assert(await evaluate(sameRow));
-  assert(await evaluate("document.getElementById('timing').getBoundingClientRect().bottom >= document.getElementById('play').getBoundingClientRect().top"));
+  const playbackSettings = "document.querySelector('#playback-settings:popover-open')";
+  assert.equal(await evaluate('!!' + playbackSettings), false);
+  await pressAt('#timing-toggle');
+  await wait(playbackSettings, 'open timing and speed');
+  assert(await evaluate(`(() => {
+    const panel = document.getElementById('playback-settings').getBoundingClientRect();
+    const bar = document.querySelector('.playback').getBoundingClientRect();
+    return Math.abs(panel.left - bar.left) < 1 && Math.abs(panel.right - bar.right) < 1 &&
+      panel.top >= bar.bottom && panel.bottom < innerHeight;
+  })()`), 'timing panel aligns under playback controls');
+  const setSpeed = position => evaluate(`(() => {
+    const slider = document.getElementById('speed');
+    slider.valueAsNumber = ${position};
+    slider.dispatchEvent(new Event('input', { bubbles: true }));
+    return slider.getAttribute('aria-valuetext');
+  })()`);
+  assert.equal(await value('speed-label'), '10 ns/s');
+  for (const [position, rate] of [[0, 1], [25, 3.16], [50, 10], [75, 31.62], [100, 100]]) {
+    assert.equal(await setSpeed(position), rate + ' ns/s');
+    assert.equal(await value('speed-label'), rate + ' ns/s');
+  }
+  await pressAt('#speed');
+  await wait("document.getElementById('speed-label').textContent === '10 ns/s'", 'pointer at logarithmic midpoint');
+  await key('Escape');
+  await wait('!' + playbackSettings, 'close timing with Escape');
+  console.log('OK logarithmic speed range, pointer midpoint, accessible rate and timing panel');
   const [initialWidth, initialHeight] = window.getSize();
   window.setSize(950, initialHeight);
   await wait('innerWidth <= 950', 'narrow window');
@@ -521,6 +546,7 @@ app.whenReady().then(async () => {
   assert.equal(await value('simulation-label'), 'Paused');
   assert.equal(await value('build-level'), 'RTL');
   assert.equal(await value('play-label'), 'Run');
+  assert.equal(await evaluate("document.getElementById('timing-toggle').title"), 'Timing and speed');
   await click('play');
   assert.equal(await value('play-label'), 'Pause');
   assert.equal(await value('simulation-label'), 'Running');
@@ -544,6 +570,8 @@ app.whenReady().then(async () => {
   window.setSize(initialWidth, initialHeight);
   await wait('innerWidth > 950', 'normal window');
   assert.equal(await evaluate("document.querySelector('#timing button')"), null);
+  await click('timing-toggle');
+  await wait(playbackSettings, 'show timing fields');
   await editTime('end', '80');
   await wait("document.getElementById('time-readout').textContent === '0 / 80 ns'", 'end applied while typing');
   await editTime('period', '.075');
@@ -563,6 +591,9 @@ app.whenReady().then(async () => {
   await wait("document.getElementById('time-readout').textContent === '0 / 100 ns'", 'restored timing');
   await click('step');
   await wait("document.getElementById('time-readout').textContent === '0.05 / 100 ns'", '50 ps step');
+  assert.equal(await evaluate("document.getElementById('playback-progress').value"), 0.0005);
+  await click('timing-toggle');
+  await wait('!' + playbackSettings, 'collapse timing fields');
   assert.equal(await value('simulation-time'), '0.05 / 100 ns');
   await click('rewind');
   await click('colors');
@@ -614,8 +645,7 @@ app.whenReady().then(async () => {
   await wait(`document.getElementById('range-window').style.left !== ${JSON.stringify(initialStart)}`, 'range pan');
   assert.equal(await evaluate("document.getElementById('range-window').style.width"), initialSpan);
   await click('wave-fit');
-  await evaluate("document.getElementById('speed').value='100'; document.getElementById('speed').dispatchEvent(new Event('input'))");
-  assert.equal(await value('speed-label'), '100 ns/s');
+  await setSpeed(100);
   await click('play');
   assert(await evaluate("document.querySelectorAll('.pause-icon rect').length === 2 && getComputedStyle(document.querySelector('.pause-icon')).display !== 'none' && document.getElementById('play').textContent.trim() === '暂停'"));
   await wait("parseFloat(document.getElementById('time-readout').textContent) >= 10", 'wall-clock playback');
