@@ -1,4 +1,4 @@
-import { access, cp, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { access, cp, mkdir, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { parseArgs, promisify } from 'node:util';
 import { basename, join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
@@ -90,6 +90,8 @@ if (windows) {
   await copyMatching(join(solution, 'lib'), join(destination, 'lib'), /^tcl\d/);
 } else {
   await copyMatching(join(solution, 'lib'), join(destination, 'lib'), /\.so(?:\.|$)|^tcl\d/);
+  // The bundled dynamic loader makes Yosys look for ABC beside the loader.
+  await symlink('../bin/yosys-abc', join(destination, 'lib', 'yosys-abc'));
   await copyMatching(join(solution, 'share'), join(destination, 'share'), /^tcl\d/);
   try {
     await access(join(solution, 'libexec'));

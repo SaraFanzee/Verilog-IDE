@@ -2,6 +2,15 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## v1.1.0
+
+- Inspect RAM, ROM and register files at the simulation cursor in the new memory editor. Jump to addresses, search values, fill ranges, copy, paste, import and export data. Combine banks or display RISC-V register aliases.
+- Pause to deposit a value into independently mapped storage. Later circuit writes can overwrite it. Deposits replay after rewinding and can be undone, redone or removed.
+- Stage RAM and ROM initial values and apply them by resynthesizing. Applying images clears deposits. Edits last for the current session, so export data to keep changes.
+- Resolve relative filename literals in `$readmemh` and `$readmemb` from the directory of the saved HDL source.
+- See cursor values in the signal list using each signal’s selected radix. Hover over a wire to see its arrival delay from critical-path analysis. Buses show the latest arrival.
+- Fix ABC gate mapping in the Linux portable package by restoring the link to the `yosys-abc` launcher.
+
 ## v1.0.3
 
 - Support vertical wire connections at top and bottom schematic ports. Multiplexer and tri-state buffer control pins now connect from above.

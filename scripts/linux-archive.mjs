@@ -58,6 +58,9 @@ export async function archiveLinux(archive, rootName, appDirectory, toolchainArc
       if (name.includes('techlibs') && (found.has('share/yosys/techmap.v') || found.has(name))) continue;
       if (!found.has(name)) throw new Error(`Linux toolchain archive is missing ${name}.`);
     }
+    // Include the ABC launcher next to the Linux loader even on Windows hosts.
+    pack.entry({ name: posix.join(rootName, 'resources/toolchain/lib/yosys-abc'),
+      type: 'symlink', linkname: '../bin/yosys-abc', mode: 0o777 });
     pack.finalize();
     await writing;
     await rename(partial, archive);
