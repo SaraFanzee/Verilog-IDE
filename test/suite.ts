@@ -442,9 +442,14 @@ await test('critical path traverses hierarchy, stops at storage and follows dela
   assert.equal(analyse(new Map(design.cells.map(c => [c.type, 0]))).ticks, 0);
   // Inject combinational feedback into the XOR driving a capture input.
   const xor = design.cells.find(c => c.type === '$xor')!;
-  xor.pins.find(p => p.name === 'A')!.bits = xor.pins.find(p => p.name === 'Y')!.bits;
+  const output = xor.pins.find(p => p.name === 'Y')!.bits;
+  const bit = output[0];
+  assert(typeof bit === 'number');
+  assert.equal(criticalPath(design, root, new Map([['$xor', 1]])).arrivals[bit], 1);
+  xor.pins.find(p => p.name === 'A')!.bits = output;
   const feedback = criticalPath(design, root, new Map());
   assert('message' in feedback && feedback.feedback);
+  assert.equal(feedback.arrivals[bit], undefined);
   const { loop, endpoint } = feedback.feedback;
   assert.equal(loop[0], loop.at(-1));
   assert(loop.includes(xor.name + '.A') && loop.includes(xor.name + '.Y'));

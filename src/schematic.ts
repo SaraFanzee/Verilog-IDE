@@ -52,7 +52,7 @@ function pinCaption({ pin, net }: Pick<Slot, 'pin' | 'net'>) {
   return pin.name + constant;
 }
 interface LayoutNode { box: Box; ports: Slot[]; kind: string; part: Part; barX?: number }
-interface WireShape { shapes: SVGElement[]; bits: Bit[]; title: SVGTitleElement; signal?: Signal; aliases?: Signal[] }
+interface WireShape { delay: string; shapes: SVGElement[]; bits: Bit[]; title: SVGTitleElement; signal?: Signal; aliases?: Signal[] }
 type WireMenu = (signal: Signal, x: number, y: number, aliases?: Signal[]) => void;
 function exactAliases(net: WireNet) {
   return net.aliases.map(a => a.signal).filter(signal => {
@@ -151,6 +151,7 @@ export class Schematic {
   private palette = defaultPalette;
   private radixFor: (signal: Signal) => Radix = signal => signal.width === 1 ? 'bin' : 'hex';
   private highlights = '';
+  private wireDelay: (bits: Bit[]) => string = () => '—';
   private critical?: CriticalPath;
   private traces = new Map<number, Trace[]>();
   private feedthroughs: ReturnType<typeof diagramFeedthroughs> = new Map();
@@ -331,7 +332,7 @@ export class Schematic {
       const [a, b] = segments.reduce((best, next) => length(next) > length(best) ? next : best);
       labels.append(wireLabel(net, { x: px(a.x), y: px(a.y) }, { x: px(b.x), y: px(b.y) }));
     }
-    this.wires.push({ shapes, bits, title, signal: net.signal, aliases });
+    this.wires.push({ shapes, bits, delay: this.wireDelay(bits), title, signal: net.signal, aliases });
     drawing.append(group);
   }
 
@@ -420,7 +421,7 @@ export class Schematic {
       if (clock) group.append(svg('path', { d: `M 8 ${y - 5} L 16 ${y} L 8 ${y + 5}`, class: 'symbol-detail' }));
       const pinTitle = svg('title');
       stub.append(pinTitle);
-      this.wires.push({ shapes: [stub], bits, title: pinTitle, signal: available?.signal });
+      this.wires.push({ shapes: [stub], bits, delay: this.wireDelay(bits), title: pinTitle, signal: available?.signal });
       if (available && (edge !== x || edgeY !== y)) {
         stub.addEventListener('contextmenu', event => { event.preventDefault(); event.stopPropagation(); this.onWire(available.signal, event.clientX, event.clientY); });
       }
@@ -498,7 +499,7 @@ export class Schematic {
       this.show(this.current.scope, this.current.signals, this.current.scopes, resized.id);
     }
     const read = (bits: Bit[]) => bits.map(bit => typeof bit === 'number' ? values[bit] ?? 'x' : bit);
-    for (const { shapes, bits, title, signal, aliases } of this.wires) {
+    for (const { shapes, bits, title, signal, aliases, delay } of this.wires) {
       const value = read(bits);
       const color = palette[logicState(value)];
       for (const shape of shapes) {
@@ -506,10 +507,11 @@ export class Schematic {
         else shape.setAttribute('stroke', color);
       }
       const radix = signal ? radixFor(signal) : bits.length > 1 ? 'hex' : 'bin';
-      title.textContent = (signal ? signal.name + ' · ' : '') + bits.length + ' bit · ' + valueTitle(value, radix);
+      let info = (signal ? signal.name + ' · ' : '') + bits.length + ' bit · ' + valueTitle(value, radix);
       if (aliases && aliases.length > 1) {
-        title.textContent = aliases.map(s => s.name + ' · ' + bits.length + ' bit · ' + valueTitle(value, radixFor(s))).join('\n');
+        info = aliases.map(s => s.name + ' · ' + bits.length + ' bit · ' + valueTitle(value, radixFor(s))).join('\n');
       }
+      title.textContent = info + '\n' + t('arrivalDelay') + ' · ' + delay;
     }
     for (const { shape, signal, title } of this.labels) {
       const value = read(signal.bits ?? []);
@@ -518,6 +520,20 @@ export class Schematic {
       title.textContent = signal.name + ' · ' + signal.width + ' bit · ' + valueTitle(value, radixFor(signal));
     }
     for (const { shape, part } of this.groups) shape.classList.toggle('highlight', part.type === highlight);
+  }
+
+  setArrivals(arrivals: (number | undefined)[], format: (ticks: number) => string) {
+    this.wireDelay = bits => {
+      let latest = 0;
+      for (const bit of bits) {
+        const ticks = typeof bit === 'number' ? arrivals[bit] : 0;
+        if (ticks === undefined) return '—';
+        latest = Math.max(latest, ticks);
+      }
+      return format(latest);
+    };
+    for (const wire of this.wires) wire.delay = this.wireDelay(wire.bits);
+    if (this.wires.length) this.update(this.lastValues, this.palette, this.radixFor, this.highlights);
   }
 
   setCriticalPath(path?: CriticalPath) {

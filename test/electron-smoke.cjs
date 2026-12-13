@@ -340,6 +340,7 @@ app.whenReady().then(async () => {
   assert((await value('log')).includes('check\nwrite_json design.json'));
   assert(await evaluate("Math.abs(document.querySelector('.editor-panel').clientWidth / document.getElementById('workspace').clientWidth - .25) < .01"));
   assert(await evaluate("document.querySelector('.bus-wire + .wire-hit title').textContent.includes('4 bit')"));
+  assert.match(await evaluate("document.querySelector('.bus-wire + .wire-hit title').textContent"), /\n到达延迟 · \d+(?:\.\d+)? (ps|ns)$/);
   assert.equal(await value('show-signals'), '声明信号');
   assert.deepEqual(await evaluate("['step', 'cycle'].map(id => document.querySelector('#' + id + ' path').getAttribute('d').match(/v8/g).length)"), [1, 2]);
   const offCenterIcons = await evaluate(`(() => {

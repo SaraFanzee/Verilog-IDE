@@ -13,7 +13,7 @@ export interface CriticalPath {
   steps: string[];
   parts: Set<string>;
 }
-type Analysis = { path: CriticalPath } | { message: Message; feedback?: { loop: string[]; endpoint: string } };
+type Analysis = { arrivals: (number | undefined)[] } & ({ path: CriticalPath } | { message: Message; feedback?: { loop: string[]; endpoint: string } });
 interface Edge { to: number; cost: number; contact: Contact }
 
 // A shared input group avoids building a quadratic graph for wide RTL operators.
@@ -136,6 +136,9 @@ export function criticalPath(design: Design, scope: Scope, delays: Map<string, n
       if (--pending[edge.to] === 0) queue.push(edge.to);
     }
   }
+  // Exclude internal graph nodes and partial arrivals blocked by feedback.
+  const arrivals = Array.from({ length: design.bitCount }, (_, bit) =>
+    !pending[bit] && Number.isFinite(arrival[bit]) ? arrival[bit] : undefined);
   const label = (contact: Contact) => {
     const names = JSON.parse(contact.part.id) as string[];
     names[names.length - 1] = contact.part.name;
@@ -160,14 +163,14 @@ export function criticalPath(design: Design, scope: Scope, delays: Map<string, n
       node = edge.from;
     }
     const loop = contacts.slice(seen.get(node)).reverse().filter(contact => contact.pin).map(label);
-    return { message: message('feedbackPath'), feedback: { loop: [...loop, loop[0]], endpoint: label(blocked.contact) } };
+    return { arrivals, message: message('feedbackPath'), feedback: { loop: [...loop, loop[0]], endpoint: label(blocked.contact) } };
   }
   let best: typeof sinks[number] | undefined;
   for (const sink of sinks) {
     if (!prev[sink.bit] || prev[sink.bit]?.contact.part === sink.contact.part && sink.contact.part.type === 'inout') continue;
     if (!best || arrival[sink.bit] > arrival[best.bit]) best = sink;
   }
-  if (!best) return { message: message('noPath') };
+  if (!best) return { arrivals, message: message('noPath') };
   const links: PathLink[] = [];
   const steps = [label(best.contact)];
   const parts = new Set<string>();
@@ -190,5 +193,5 @@ export function criticalPath(design: Design, scope: Scope, delays: Map<string, n
     bit = input.node;
     to = input.contact;
   }
-  return { path: { ticks: arrival[best.bit], links: links.reverse(), parts, steps: steps.reverse() } };
+  return { arrivals, path: { ticks: arrival[best.bit], links: links.reverse(), parts, steps: steps.reverse() } };
 }

@@ -30,6 +30,7 @@ const messages = {
   synthLevel: ["综合层级", "Synthesis level"],
   rtl: ["RTL行为级", "RTL"],
   gate: ["门级", "Gate-level"],
+  arrivalDelay: ["到达延迟", "Arrival delay"],
   criticalPath: ["关键路径", "Critical path"],
   diagramOut: ["缩小电路图", "Zoom out of the schematic"],
   diagramFit: ["适配电路图窗口", "Fit the schematic to the view"],

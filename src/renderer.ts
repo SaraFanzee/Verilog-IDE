@@ -560,18 +560,24 @@ function showScope() {
   refreshCriticalPath();
 }
 
+function formatDelay(ticks: number) {
+  const ps = ticks * stepPs;
+  return ps >= 1000 ? ps / 1000 + ' ns' : ps + ' ps';
+}
+
 function refreshCriticalPath() {
   const toggle = button('critical-path');
   const label = el('critical-delay');
   toggle.disabled = !design;
   label.hidden = !design || toggle.getAttribute('aria-pressed') !== 'true';
   const scope = design?.scopes.find(item => item.id === scopes.at(-1));
-  if (!design || !scope || label.hidden) { schematic.setCriticalPath(); return; }
+  if (!design || !scope) { schematic.setCriticalPath(); return; }
   const result = criticalPath(design, scope, cellDelays);
+  schematic.setArrivals(result.arrivals, formatDelay);
+  if (label.hidden) { schematic.setCriticalPath(); return; }
   if ('path' in result) {
     const { ticks, steps } = result.path;
-    const ps = ticks * stepPs;
-    label.textContent = t('criticalPath') + ' · ' + (ps >= 1000 ? ps / 1000 + ' ns' : ps + ' ps');
+    label.textContent = t('criticalPath') + ' · ' + formatDelay(ticks);
     label.title = t('pathTicks', { count: ticks }) + '\n' + steps.join(' → ');
     schematic.setCriticalPath(result.path);
   } else {
