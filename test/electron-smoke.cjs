@@ -555,8 +555,11 @@ app.whenReady().then(async () => {
   await wait("document.querySelector('#schematic [aria-label=reset]')", 'interactive input visible');
   await evaluate("document.querySelector('#schematic [aria-label=reset]').dispatchEvent(new MouseEvent('click', { bubbles: true }))");
   await wait("document.querySelector('#schematic [aria-label=reset] text:last-child').textContent === '1'", 'schematic click');
+  const listedValue = name => evaluate(`[...document.querySelectorAll('.signal-name')].find(n => n.textContent === ${JSON.stringify(name)}).nextElementSibling.textContent`);
+  assert.equal(await listedValue('reset'), '1');
   await click('cycle');
   await wait("document.getElementById('time-readout').textContent === '1 / 100 ns'", 'cycle step');
+  assert.equal(await listedValue('reset'), '1');
   await waveClick(45, 1);
   await wait("/4[45](?:[.][0-9]+)? ns/.test(document.getElementById('status').textContent)", 'future waveform edit scheduled');
   assert.equal(await value('time-readout'), '1 / 100 ns');
@@ -564,6 +567,7 @@ app.whenReady().then(async () => {
   await wait("document.getElementById('time-readout').textContent === '0 / 100 ns'", 'historical waveform edit');
   await wait("document.getElementById('preview').textContent.includes('已计算至 100 ns')", 'future resimulation');
   await wait("document.querySelector('#schematic [aria-label=reset] text:last-child').textContent === '0'", 'schematic and waveform agree after rewind');
+  assert.equal(await listedValue('reset'), '0');
   await click('show-parts');
   assert(await evaluate(`(() => {
     const rows = [...document.querySelectorAll('#parts li')];
@@ -650,8 +654,10 @@ app.whenReady().then(async () => {
   await evaluate("[...document.querySelectorAll('#signal-menu button')].find(b => b.textContent === '二进制').click()");
   assert.equal(await evaluate("document.querySelector('[aria-label=\"data_in 的显示进制\"]').textContent"), 'BIN');
   await wait("document.querySelector('.part[data-name=data_in] > title')?.textContent.includes('(BIN)')", 'port hover follows wave radix');
+  assert.match(await listedValue('data_in'), /^[01]{4}$/);
   await evaluate("document.querySelector('[title=\"移除 data_in\"]').click()");
   assert.equal(await evaluate("[...document.querySelectorAll('#signals .signal-control')].find(button => button.querySelector('.signal-name').textContent === 'data_in').getAttribute('aria-pressed')"), 'false');
+  assert.match(await listedValue('data_in'), /^[01]{4}$/);
   assert(await evaluate("getComputedStyle(document.querySelector('.watch-name')).cursor === 'default' && getComputedStyle(document.querySelector('#wave')).cursor === 'crosshair'"));
   assert(await evaluate("[...document.querySelectorAll('circle.inversion')].every(c => getComputedStyle(c).fill === 'none')"));
   const viewport = "document.querySelector('#schematic svg').getAttribute('viewBox')";

@@ -196,7 +196,21 @@ main { min-height: 0; flex: 1; display: flex; flex-direction: column; border-top
 .signal-row, .part-row { display: flex; align-items: center; min-height: 34px; gap: 4px; border-bottom: 1px solid #252f3b; }
 .signal-row button, .part-row button { flex: 1; display: flex; justify-content: space-between; align-items: center; gap: 5px; min-width: 0; background: transparent; border-color: transparent; }
 .signal-row .signal-name, .part-row .part-name { overflow: hidden; text-overflow: ellipsis; font: 12px var(--mono); }
-.signal-row .signal-name { flex: 1; text-align: left; }
+#signals { container-type: inline-size; }
+.signal-row .signal-control { padding-inline: 3px; }
+.signal-row .signal-name { flex: 1; text-align: left; white-space: nowrap; }
+.signal-value {
+  max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  text-align: right; font: 12px var(--mono); color: var(--accent);
+}
+.signal-row .tag { min-width: 4ch; justify-content: flex-end; }
+@container (max-width: 195px) {
+  .signal-row .signal-control { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 1px 3px; }
+  .signal-row .signal-icon { grid-area: 1 / 1 / 3; }
+  .signal-row .signal-name { grid-area: 1 / 2; }
+  .signal-row .signal-value { grid-area: 2 / 2; max-width: none; text-align: left; }
+  .signal-row .tag { grid-area: 1 / 3 / 3; }
+}
 .signal-icon { width: 14px; height: 14px; flex: none; }
 .signal-icon.input, .signal-icon.clock { --signal-fill: var(--input-fill); --signal-stroke: var(--input-stroke); }
 .signal-icon.output { --signal-fill: var(--output-fill); --signal-stroke: var(--output-stroke); }
@@ -213,7 +227,7 @@ main { min-height: 0; flex: 1; display: flex; flex-direction: column; border-top
 .part-delay-heading { justify-self: end; }
 .part-actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 4px; flex-wrap: wrap; }
 .part-actions button { min-height: 20px; padding: 1px 4px; }
-.signal-row .radix-chip { flex: 0 0 auto; justify-content: center; min-height: 22px; padding-inline: 4px; color: var(--muted); font: 10px var(--mono); }
+.signal-row .radix-chip { flex: 0 0 36px; justify-content: center; min-height: 22px; padding-inline: 4px; color: var(--muted); font: 10px var(--mono); }
 .signal-menu { position: fixed; min-width: 165px; max-width: 310px; z-index: 40; display: grid; gap: 2px; padding: 5px; border: 1px solid #435166; border-radius: 6px; background: var(--panel); box-shadow: 0 7px 25px #0008; }
 .signal-menu-title { padding: 4px 6px; color: var(--muted); font: 12px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .signal-menu button { text-align: left; min-height: 26px; background: transparent; border-color: transparent; }

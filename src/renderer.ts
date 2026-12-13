@@ -455,6 +455,17 @@ function signalIcon(kind: keyof typeof signalGlyphs) {
   return icon;
 }
 
+const signalValues = new Map<Signal, HTMLSpanElement>();
+
+function updateSignalValues() {
+  if (inspector !== 'signals') return;
+  for (const [signal, label] of signalValues) {
+    const bits = frame && shownValue(signal, frame.cursor);
+    const text = bits ? formatValue(bits, radixFor(signal)) : '—';
+    if (label.textContent !== text) label.textContent = label.title = text;
+  }
+}
+
 function renderInspector() {
   const filter = input('signal-filter').value.trim().toLowerCase();
   const signals = (design?.signals ?? []).filter(signal => signal.name.toLowerCase().includes(filter));
@@ -466,6 +477,7 @@ function renderInspector() {
   button('zero-delays').disabled = button('reset-delays').disabled = !partCounts.size;
   button('show-signals').classList.toggle('selected', inspector === 'signals');
   button('show-parts').classList.toggle('selected', inspector === 'parts');
+  signalValues.clear();
   el('signals').replaceChildren(...signals.map(signal => {
     const li = document.createElement('li');
     li.className = 'signal-row';
@@ -475,7 +487,11 @@ function renderInspector() {
     control.title = signal.bits ? t('watchToggle') : t('unobservable');
     const name = document.createElement('span');
     name.className = 'signal-name';
-    name.textContent = signal.name;
+    name.textContent = name.title = signal.name;
+    const value = document.createElement('span');
+    value.className = 'signal-value';
+    value.textContent = '—';
+    if (signal.bits) signalValues.set(signal, value);
     const tag = document.createElement('span');
     tag.className = 'tag';
     const kind = signal.clock ? 'clock' : signal.direction;
@@ -484,7 +500,7 @@ function renderInspector() {
     watchMark.className = 'watch-mark';
     watchMark.setAttribute('aria-hidden', 'true');
     tag.append(`${kind === 'inout' ? t('bidirectional') + ' ' : ''}${signal.width}b`, watchMark);
-    control.append(name, tag);
+    control.append(name, value, tag);
     const updateWatch = () => {
       const active = watched.has(signal.id);
       control.setAttribute('aria-pressed', String(active));
@@ -508,6 +524,7 @@ function renderInspector() {
     }
     return li;
   }));
+  updateSignalValues();
   el('parts').replaceChildren(...[...partCounts].sort(([a], [b]) => a.localeCompare(b)).map(([type, count]) => {
     const li = document.createElement('li');
     li.className = 'part-row';
@@ -603,6 +620,7 @@ function bindWorker() {
       framePaint = 0;
       if (!pendingFrame || pendingFrame.version !== version) return;
       frame = pendingFrame;
+      updateSignalValues();
       pendingFrame = undefined;
       if (frame.error) { stop(); simulationError = frame.error; status(frame.error, true); }
       draw();
@@ -1077,6 +1095,7 @@ function applyTiming() {
   cursor = Math.min(cursor, end);
   viewStart = 0; viewSpan = end;
   frame = undefined; simulationError = '';
+  updateSignalValues();
   updateNavigation();
   draw();
   request({ type: 'timing', timing: simTiming(), resetInputs });
