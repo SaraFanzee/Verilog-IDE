@@ -1046,6 +1046,10 @@ app.whenReady().then(async () => {
   await toggleGroup('lsu');
   const expandedGroups = await groups();
   assert(expandedGroups.some(([name,state]) => name === 'alignment' && state === 'false'));
+  const signalsFirst = "document.querySelector('#signals .signal-group ~ .signal-row') === null";
+  assert(await evaluate(signalsFirst), 'local signals precede child modules at every level');
+  await filterSignals('lsu');
+  assert(await evaluate(signalsFirst), 'filtered signals also precede child modules');
   await filterSignals('LSU.alignment.aligned');
   assert.equal(await evaluate("document.querySelectorAll('#signals .signal-row').length"), 1);
   assert.equal(await evaluate("document.querySelector('#signals .signal-name').textContent"), 'aligned');

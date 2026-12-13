@@ -556,8 +556,8 @@ function renderSignalTree(focus?: SignalGroup) {
     item.append(toggle);
     if (group.expanded) {
       const rows = document.createElement('ul');
-      for (const child of group.children) rows.append(branch(child, depth + 1));
       for (const signal of group.signals) rows.append(signalRow(signal));
+      for (const child of group.children) rows.append(branch(child, depth + 1));
       item.append(rows);
     }
     return item;
