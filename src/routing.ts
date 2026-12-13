@@ -10,7 +10,20 @@ export interface Route { segments: [Point, Point][]; joints: Point[] }
 const key = (point: Point) => point.x + ',' + point.y;
 
 // Only marked junctions split a through segment. Bare crossings stay independent.
+function indexJoints(joints: Point[], fixed: 'x' | 'y') {
+  const axis = fixed === 'x' ? 'y' : 'x';
+  const lines = new Map<number, Point[]>();
+  for (const p of joints) {
+    if (!lines.has(p[fixed])) lines.set(p[fixed], []);
+    lines.get(p[fixed])!.push(p);
+  }
+  for (const line of lines.values()) line.sort((a, b) => a[axis] - b[axis]);
+  return lines;
+}
+
 function connections(route: Route) {
+  const columns = route.joints.length > 16 ? indexJoints(route.joints, 'x') : undefined;
+  const rows = columns && indexJoints(route.joints, 'y');
   const adjacent = new Map<string, Point[]>();
   const add = (a: Point, b: Point) => {
     const id = key(a);
@@ -22,11 +35,25 @@ function connections(route: Route) {
     const axis = a.x === b.x ? 'y' : 'x';
     const fixed = axis === 'y' ? 'x' : 'y';
     const low = Math.min(a[axis], b[axis]), high = Math.max(a[axis], b[axis]);
-    const joints = route.joints.filter(p => p[fixed] === a[fixed] && p[axis] > low && p[axis] < high);
-    const points = [a, ...joints, b].sort((u, v) => u[axis] - v[axis]);
-    for (let i = 1; i < points.length; i++) {
-      add(points[i - 1], points[i]); add(points[i], points[i - 1]);
+    const lines = fixed === 'x' ? columns : rows;
+    const line = lines ? lines.get(a[fixed]) : route.joints
+      .filter(p => p[fixed] === a[fixed]).sort((u, v) => u[axis] - v[axis]);
+    let prev = a[axis] === low ? a : b;
+    if (line) {
+      // Skip joints at the endpoint and on earlier portions of this line.
+      let left = 0, right = line.length;
+      while (left < right) {
+        const mid = (left + right) >>> 1;
+        if (line[mid][axis] <= low) left = mid + 1;
+        else right = mid;
+      }
+      for (let i = left; i < line.length && line[i][axis] < high; i++) {
+        add(prev, line[i]); add(line[i], prev);
+        prev = line[i];
+      }
     }
+    const last = a[axis] === low ? b : a;
+    add(prev, last); add(last, prev);
   }
   return adjacent;
 }
@@ -297,14 +324,28 @@ interface Span { lo: number; hi: number; lane: number }
 
 // Disjoint spans reuse a lane. A shared endpoint still requires separate lanes.
 function assignLanes(spans: Span[]) {
-  const ends: number[] = [];
+  if (!spans.length) return 0;
+  // Each subtree stores the earliest end in its range of lanes. Descend
+  // left first to preserve the original lowest-free-lane tie break.
+  let base = 1;
+  while (base < spans.length) base *= 2;
+  const ends = new Float64Array(base * 2).fill(-Infinity);
+  let count = 0;
   for (const span of spans.sort((a, b) => a.lo - b.lo || b.hi - a.hi)) {
-    let lane = ends.findIndex(end => end < span.lo);
-    if (lane < 0) lane = ends.length;
-    span.lane = lane;
-    ends[lane] = span.hi;
+    let node = 1;
+    while (node < base) {
+      node *= 2;
+      if (ends[node] >= span.lo) node++;
+    }
+    span.lane = node - base;
+    count = Math.max(count, span.lane + 1);
+    ends[node] = span.hi;
+    while (node > 1) {
+      node >>= 1;
+      ends[node] = Math.min(ends[node * 2], ends[node * 2 + 1]);
+    }
   }
-  return ends.length;
+  return count;
 }
 
 type Endpoint = RoutedEndpoint;

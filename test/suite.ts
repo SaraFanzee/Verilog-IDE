@@ -784,3 +784,34 @@ await test('idle inputs retain edit boundaries through rewind, reuse and reset',
   next.advance(120);
   assert.deepEqual(wave(next), [[0, '00']]);
 });
+
+await test('indexed junctions split a reversed trunk once per marked branch', () => {
+  const joints = Array.from({ length: 32 }, (_, i) => ({ x: i + 1, y: 3 }));
+  const route: Route = { joints: [...joints].reverse(), segments: [[{ x: 33, y: 3 }, { x: 0, y: 3 }]] };
+  for (const p of joints) route.segments.push([p, { x: p.x, y: 6 }]);
+  route.segments.push([{ x: 12.5, y: 0 }, { x: 12.5, y: 5 }]);
+  const paths = routePaths(route);
+  assert.equal(paths.length, 66);
+  assert.deepEqual(paths.filter(([a, b]) => a.y === b.y),
+    Array.from({ length: 33 }, (_, x) => [{ x, y: 3 }, { x: x + 1, y: 3 }]));
+  assert.deepEqual(paths.at(-1), route.segments.at(-1));
+});
+
+await test('merged bus traces agree with point reads across coincident edits and clock edges', () => {
+  const design = {
+    root: 'top', scopes: [], cells: [], constants: [], initial: new Map(), bitCount: 5,
+    signals: ['a', 'clk', 'b', 'clk2', 'c'].map((id, bit) => ({ id, name: id, bits: [bit], width: 1,
+      editable: true, signed: false, clock: id.startsWith('clk') })),
+  };
+  const sim = new Simulation(design, { end: 100, period: 10 });
+  sim.setClock('clk2', 6);
+  sim.edit('c', 15, ['1'], 'step');
+  sim.edit('b', 15, ['z'], 'end');
+  sim.edit('a', 15, ['x'], 'step');
+  sim.advance(100);
+  assert.deepEqual(sim.value([0, 1, 2, 3, 4], 15), ['x', '1', 'z', '1', '1']);
+  const bits = [4, 2, 1, 'x' as const, 1, 0, 3, '0' as const];
+  const samples = Array.from({ length: 77 }, (_, i) => ({ time: 13 + i, value: sim.value(bits, 13 + i) }));
+  assert.deepEqual(sim.wave(bits, 13, 89), samples.filter(({ value }, i) =>
+    !i || value.join('') !== samples[i - 1].value.join('')));
+});

@@ -36,7 +36,7 @@ export class Simulation {
   private readonly traces: Change<Logic>[][];
   private readonly inputs: Signal[];
   private readonly clocks: number[] = [];
-  private inputTimes?: Set<number>;
+  private inputsAtTime?: Map<number, number[]>;
   private readonly timeline = new Map<string, Change<Vector>[]>();
   private readonly clockPeriods = new Map<string, number>();
   private delays: Record<string, number> = {};
@@ -85,7 +85,7 @@ export class Simulation {
   }
 
   setTiming(timing: Timing, resetInputs: boolean) {
-    if (resetInputs) { this.deposits.clear(); this.timeline.clear(); this.inputTimes = undefined; this.clockPeriods.clear(); }
+    if (resetInputs) { this.deposits.clear(); this.timeline.clear(); this.inputsAtTime = undefined; this.clockPeriods.clear(); }
     if (resetInputs || timing.period !== this.timing.period) this.invalidate(0);
     this.timing = timing;
   }
@@ -110,10 +110,11 @@ export class Simulation {
   delay(type: string) { return this.delays[type] ?? defaultDelay(type); }
 
   reuseInputs(previous: Simulation) {
-    this.inputTimes = undefined;
+    this.inputsAtTime = undefined;
+    const byId = new Map(previous.inputs.map(input => [input.id, input]));
     for (const signal of this.inputs) {
-      const match = previous.inputs.find(input => input.id === signal.id && input.width === signal.width && input.direction === signal.direction);
-      if (!match) continue;
+      const match = byId.get(signal.id);
+      if (!match || match.width !== signal.width || match.direction !== signal.direction) continue;
       const changes = previous.timeline.get(signal.id);
       if (changes) this.timeline.set(signal.id, changes);
       const clock = previous.clockPeriods.get(signal.id);
@@ -138,7 +139,7 @@ export class Simulation {
     const old = this.timeline.get(id) ?? [];
     const prefix = old.slice(0, upperBound(old, start - 1));
     const suffix = restored ? [{ time: stop, value: restored }, ...old.slice(upperBound(old, stop))] : [];
-    this.inputTimes = undefined;
+    this.inputsAtTime = undefined;
     this.timeline.set(id, [...prefix, { time: start, value: [...value] }, ...suffix]);
     this.invalidate(start);
     return start;
@@ -192,16 +193,26 @@ export class Simulation {
   private tick(time: number, record = true) {
     // Index edit and restore boundaries lazily so consecutive edits share one scan.
     // Absolute times also work during checkpoint replay.
-    const rebuild = !this.inputTimes;
-    if (!this.inputTimes) {
-      this.inputTimes = new Set();
-      for (const changes of this.timeline.values())
-        for (const change of changes) this.inputTimes.add(Math.ceil(change.time));
+    const rebuild = !this.inputsAtTime;
+    if (!this.inputsAtTime) {
+      this.inputsAtTime = new Map();
+      for (const [index, signal] of this.inputs.entries()) {
+        if (signal.clock) continue;
+        const changes = this.timeline.get(signal.id);
+        if (!changes) continue;
+        for (const change of changes) {
+          const at = Math.ceil(change.time);
+          const list = this.inputsAtTime.get(at);
+          if (!list) this.inputsAtTime.set(at, [index]);
+          else if (list.at(-1) !== index) list.push(index);
+        }
+      }
     }
-    const refreshInputs = rebuild || time === 0 || !Number.isInteger(time) || this.inputTimes.has(time);
+    const refreshInputs = rebuild || time === 0 || !Number.isInteger(time);
+    const updates = this.inputsAtTime.get(time);
     const due = this.state.pending.get(time);
     let edits = this.deposits.get(time);
-    if (!refreshInputs && !this.clocks.length && !due && !edits) return;
+    if (!refreshInputs && !updates && !this.clocks.length && !due && !edits) return;
     const state = this.state;
     const changed = new Set<number>();
     const dirty = new Set<number>();
@@ -230,14 +241,20 @@ export class Simulation {
         if (pin.direction === 'output' && values[pin.name]) drive(pin.bits, values[pin.name], cell);
       }
     };
+    const driveInput = (index: number) => {
+      const signal = this.inputs[index];
+      drive(signal.bits!, this.inputAt(signal, time), -1 - index);
+    };
     if (refreshInputs) {
-      // Preserve driver order when a clock edge coincides with an edit.
-      this.inputs.forEach((signal, index) => drive(signal.bits!, this.inputAt(signal, time), -1 - index));
+      for (let i = 0; i < this.inputs.length; i++) driveInput(i);
     } else {
-      for (const index of this.clocks) {
-        const signal = this.inputs[index];
-        drive(signal.bits!, this.inputAt(signal, time), -1 - index);
+      // Merge the two sorted lists to preserve driver order at clock edges.
+      let clock = 0;
+      if (updates) for (const index of updates) {
+        while (this.clocks[clock] < index) driveInput(this.clocks[clock++]);
+        driveInput(index);
       }
+      while (clock < this.clocks.length) driveInput(this.clocks[clock++]);
     }
     if (due) {
       state.pending.delete(time);
@@ -312,13 +329,36 @@ export class Simulation {
 
   wave(bits: Bit[], start: number, end: number): Change<Vector>[] {
     if (end < start) return [];
-    const times = new Set([start]);
+    // Merge ordered bit traces directly. Each cursor points at the first
+    // change after the current sample, including for repeated bus bits.
+    const value: Vector = [];
+    const lanes: { trace: Change<Logic>[]; next: number; index: number }[] = [];
     for (const bit of bits) {
-      if (typeof bit !== 'number') continue;
+      if (typeof bit !== 'number') {
+        value.push(bit);
+        continue;
+      }
       const trace = this.traces[bit];
-      for (let i = upperBound(trace, start); i < trace.length && trace[i].time <= end; i++) times.add(trace[i].time);
+      const next = upperBound(trace, start);
+      if (next < trace.length && trace[next].time <= end) lanes.push({ trace, next, index: value.length });
+      value.push(trace[next - 1]?.value ?? 'x');
     }
-    return [...times].sort((a, b) => a - b).map(time => ({ time, value: this.value(bits, time) }));
+    const result = [{ time: start, value: value.slice() }];
+    while (lanes.length) {
+      let time = Infinity;
+      for (const lane of lanes) time = Math.min(time, lane.trace[lane.next].time);
+      for (let i = lanes.length - 1; i >= 0; i--) {
+        const lane = lanes[i];
+        if (lane.trace[lane.next].time !== time) continue;
+        value[lane.index] = lane.trace[lane.next++].value;
+        if (lane.next === lane.trace.length || lane.trace[lane.next].time > end) {
+          lanes[i] = lanes[lanes.length - 1];
+          lanes.pop();
+        }
+      }
+      result.push({ time, value: value.slice() });
+    }
+    return result;
   }
 }
 
