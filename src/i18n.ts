@@ -235,7 +235,7 @@ const messages = {
   layoutRunning: ["正在布局和布线…", "Laying out and routing…"],
   routingFailed: ["电路图布线失败：{error}", "Schematic routing failed: {error}"],
   unstableFeedback: ["时间点 {time} 存在无法稳定的零延迟反馈。请检查组合环路或设置元件延迟。", "Zero-delay feedback did not settle at time step {time}. Check for combinational loops or set component delays."],
-  signalCurrentValue: ["信号 / 当前值", "Signal / Value"],
+  waveValue: ["值", "Value"],
   rightClickInput: ["右键编辑输入", "Right-click to edit input"],
   removeSignal: ["移除 {name}", "Remove {name}"],
   waveRadix: ["{name} 的波形显示进制", "Waveform display radix for {name}"],

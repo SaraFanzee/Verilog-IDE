@@ -31,7 +31,7 @@ export function bindWorkspace(workspace: HTMLElement, controls: HTMLElement) {
   });
   bindDivider(workspace.querySelector('#wave-split')!, event => {
     const bounds = workspace.getBoundingClientRect();
-    const height = Math.max(130, Math.min(bounds.height - 280, bounds.bottom - event.clientY));
+    const height = Math.min(bounds.height - 280, bounds.bottom - event.clientY);
     workspace.style.setProperty('--wave-height', height + 'px');
   });
   return {

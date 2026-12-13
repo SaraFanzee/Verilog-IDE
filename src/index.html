@@ -189,17 +189,41 @@
       <div class="splitter horizontal" id="wave-split" aria-hidden="true"></div>
       <section class="wave-panel panel" data-i18n-aria-label="waveform">
         <div class="panel-header">
-          <h2 data-i18n="waveform"></h2><span id="preview"></span><div class="spacer"></div>
-          <button id="follow" class="toggle-button" aria-pressed="true" data-i18n="follow"></button>
-          <label><span data-i18n="defaultRange"></span> <select id="duration"><option value="step" data-i18n="timeStep"></option><option value="period" selected data-i18n="withinCycle"></option><option value="end" data-i18n="untilEnd"></option></select></label>
+          <h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 13 6-6 4 4 8-8M3 21v-3m5 3v-6m5 6v-5m5 5V11"/></svg><span data-i18n="waveform"></span></h2>
+          <span id="preview"></span>
+          <button id="follow" aria-pressed="true" data-i18n-title="follow" data-i18n-aria-label="follow">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5q0-2 2-2h2m10 0h2q2 0 2 2v2M3 17v2q0 2 2 2h2m10 0h2q2 0 2-2v-2M3 12h18"/></svg>
+            <span data-i18n="follow"></span>
+          </button>
+          <label><span data-i18n="defaultRange"></span>
+            <select id="duration" data-i18n-aria-label="defaultRange" data-i18n-title="defaultRange"><option value="step" data-i18n="timeStep"></option><option value="period" selected data-i18n="withinCycle"></option><option value="end" data-i18n="untilEnd"></option></select>
+          </label>
           <div class="wave-actions">
-            <button id="wave-out" class="icon-button" data-i18n-title="waveOut" data-i18n-aria-label="waveOut"><svg class="button-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10"/></svg></button>
-            <button id="wave-fit" class="fit-view" data-i18n-title="waveFit" data-i18n-aria-label="waveFit"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6V3h3 M10 3h3v3 M13 10v3h-3 M6 13H3v-3"/></svg></button>
-            <button id="wave-in" class="icon-button" data-i18n-title="waveIn" data-i18n-aria-label="waveIn"><svg class="button-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M8 3v10"/></svg></button>
+            <button id="wave-out" data-i18n-title="waveOut" data-i18n-aria-label="waveOut"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="M16 16l5 5M7.5 10.5h6"/></svg></button>
+            <button id="wave-in" data-i18n-title="waveIn" data-i18n-aria-label="waveIn"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="M16 16l5 5M7.5 10.5h6m-3-3v6"/></svg></button>
+            <button id="wave-fit" data-i18n-title="waveFit" data-i18n-aria-label="waveFit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5"/></svg></button>
           </div>
         </div>
-        <div id="wave-scroll"><canvas id="wave" data-i18n-aria-label="waveA11y" tabindex="0"></canvas></div>
-        <div class="wave-nav"><span data-i18n="timeWindow"></span><div id="wave-range"><div id="range-window" tabindex="0" role="slider" data-i18n-aria-label="panWindow"><button id="range-start" role="slider" data-i18n-aria-label="windowStart"></button><button id="range-end" role="slider" data-i18n-aria-label="windowEnd"></button></div></div><span id="range-label"></span></div>
+        <div id="wave-scroll">
+          <div class="wave-surface">
+            <div class="watch-column">
+              <div class="watch-heading"><span data-i18n="signalColumn"></span><span data-i18n="waveValue"></span><span data-i18n="radix"></span></div>
+              <div class="watch-list"></div>
+            </div>
+            <canvas id="wave" data-i18n-aria-label="waveA11y" tabindex="0"></canvas>
+          </div>
+        </div>
+        <div class="wave-nav">
+          <span data-i18n="timeWindow"></span>
+          <div id="wave-range">
+            <div id="range-window" tabindex="0" role="slider" data-i18n-aria-label="panWindow">
+              <button id="range-start" role="slider" data-i18n-aria-label="windowStart"></button>
+              <button id="range-end" role="slider" data-i18n-aria-label="windowEnd"></button>
+            </div>
+            <span id="range-cursor" aria-hidden="true"></span>
+          </div>
+          <span id="range-label"></span>
+        </div>
       </section>
     </section>
   </main>

@@ -134,8 +134,12 @@ app.whenReady().then(async () => {
   const waveClick = (time, row) => evaluate(`(() => {
     const wave = document.getElementById('wave');
     const rect = wave.getBoundingClientRect();
-    const x = 150 + (wave.clientWidth - 162) * ${time} / 100;
-    wave.dispatchEvent(new MouseEvent('click', { clientX: rect.left + x, clientY: rect.top + 28 + 33 * ${row} + 14, bubbles: true }));
+    const start = Number(document.getElementById('range-start').getAttribute('aria-valuenow'));
+    const end = Number(document.getElementById('range-end').getAttribute('aria-valuenow'));
+    const x = 1 + (wave.clientWidth - 2) * (${time} - start) / (end - start);
+    const target = ${row} < 0 ? document.querySelector('.watch-heading') : document.querySelectorAll('.watch-row')[${row}];
+    const box = target.getBoundingClientRect();
+    wave.dispatchEvent(new MouseEvent('click', { clientX: Math.ceil(rect.left + x), clientY: box.top + box.height / 2, bubbles: true }));
   })()`);
   async function wait(expression, info) {
     for (let attempt = 0; attempt < 90; attempt++) {
@@ -186,7 +190,7 @@ app.whenReady().then(async () => {
   assert.deepEqual(await evaluate("[...document.querySelectorAll('.editor-panel .panel-header .file-actions button')].map(button => button.id)"), ['new', 'open', 'save']);
   assert.deepEqual(await evaluate("[...document.querySelectorAll('.diagram-zoom > *')].map(control => control.id)"),
     ['diagram-out', 'diagram-scale', 'diagram-in', 'diagram-fit']);
-  assert(await evaluate("document.querySelector('#wave-out + #wave-fit + #wave-in') !== null"));
+  assert(await evaluate("document.querySelector('#wave-out + #wave-in + #wave-fit') !== null"));
   assert(await evaluate("['diagram-fit', 'wave-fit', 'colors'].every(id => { const b = document.getElementById(id); return b.querySelector('svg path') && b.getAttribute('aria-label'); })"));
   assert(await evaluate("[...document.querySelectorAll('.diagram-zoom button')].every(b => b.disabled)"));
   assert.equal(await value('diagram-scale'), '—');
@@ -645,8 +649,43 @@ app.whenReady().then(async () => {
     webContents.sendInputEvent({type:'mouseMove', x:x+dx, y, modifiers:['leftButtonDown']});
     webContents.sendInputEvent({type:'mouseUp', x:x+dx, y, button:'left', clickCount:1});
   };
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.watch-heading span')].map(item => item.textContent)"), ['信号', '值', '进制']);
+  assert(await evaluate(`(() => {
+    const [name, value, base] = document.querySelectorAll('.watch-heading span');
+    const box = el => el.getBoundingClientRect();
+    const center = el => box(el).left + box(el).width / 2;
+    return box(name).right <= box(value).left && [...document.querySelectorAll('.watch-row')].every(row =>
+      center(value) === center(row.querySelector('.watch-value')) && center(base) === center(row.querySelector('.radix-chip'))
+      && box(row.querySelector('.watch-name')).right <= box(value).left);
+  })()`), 'waveform columns match their headings');
+  const marker = "parseFloat(document.getElementById('range-cursor').style.left)";
+  const cursorVisible = `(() => {
+    const wave = document.getElementById('wave');
+    const pixels = wave.getContext('2d').getImageData(0, Math.round(7 * devicePixelRatio), wave.width, 1).data;
+    let amber = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (pixels[i] === 250 && pixels[i+1] === 196 && pixels[i+2] === 107) amber++;
+    }
+    return amber > 52 * devicePixelRatio;
+  })()`;
+  assert(await evaluate(cursorVisible), 'cursor badge fits at time zero');
+  await waveClick(50, -1);
+  await wait(marker + " === 50", 'time scale seeks to 50 ns and updates the window marker');
+  await click('wave-in');
+  assert.equal(await value('range-label'), '25–75 ns');
+  await waveClick(37.5, -1);
+  await wait(marker + " === 37.5", 'time scale accounts for zoom and window offset');
+  await click('wave-out');
+  await waveClick(100, -1);
+  await wait(marker + " === 100", 'seek to end');
+  assert(await evaluate(cursorVisible), 'cursor badge fits at the end');
+  await click('rewind');
+  await wait(marker + " === 0", 'rewind resets the window marker');
+  console.log('OK waveform columns, cursor labels at both edges and timeline seeks after zoom');
   await dragHandle('range-start', 80);
   await wait("Number(document.getElementById('range-start').getAttribute('aria-valuenow')) > 0", 'range start drag');
+  assert(!await evaluate(cursorVisible), 'hide the time badge outside the visible interval');
+  assert.equal(await evaluate(marker), 0, 'panning leaves the absolute time marker in place');
   await dragHandle('range-end', -80);
   await wait("Number(document.getElementById('range-end').getAttribute('aria-valuenow')) < 100", 'range end drag');
   const initialSpan = await evaluate("document.getElementById('range-window').style.width");

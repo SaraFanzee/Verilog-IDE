@@ -874,7 +874,9 @@ function draw() {
   el('current-time').textContent = now;
   el('total-time').textContent = total;
   el('simulation-time').textContent = now + total;
-  playbackProgress.value = displayCursor / end;
+  const progress = displayCursor / end;
+  playbackProgress.value = progress;
+  el('range-cursor').style.left = (100 * progress) + '%';
   renderPlaybackStatus();
   el('preview').textContent = !design ? '' : simulationError ? t('simUnavailable') : (frame?.computed ?? -1) < viewEnd()
     ? t('computing', { time: Math.max(0, nsAt(frame?.computed ?? 0)) })
