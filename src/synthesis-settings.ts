@@ -1,10 +1,10 @@
+import { bindTabs } from './tabs';
 import { t } from './i18n';
 import type { BuildOptions } from './protocol';
 
 export function bindSynthesisSettings(onChange: () => void) {
   const dialog = document.querySelector<HTMLDialogElement>('#settings-dialog')!;
   const form = dialog.querySelector('form')!;
-  const tabs = [...form.querySelectorAll<HTMLButtonElement>('[role=tab]')];
   const standard = form.querySelector('select')!;
   const input = (id: string) => form.querySelector<HTMLInputElement>('#' + id)!;
   const area = (id: string) => form.querySelector<HTMLTextAreaElement>('#' + id)!;
@@ -35,36 +35,14 @@ export function bindSynthesisSettings(onChange: () => void) {
       onChange();
     }
   };
-  document.getElementById('settings-cancel')!.onclick = () => dialog.close();
   document.getElementById('add-include')!.onclick = async () => {
     const path = await window.desktop.directory();
     if (path && dialog.open) area('includes').value = [...lines('includes'), path].join('\n');
   };
 
-  function activate(active: HTMLButtonElement) {
-    for (const tab of tabs) {
-      const selected = tab === active;
-      tab.tabIndex = selected ? 0 : -1;
-      tab.setAttribute('aria-selected', String(selected));
-      document.getElementById(tab.getAttribute('aria-controls')!)!.hidden = !selected;
-    }
-  }
-  tabs.forEach((tab, index) => {
-    tab.onclick = () => activate(tab);
-    tab.onkeydown = event => {
-      const keys: Record<string, number> = {
-        ArrowLeft: (index + tabs.length - 1) % tabs.length, ArrowRight: (index + 1) % tabs.length,
-        Home: 0, End: tabs.length - 1,
-      };
-      const next = tabs[keys[event.key]];
-      if (!next) return;
-      event.preventDefault();
-      activate(next);
-      next.focus();
-    };
-  });
+  const activate = bindTabs({ general: 'general-tab', inputs: 'inputs-tab', commands: 'commands-tab' });
   // Reveal the invalid control before Chromium tries to focus it on submission.
-  input('top').oninvalid = () => activate(tabs[0]);
+  input('top').oninvalid = () => activate('general');
 
   const hint = document.getElementById('option-hint')!;
   const descriptions: Record<string, () => string> = {
@@ -83,7 +61,7 @@ export function bindSynthesisSettings(onChange: () => void) {
   }
   document.getElementById('settings')!.onclick = () => {
     form.reset();
-    activate(tabs[0]);
+    activate('general');
     hint.textContent = descriptions.standard();
     dialog.showModal();
   };

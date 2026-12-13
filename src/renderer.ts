@@ -1,3 +1,4 @@
+import { bindTabs } from './tabs';
 import { bindDiagnostics } from './diagnostics';
 import { memoryEditor } from './memory-editor';
 import * as monaco from 'monaco-editor/esm/vs/editor/editor.main.js';
@@ -33,7 +34,6 @@ const workspace = bindWorkspace(el('workspace'), el('editor-layout'));
 const languageControl = button('interface-language');
 const languageMenu = el('language-options');
 const languageChoices = languageMenu.querySelectorAll('button');
-const modes = ['rtl', 'gate'] as const;
 let selectedMode: BuildOptions['mode'] = 'rtl';
 const settings = bindSynthesisSettings(inputsChanged);
 const options = (): BuildOptions => ({ ...settings.options, mode: selectedMode });
@@ -117,8 +117,9 @@ let watched = new Set<string>();
 const probes = new Map<string, Signal>();
 const displayRadices = new Map<string, Radix>();
 let chipType = '';
-const inspectorTabs = ['signals', 'parts', 'memory'] as const;
-let inspector: typeof inspectorTabs[number] = 'signals';
+type Inspector = 'signals' | 'parts' | 'memory';
+let inspector: Inspector = 'signals';
+const selectInspector = bindTabs({ signals: 'show-signals', parts: 'show-parts', memory: 'show-memory' }, showInspector);
 const palette = bindPaletteEditor(draw);
 const clockOverrides = new Map<string, number>();
 const cellDelays = new Map<string, number>();
@@ -188,10 +189,6 @@ function setWatched(signal: Signal, watch: boolean) {
 function signalMenu(signal: Signal, x: number, y: number, radixOnly = false, aliases?: Signal[]) {
   if (!signal.bits) return;
   const menu = el('signal-menu');
-  const title = document.createElement('div');
-  title.className = 'signal-menu-title';
-  title.textContent = signal.name;
-  menu.replaceChildren(title);
   if (aliases && aliases.length > 1) {
     const variable = document.createElement('select');
     variable.setAttribute('aria-label', t('chooseWireSignal'));
@@ -199,6 +196,11 @@ function signalMenu(signal: Signal, x: number, y: number, radixOnly = false, ali
     variable.value = signal.id;
     variable.onchange = () => signalMenu(aliases.find(s => s.id === variable.value)!, x, y, radixOnly, aliases);
     menu.replaceChildren(variable);
+  } else {
+    const title = document.createElement('div');
+    title.className = 'signal-menu-title';
+    title.textContent = signal.name;
+    menu.replaceChildren(title);
   }
   const action = (label: string, run: () => void, checked?: boolean) => {
     const item = document.createElement('button');
@@ -705,14 +707,13 @@ function signalRow(signal: Signal) {
   return li;
 }
 
+function showInspector(tab: Inspector) {
+  inspector = tab;
+  selectInspector(tab);
+  renderInspector();
+}
+
 function renderInspector() {
-  for (const tab of inspectorTabs) {
-    const control = button('show-' + tab);
-    const active = inspector === tab;
-    control.setAttribute('aria-selected', String(active));
-    control.tabIndex = active ? 0 : -1;
-    el(control.getAttribute('aria-controls')!).hidden = !active;
-  }
   const count = el('inspector-count');
   count.title = t(inspector === 'parts' ? 'totalParts' : inspector === 'signals' ? 'signals' : 'memories');
   if (inspector === 'memory') {
@@ -993,8 +994,7 @@ function submitEdit(signal: Signal, time: number, value: Vector, duration: Durat
 }
 function handlePart(part: Part, alternate: boolean) {
   if (part.child && alternate && memory.openScope(part.child)) {
-    inspector = 'memory';
-    renderInspector();
+    showInspector('memory');
     return;
   }
   if (part.child) { scopes.push(part.child); showScope(); return; }
@@ -1172,47 +1172,18 @@ on('open', 'click', () => {
 on('save', 'click', () => { void save(); });
 editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => { void save(); });
 editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyS, () => { void save(true); });
+const selectMode = bindTabs({ rtl: 'mode-rtl', gate: 'mode-gate' }, mode => {
+  if (selectedMode === mode) return;
+  setModeTab(mode);
+  void synthesize();
+});
 function setModeTab(mode: BuildOptions['mode']) {
   const focusTab = document.activeElement?.closest('.mode-tabs');
   selectedMode = mode;
-  for (const level of modes) {
-    const tab = button('mode-' + level);
-    tab.setAttribute('aria-selected', String(level === mode));
-    tab.tabIndex = level === mode ? 0 : -1;
-  }
-  el('schematic').setAttribute('aria-labelledby', 'mode-' + mode);
+  selectMode(mode);
   if (focusTab) button('mode-' + mode).focus();
 }
-for (const mode of modes) {
-  const tab = button('mode-' + mode);
-  tab.onclick = () => {
-    if (selectedMode === mode) return;
-    setModeTab(mode);
-    void synthesize();
-  };
-  tab.onkeydown = event => {
-    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-    event.preventDefault();
-    const target = event.key === 'Home' ? 'rtl' : event.key === 'End' ? 'gate' : modes.find(level => level !== mode)!;
-    button('mode-' + target).click();
-  };
-}
 on('synthesize', 'click', () => { workspace.showSplit(); void synthesize(); });
-inspectorTabs.forEach((tab, index) => {
-  const control = button('show-' + tab);
-  control.onclick = () => { inspector = tab; renderInspector(); };
-  control.onkeydown = event => {
-    const last = inspectorTabs.length - 1;
-    const next = event.key === 'Home' ? 0 : event.key === 'End' ? last
-      : event.key === 'ArrowLeft' ? (index + last) % inspectorTabs.length
-      : event.key === 'ArrowRight' ? (index + 1) % inspectorTabs.length : -1;
-    if (next < 0) return;
-    event.preventDefault();
-    const target = button('show-' + inspectorTabs[next]);
-    target.click();
-    target.focus();
-  };
-});
 on('signal-filter', 'input', renderInspector);
 on('rewind', 'click', () => { stop(); seek(0); });
 on('step', 'click', () => seek(cursor + 1));
@@ -1221,20 +1192,19 @@ on('play', 'click', toggleRun);
 on('diagram-in', 'click', () => schematic.scale(1.25));
 on('diagram-out', 'click', () => schematic.scale(.8));
 on('diagram-fit', 'click', () => schematic.fit());
-on('critical-path', 'click', () => {
-  const toggle = button('critical-path');
-  toggle.setAttribute('aria-pressed', String(toggle.getAttribute('aria-pressed') !== 'true'));
-  refreshCriticalPath();
-});
+function bindToggle(id: string, changed: () => void) {
+  const control = button(id);
+  control.onclick = () => {
+    control.setAttribute('aria-pressed', String(control.getAttribute('aria-pressed') !== 'true'));
+    changed();
+  };
+}
+bindToggle('critical-path', refreshCriticalPath);
 on('wave-in', 'click', () => zoomWave(.5));
 on('wave-out', 'click', () => zoomWave(2));
 on('wave-fit', 'click', () => setView(0, end));
 bindWaveRange();
-on('follow', 'click', () => {
-  const toggle = button('follow');
-  toggle.setAttribute('aria-pressed', String(toggle.getAttribute('aria-pressed') !== 'true'));
-  focusCursor(); request();
-});
+bindToggle('follow', () => { focusCursor(); request(); });
 function changeAllDelays(zero: boolean) {
   if (!design) return;
   stop();
@@ -1250,8 +1220,6 @@ function changeAllDelays(zero: boolean) {
 }
 on('zero-delays', 'click', () => changeAllDelays(true));
 on('reset-delays', 'click', () => changeAllDelays(false));
-on('value-cancel', 'click', () => dialog('value-dialog').close());
-on('clock-cancel', 'click', () => dialog('clock-dialog').close());
 const timingErrors = { 'step-size': 'invalidStepField', period: 'invalidPeriodField', end: 'invalidEndField' } as Record<string, MessageKey>;
 const timingForm = el<HTMLFormElement>('timing');
 let timingTimer: ReturnType<typeof setTimeout> | undefined;

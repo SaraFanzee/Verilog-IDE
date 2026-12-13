@@ -1,3 +1,4 @@
+import { bindTabs } from './tabs';
 import { t, translate } from './i18n';
 import type { BuildResult, Diagnostic } from './protocol';
 import { bindDivider } from './workspace';
@@ -29,10 +30,7 @@ export function bindDiagnostics(filename: (id: string) => string, navigate: (ite
   const toggle = document.getElementById('log-toggle')!;
   const list = document.getElementById('diagnostics')!;
   const log = document.getElementById('log')!;
-  const tabs = {
-    diagnostics: document.getElementById('diagnostic-tab')!,
-    log: document.getElementById('log-tab')!,
-  };
+  const selectTab = bindTabs({ diagnostics: 'diagnostic-tab', log: 'log-tab' }, show);
   const icons = {
     error: document.querySelector('.summary[data-severity="error"] svg')!,
     warning: document.querySelector('.summary[data-severity="warning"] svg')!,
@@ -49,27 +47,10 @@ export function bindDiagnostics(filename: (id: string) => string, navigate: (ite
     toggle.setAttribute('aria-label', toggle.title);
   }
   function show(view: View) {
-    list.hidden = view !== 'diagnostics';
-    log.hidden = view !== 'log';
-    for (const [name, tab] of Object.entries(tabs)) {
-      tab.setAttribute('aria-selected', String(view === name));
-      tab.tabIndex = view === name ? 0 : -1;
-    }
+    selectTab(view);
     expand(true);
   }
   toggle.onclick = () => expand(pane.hidden);
-  for (const view of ['diagnostics', 'log'] as const) {
-    const tab = tabs[view];
-    tab.onclick = () => show(view);
-    tab.onkeydown = event => {
-      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-      event.preventDefault();
-      const next = event.key === 'Home' ? 'diagnostics' : event.key === 'End' ? 'log'
-        : view === 'log' ? 'diagnostics' : 'log';
-      show(next);
-      tabs[next].focus();
-    };
-  }
   bindDivider(grip, event => {
     const bounds = pane.getBoundingClientRect();
     const editor = document.getElementById('editor')!;

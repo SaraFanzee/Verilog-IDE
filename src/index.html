@@ -296,7 +296,7 @@
         <aside class="command-hint"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 5 7 7-7 7m9 0h7"/></svg><span id="commands-hint" data-i18n="commandsHint"></span></aside>
       </section>
       <div class="dialog-actions">
-        <button type="button" id="settings-cancel" data-i18n="cancel"></button>
+        <button type="button" id="settings-cancel" commandfor="settings-dialog" command="close" data-i18n="cancel"></button>
         <button type="submit" id="settings-save" class="primary" value="save" data-i18n="save"></button>
       </div>
     </form>
@@ -355,7 +355,7 @@
       <h2 id="mem-change-title"></h2>
       <label><span></span><textarea rows="4" spellcheck="false" required></textarea></label>
       <div class="mem-error" role="alert"></div>
-      <div class="dialog-actions"><button type="button" data-i18n="cancel"></button><button class="primary"></button></div>
+      <div class="dialog-actions"><button type="button" commandfor="memory-change" command="close" data-i18n="cancel"></button><button class="primary"></button></div>
     </form>
   </dialog>
   <dialog id="color-dialog" class="tool-dialog" aria-labelledby="color-title">
@@ -397,7 +397,7 @@
         </div>
         <p id="value-error" class="error" role="alert"></p>
       </div>
-      <div class="dialog-actions"><button type="button" id="value-cancel" data-i18n="cancel"></button><button type="submit" class="primary" data-i18n="writeStimulus"></button></div>
+      <div class="dialog-actions"><button type="button" id="value-cancel" commandfor="value-dialog" command="close" data-i18n="cancel"></button><button type="submit" class="primary" data-i18n="writeStimulus"></button></div>
     </form>
   </dialog>
   <dialog id="clock-dialog" class="tool-dialog" aria-labelledby="clock-title clock-name">
@@ -415,7 +415,7 @@
         <small id="clock-hint"></small>
         <p id="clock-error" class="error" role="alert"></p>
       </div>
-      <div class="dialog-actions"><button type="button" id="clock-cancel" data-i18n="cancel"></button><button type="submit" class="primary" data-i18n="save"></button></div>
+      <div class="dialog-actions"><button type="button" id="clock-cancel" commandfor="clock-dialog" command="close" data-i18n="cancel"></button><button type="submit" class="primary" data-i18n="save"></button></div>
     </form>
   </dialog>
   <script src="renderer.js"></script>

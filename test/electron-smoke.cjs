@@ -371,9 +371,21 @@ app.whenReady().then(async () => {
   assert.match(await value('option-hint'), /--std 1800-2023/);
   await click('abc');
   assert.match(await value('option-hint'), /ABC/);
+  const moveTab = async (keyName, id) => {
+    await key(keyName);
+    await wait(`document.activeElement.id === '${id}'`, 'focus ' + id);
+    assert(await evaluate(`(() => {
+      const active = document.activeElement;
+      const panel = document.getElementById(active.getAttribute('aria-controls'));
+      return !panel.hidden && panel.getAttribute('aria-labelledby') === active.id &&
+        [...active.closest('[role=tablist]').querySelectorAll('[role=tab]')].every(tab =>
+          tab.tabIndex === (tab === active ? 0 : -1) && tab.getAttribute('aria-selected') === String(tab === active));
+    })()`), 'one selected tab connected to the visible panel: ' + id);
+  };
   await evaluate("document.getElementById('general-tab').focus()");
-  await key('Right');
-  await wait(settingsTab + " === 'inputs-tab'", 'settings keyboard navigation');
+  await moveTab('End', 'commands-tab');
+  await moveTab('Home', 'general-tab');
+  await moveTab('Right', 'inputs-tab');
   await evaluate("document.getElementById('defines').value='WIDTH=8'");
   await click('commands-tab');
   await evaluate("document.getElementById('extra-commands').value='check'");
@@ -401,7 +413,9 @@ app.whenReady().then(async () => {
   await click('synthesize');
   await wait("document.querySelector('#schematic svg') && document.getElementById('preview').textContent.includes('100 ns')", 'synthesis and waveform');
   await click('mode-rtl');
-  assert.deepEqual(synthesisModes, ['rtl']);
+  await evaluate("document.getElementById('mode-rtl').focus()");
+  await moveTab('Home', 'mode-rtl');
+  assert.deepEqual(synthesisModes, ['rtl'], 'reselecting the active mode does not trigger synthesis');
   assert.equal(await evaluate("document.getElementById('duration').value"), 'period');
   assert((await value('log')).includes('check\nwrite_json design.json'));
   assert(await evaluate("Math.abs(document.querySelector('.editor-panel').clientWidth / document.getElementById('workspace').clientWidth - .25) < .01"));
@@ -438,10 +452,10 @@ app.whenReady().then(async () => {
   assert.equal(await value('show-signals'), '信号');
   assert.equal(await evaluate("document.querySelectorAll('.signal-columns span').length"), 5);
   await evaluate("document.getElementById('show-signals').focus()");
-  await key('Right');
-  await wait("document.querySelector('#show-parts[aria-selected=true]:focus')", 'keyboard selects components');
-  await key('Left');
-  await wait("document.querySelector('#show-signals[aria-selected=true]:focus')", 'keyboard returns to signals');
+  await moveTab('Right', 'show-parts');
+  await moveTab('Left', 'show-signals');
+  await moveTab('Left', 'show-memory');
+  await moveTab('Right', 'show-signals');
   assert(await evaluate("document.querySelector('#step path').getAttribute('d') !== document.querySelector('#cycle path').getAttribute('d')"), 'distinct step and cycle icons');
   assert(await evaluate(`[...document.querySelectorAll('#signals .signal-row')].every(row => {
     const columns = ['.watch-mark', '.signal-name', '.tag', '.signal-value', '.radix-chip']
@@ -643,6 +657,7 @@ app.whenReady().then(async () => {
   await changeSelect('value-radix', 'hex');
   assert.equal(await evaluate("document.getElementById('value-input').value"), 'Z');
   await click('value-cancel');
+  assert.equal(await evaluate("document.querySelector('#value-dialog').open"), false);
   await click('wave-fit');
   await openPart('data_in');
   assert(await evaluate("document.querySelector('#value-duration:disabled').value === 'end'"));
@@ -671,6 +686,12 @@ app.whenReady().then(async () => {
   await saveClock();
   await openPart('clk');
   assert.deepEqual(await clockState(), [true, true, '1', '1000 MHz']);
+  await click('clock-follow');
+  await editField('clock-period', '4');
+  await click('clock-cancel');
+  assert.equal(await evaluate("document.querySelector('#clock-dialog').open"), false);
+  await openPart('clk');
+  assert.deepEqual(await clockState(), [true, true, '1', '1000 MHz'], 'cancel discards an independent period');
   await click('clock-cancel');
   console.log('OK clock modes, frequency, stimulus intervals and lossless radix changes');
   await click('colors');
@@ -1437,6 +1458,7 @@ app.whenReady().then(async () => {
   await setWord('11 22 33 44 55');
   assert(await evaluate("document.querySelector('#memory-change').open && !!document.querySelector('.mem-error').textContent"));
   await evaluate("document.querySelector('#memory-change button').click()");
+  assert.equal(await evaluate("document.querySelector('#memory-change').open"), false);
   assert.equal(await evaluate(word),'07');
   await evaluate("document.querySelector('#memory-pane button[title=rom]').click()");
   assert(await evaluate("document.querySelector('#mem-edit').disabled"));
@@ -1519,8 +1541,7 @@ endmodule` },
   assert.equal(await value('log'), rawLog);
   assert(await evaluate("document.getElementById('diagnostics').hidden && !document.getElementById('log').hidden"));
   await evaluate("document.getElementById('log-tab').focus()");
-  await key('Left');
-  await wait("document.getElementById('diagnostic-tab').getAttribute('aria-selected') === 'true'", 'keyboard switches output tabs');
+  await moveTab('Left', 'diagnostic-tab');
   const resize = await evaluate(`(() => {
     const r = document.getElementById('diagnostic-grip').getBoundingClientRect();
     return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
