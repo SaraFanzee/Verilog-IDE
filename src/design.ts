@@ -1,3 +1,4 @@
+import { checkStorage, memoriesOf, type Memory } from './memory';
 import { LocalizedError, message } from './i18n';
 import type { Bit, Cell, Direction, Netlist } from './protocol';
 
@@ -50,6 +51,7 @@ export interface Design {
   constants: { bit: number; value: Logic }[];
   initial: Map<number, Logic>;
   bitCount: number;
+  memories?: Memory[];
 }
 
 const signalId = (path: string[]) => JSON.stringify(path);
@@ -57,6 +59,7 @@ const clockName = /^(clk|clock)(?:$|[_0-9])|(?:^|_)(clk|clock)$/i;
 const visible = (name: string, hidden?: number) => !hidden && !name.startsWith('$');
 
 export function compile(netlist: Netlist, top: string, source?: Netlist): Design {
+  const memories: Memory[] = [];
   const scopes: Scope[] = [];
   const signals = new Map<string, Signal>();
   const cells: Part[] = [];
@@ -130,6 +133,11 @@ export function compile(netlist: Netlist, top: string, source?: Netlist): Design
       if (!visible(name, net.hide_name) || signals.has(id)) continue;
       signals.set(id, { id, name: [...path.slice(1), name].join('.'), width: net.bits.length, editable: false, clock: false, signed: !!net.signed });
     }
+    const original = source?.modules[moduleName];
+    if (original?.memories) memories.push(...memoriesOf(original, moduleName, path, name => {
+      const net = mod.netnames[name];
+      return net && mapBits(net.bits);
+    }));
     for (const [name, cell] of Object.entries(mod.cells)) {
       const childModule = netlist.modules[cell.type];
       const pins = Object.entries(cell.connections).map(([port, bits]) => ({
@@ -150,7 +158,10 @@ export function compile(netlist: Netlist, top: string, source?: Netlist): Design
   for (const signal of signals.values()) if (signal.bits) signal.bits = canonical(signal.bits);
   for (const constant of constants) constant.bit = find(constant.bit);
   // Initialization attributes belong to the resolved net even when it is aliased.
-  return { root: scopes[0].id, scopes, signals: [...signals.values()], cells, constants, initial: new Map([...initial].map(([bit, value]) => [find(bit), value])), bitCount: parents.length };
+  for (const m of memories) m.words = m.words.map(word => word && canonical(word));
+  if (memories.length) checkStorage(memories, cells, [...constants.map(c => c.bit),
+    ...[...signals.values()].filter(s => s.editable).flatMap(s => s.bits ?? []).filter(b => typeof b === 'number')]);
+  return { memories, root: scopes[0].id, scopes, signals: [...signals.values()], cells, constants, initial: new Map([...initial].map(([bit, value]) => [find(bit), value])), bitCount: parents.length };
 }
 
 export type Radix = 'bin' | 'hex' | 'uint' | 'int';

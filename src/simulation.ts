@@ -1,3 +1,4 @@
+import type { Deposit } from './memory';
 import { LocalizedError, message } from './i18n';
 import { makeCell } from './cells';
 import type { CellMemory } from './cells';
@@ -30,6 +31,8 @@ function upperBound<T>(changes: Change<T>[], time: number) {
 }
 
 export class Simulation {
+  private deposits = new Map<number, Deposit[]>();
+  private readonly storage = new Map<number, {cell: number; lane: number}>();
   private readonly traces: Change<Logic>[][];
   private readonly inputs: Signal[];
   private readonly timeline = new Map<string, Change<Vector>[]>();
@@ -47,6 +50,9 @@ export class Simulation {
     this.models = design.cells.map(makeCell);
     this.dependents = Array.from({ length: design.bitCount }, () => []);
     for (const [index, cell] of design.cells.entries()) {
+      if (design.memories?.length) cell.pins.find(p => p.name === 'Q')?.bits.forEach((bit, lane) => {
+        if (typeof bit === 'number') this.storage.set(bit, { cell: index, lane });
+      });
       const bits = new Set(cell.pins.filter(pin => pin.direction !== 'output').flatMap(pin => pin.bits));
       for (const bit of bits) if (typeof bit === 'number') this.dependents[bit].push(index);
     }
@@ -76,7 +82,7 @@ export class Simulation {
   }
 
   setTiming(timing: Timing, resetInputs: boolean) {
-    if (resetInputs) { this.timeline.clear(); this.clockPeriods.clear(); }
+    if (resetInputs) { this.deposits.clear(); this.timeline.clear(); this.clockPeriods.clear(); }
     if (resetInputs || timing.period !== this.timing.period) this.invalidate(0);
     this.timing = timing;
   }
@@ -131,6 +137,24 @@ export class Simulation {
     this.timeline.set(id, [...prefix, { time: start, value: [...value] }, ...suffix]);
     this.invalidate(start);
     return start;
+  }
+
+  replaceDeposits(events: Deposit[]) {
+    const next = new Map<number, Deposit[]>();
+    const memories = new Map(this.design.memories?.map(m => [m.id, m]));
+    for (const event of events) {
+      const m = memories.get(event.id);
+      if (!m?.writable[event.index] || !Number.isSafeInteger(event.time) || event.time < 0 ||
+          event.value.length !== m.width || event.value.some(b => !['0','1','x','z'].includes(b))) throw Error('Invalid memory deposit');
+      if (!next.has(event.time)) next.set(event.time, []);
+      next.get(event.time)!.push(event);
+    }
+    let first = Infinity;
+    for (const time of new Set([...next.keys(), ...this.deposits.keys()])) {
+      if (JSON.stringify(next.get(time)) !== JSON.stringify(this.deposits.get(time))) first = Math.min(first, time);
+    }
+    this.deposits = next;
+    if (first !== Infinity) this.invalidate(first);
   }
 
   private invalidate(start: number) {
@@ -195,8 +219,31 @@ export class Simulation {
     for (const event of due) commit(event);
     settle();
     if (time === 0) this.models.forEach((_, index) => dirty.add(index));
-    for (let delta = 0; dirty.size; delta++) {
-      if (delta === 128) throw new LocalizedError(message('unstableFeedback', { time }));
+    let edits = this.deposits.get(time);
+    for (let delta = 0; dirty.size || edits; delta++) {
+      // Finish normal delta cycles, then atomically replace storage and Q.
+      // Invalidate older delayed Q events without suppressing future edges.
+      if (!dirty.size && edits) {
+        const written = new Set<number>();
+        for (const edit of edits) {
+          const memory = this.design.memories!.find(m => m.id === edit.id)!;
+          memory.words[edit.index]!.forEach((bit, i) => {
+            const {cell, lane} = this.storage.get(bit as number)!;
+            state.memory[cell].state![lane] = edit.value[i];
+            written.add(cell);
+          });
+        }
+        for (const cell of written) {
+          const q = state.memory[cell].state!;
+          state.requested[cell] = q.join('');
+          state.tokens[cell]++;
+          drive(this.design.cells[cell].pins.find(p => p.name === 'Q')!.bits, q, cell);
+        }
+        edits = undefined;
+        settle();
+        continue;
+      }
+      if (delta >= 128) throw new LocalizedError(message('unstableFeedback', { time }));
       const batch = [...dirty];
       dirty.clear();
       for (const index of batch) {

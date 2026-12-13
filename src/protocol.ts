@@ -18,6 +18,7 @@ export interface BuildOptions {
   includes: string[];
   defines: string[];
   parameters: string[];
+  images?: import('./memory').Image[];
   extraCommands?: string[];
 }
 
@@ -45,6 +46,7 @@ export interface Cell {
   port_directions: Record<string, Direction>;
 }
 export interface Module {
+  memories?: Record<string, { width: number; size: number; start_offset: number; hide_name: number }>;
   attributes?: Record<string, string>;
   ports: Record<string, Port>;
   netnames: Record<string, Net>;

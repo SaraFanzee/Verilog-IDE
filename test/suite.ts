@@ -66,6 +66,49 @@ await test('memory files resolve beside each source, including identical names i
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+await test('memory images, deposit precedence, delayed writes, rewind and removal', async () => {
+  const fixture = source(`module top(input clk,we,input [1:0] a,input [7:0] d,output [7:0] y,z);
+    reg [7:0] ram[0:3],rom[0:3];
+    initial begin ram[0]=7;rom[0]=12;rom[1]=13;rom[2]=8;rom[3]=9;end
+    always @(posedge clk) if(we) ram[a]<=d;
+    assign y=ram[a];assign z=rom[a];endmodule`);
+  for (const mode of ['rtl', 'gate'] as const) {
+    const images = [{ module:'top', name:'rom', start:0, words: ['aa','bb','cc','dd'].map(v => parseValue(v,8,'hex')) }];
+    const result = await hdlJob([fixture], { ...options, mode, images }, false);
+    assert(result.ok && result.netlist && result.top, result.log);
+    const design = compile(result.netlist, result.top, result.sourceNetlist);
+    const ram = design.memories!.find(m => m.name === 'ram')!;
+    const rom = design.memories!.find(m => m.name === 'rom')!;
+    assert(ram.writable.every(Boolean), mode);
+    assert(!rom.writable.some(Boolean));
+    const signal = (name:string) => design.signals.find(s => s.name === name)!;
+    const sim = new Simulation(design, { period: 100, end: 300 });
+    sim.edit(signal('we').id,0,['1'],'end');
+    sim.edit(signal('d').id,0,parseValue('35',8,'hex'),'end');
+    const event = { id:ram.id,index:0,time:50,value:parseValue('af',8,'hex') };
+    assert.throws(() => sim.replaceDeposits([{...event,id:rom.id}]));
+    sim.advance(300);
+    const read = (time:number) => formatValue(sim.value(ram.words[0]!,time),'hex');
+    assert.equal(formatValue(sim.value(signal('z').bits!,90),'hex'),'AA');
+    assert.equal(read(49),'07');
+    assert.equal(read(90),'35');
+    sim.replaceDeposits([event]);
+    sim.advance(300);
+    assert.equal(read(50),'AF');
+    assert.equal(read(90),'AF');
+    assert.equal(formatValue(sim.value(signal('y').bits!,90),'hex'),'AF');
+    assert.equal(read(190),'35');
+    sim.replaceDeposits([]);
+    sim.advance(300);
+    assert.equal(read(90),'35');
+    sim.setDelays(Object.fromEntries(design.cells.map(c => [c.type,0])));
+    sim.replaceDeposits([event]);
+    sim.advance(300);
+    assert.equal(read(50),'AF');
+    assert.equal(read(150),'35');
+  }
+});
+
 await test('radices and four-state vector input', () => {
   assert.deepEqual(parseValue('-2', 4, 'int'), ['0', '1', '1', '1']);
   assert.equal(formatValue(parseValue('0xf', 8, 'hex'), 'uint'), '15');

@@ -11,6 +11,7 @@ export interface View {
   watched: Pick<Signal, 'id' | 'bits'>[];
 }
 type Mutation =
+  | { type: 'deposits'; events: import('./memory').Deposit[] }
   | { type: 'load'; design: Design; timing: Timing }
   | { type: 'edit'; id: string; time: number; value: Vector; duration: Duration }
   | { type: 'delay'; cell: string; delay: number }
@@ -89,6 +90,7 @@ worker.onmessage = ({ data }: MessageEvent<Request>) => {
         if (previous?.design.root === command.design.root) simulation.reuseInputs(previous);
         break;
       }
+      case 'deposits': simulation?.replaceDeposits(command.events); break;
       case 'edit': simulation?.edit(command.id, command.time, command.value, command.duration); break;
       case 'delay': simulation?.setDelay(command.cell, command.delay); break;
       case 'delays': simulation?.setDelays(command.values); break;

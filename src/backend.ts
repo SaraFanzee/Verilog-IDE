@@ -1,3 +1,4 @@
+import { applyImages } from './memory';
 import { errorMessage, LocalizedError, message } from './i18n';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -62,6 +63,8 @@ function buildScript(options: BuildOptions, files: string[], includes: string[],
   const commands = ['read_slang -F inputs.f'];
   if (lint) return { args, script: commands[0] };
   commands.push('hierarchy -check -auto-top', 'proc', 'write_json source.json');
+  const prepare = commands.join('\n');
+  if (options.images?.length) commands.splice(0, commands.length, 'read_json source.json');
   if (observe) commands.push('setattr -set keep 1 w:*');
   if (mode === 'gate') {
     // Relative ABC scratch paths work with spaces and '#' in user profiles.
@@ -75,7 +78,7 @@ function buildScript(options: BuildOptions, files: string[], includes: string[],
     if (optimize) commands.push('opt -keepdc');
   }
   commands.push(...(options.extraCommands ?? []), 'write_json design.json');
-  return { args, script: commands.join('\n') };
+  return { args, prepare, script: commands.join('\n') };
 }
 
 function overlayPath(path: string) {
@@ -154,14 +157,25 @@ export async function hdlJob(sources: Source[], options: BuildOptions, lint: boo
       if (!/\.(svh|vh)$/i.test(source.name)) inputs.push(relative);
     }
     if (!inputs.length) return { ok: false, log: '', logMessage: message('noInputs'), diagnostics: [] };
-    const { args, script } = buildScript(options, inputs, [...includes], lint);
-    await writeFile(join(workspace, 'job.ys'), script, 'utf8');
+    const { args, script, prepare } = buildScript(options, inputs, [...includes], lint);
     await writeFile(join(workspace, 'inputs.f'), args, 'utf8');
+    let preparation = '';
+    if (prepare && options.images?.length) {
+      await writeFile(join(workspace, 'prepare.ys'), prepare);
+      const first = await run(executable, ['-Q', '-T', '-s', 'prepare.ys'], workspace, environment);
+      if (first.code !== 0) return { ok: false, log: first.log, diagnostics: diagnostics(first.log, files) };
+      preparation = '[prepare.ys]\n' + prepare + '\n' + first.log + '\n';
+      const path = join(workspace, 'source.json');
+      const original = JSON.parse(await readFile(path, 'utf8')) as Netlist;
+      applyImages(original, options.images);
+      await writeFile(path, JSON.stringify(original));
+    }
+    await writeFile(join(workspace, 'job.ys'), script, 'utf8');
     const { code, log, truncated } = await run(executable, lint ? ['-F', 'inputs.f'] : ['-Q', '-T', '-s', 'job.ys'], workspace, environment);
     const result: BuildResult = { ok: code === 0, log, diagnostics: diagnostics(log, files) };
     if (truncated) result.logMessage = message('toolLogTruncated');
     else if (!log && code !== 0) result.logMessage = message('toolExit', { code });
-    if (!lint) result.log = `[job.ys]\n${script}\n\n[inputs.f]\n${args}\n\n${result.log}`;
+    if (!lint) result.log = preparation + `[job.ys]\n${script}\n\n[inputs.f]\n${args}\n\n${result.log}`;
     if (!result.ok || lint) return result;
     result.netlist = JSON.parse(await readFile(join(workspace, 'design.json'), 'utf8')) as Netlist;
     result.sourceNetlist = JSON.parse(await readFile(join(workspace, 'source.json'), 'utf8')) as Netlist;
