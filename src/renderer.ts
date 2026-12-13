@@ -5,10 +5,10 @@ import './style.css';
 import { errorMessage, getLocale, isEnglish, localeStorageKey, message, setLocale, startupLocale, t, translate } from './i18n';
 import type { Message, MessageKey } from './i18n';
 import { compile, formatValue, parseValue, radixShort } from './design';
-import type { Design, Logic, Part, Radix, Signal, Vector } from './design';
+import type { Design, Part, Radix, Signal, Vector } from './design';
 import type { BuildOptions, Desktop, Diagnostic, Source } from './protocol';
-import { Schematic, defaultPalette } from './schematic';
-import type { Palette } from './schematic';
+import { Schematic } from './schematic';
+import { bindPaletteEditor } from './palette-editor';
 import type { Frame, Request } from './sim-worker';
 import { defaultDelay } from './simulation';
 import { criticalPath } from './critical-path';
@@ -119,13 +119,9 @@ const displayRadices = new Map<string, Radix>();
 let chipType = '';
 const inspectorTabs = ['signals', 'parts', 'memory'] as const;
 let inspector: typeof inspectorTabs[number] = 'signals';
-let palette: Palette = { ...defaultPalette };
+const palette = bindPaletteEditor(draw);
 const clockOverrides = new Map<string, number>();
 const cellDelays = new Map<string, number>();
-try {
-  const saved = JSON.parse(localStorage.getItem('verilog-palette') ?? '{}');
-  for (const state of Object.keys(defaultPalette) as Logic[]) if (/^#[0-9a-f]{6}$/i.test(saved[state] ?? '')) palette[state] = saved[state];
-} catch { /* Defaults also work when storage is unavailable. */ }
 
 const worker = new Worker('./sim-worker.js');
 let version = 0;
@@ -984,8 +980,11 @@ function shownValue(signal: Signal, time: number) {
   }
   return frame.waves[signal.id]?.findLast(change => change.time <= time)?.value;
 }
+function editStart(time: number, duration: Duration) {
+  return duration === 'period' ? time - time % period : time;
+}
 function submitEdit(signal: Signal, time: number, value: Vector, duration: Duration) {
-  const start = duration === 'period' ? time - time % period : time;
+  const start = editStart(time, duration);
   cursor = Math.min(cursor, start);
   focusCursor();
   simulationError = '';
@@ -1018,59 +1017,125 @@ function handleWave(time: number, signal?: Signal, alternate = false) {
 
 let editing: { signal: Signal; time: number; diagram: boolean; changedRadix: boolean } | undefined;
 let valueBase: Radix = 'bin';
+const stimulusInput = input('value-input');
+const durationControl = select('value-duration');
+
+function previewStimulus() {
+  if (!editing) return;
+  el('value-error').textContent = '';
+  try {
+    const bits = parseValue(stimulusInput.value, editing.signal.width, valueBase);
+    el('value-binary').textContent = formatValue(bits, 'bin');
+  } catch {
+    el('value-binary').textContent = '—';
+  }
+}
+
+function previewDuration() {
+  if (!editing) return;
+  const duration = durationControl.value as Duration;
+  const start = editStart(editing.time, duration);
+  const stop = duration === 'end' ? end : Math.min(end, start + (duration === 'period' ? period : 1));
+  el('value-range').textContent = (start === stop ? nsAt(start) : nsAt(start) + '–' + nsAt(stop)) + ' ns';
+}
+
 function showValue(signal: Signal, time: number, duration: Duration, diagram: boolean, value?: Vector) {
   editing = { signal, time, diagram, changedRadix: false };
-  el('value-title').textContent = signal.name + ' · ' + signal.width + ' bit';
-  el('value-time').textContent = nsAt(time) + ' ns' + (diagram ? ' · ' + t('effectiveUntilEnd') : '');
-  el('value-duration-label').hidden = diagram;
-  select('value-duration').value = duration;
-  valueBase = radixFor(signal);
-  if (value?.some(bit => bit === 'x' || bit === 'z')) valueBase = 'bin';
+  el('value-name').title = el('value-name').textContent = signal.name;
+  el('value-width').textContent = signal.width + ' bit';
+  el('value-time').textContent = nsAt(time) + ' ns';
+  durationControl.disabled = diagram;
+  durationControl.value = duration;
+  valueBase = value?.some(bit => bit === 'x' || bit === 'z') ? 'bin' : radixFor(signal);
   select('value-radix').value = valueBase;
-  input('value-input').value = value ? formatValue(value, valueBase) : '';
-  el('value-error').textContent = '';
+  stimulusInput.value = value ? formatValue(value, valueBase) : '';
+  previewStimulus();
+  previewDuration();
   dialog('value-dialog').showModal();
-  input('value-input').focus();
-  input('value-input').select();
+  stimulusInput.focus();
+  stimulusInput.select();
 }
+stimulusInput.oninput = previewStimulus;
+durationControl.onchange = previewDuration;
+function convertStimulus(bits: Vector, radix: Radix) {
+  const text = formatValue(bits, radix);
+  if (radix === 'bin' || !/[XZ]/.test(text)) return text;
+  // A mixed nibble may collapse to X in hex, and decimal cannot encode mixed states.
+  if (radix === 'hex' && formatValue(parseValue(text, bits.length, radix), 'bin') === formatValue(bits, 'bin')) return text;
+  return undefined;
+}
+
 on('value-radix', 'change', () => {
   if (!editing) return;
   const next = select('value-radix').value as Radix;
-  editing.changedRadix = true;
   try {
-    const value = parseValue(input('value-input').value, editing.signal.width, valueBase);
-    input('value-input').value = formatValue(value, next);
+    const bits = parseValue(stimulusInput.value, editing.signal.width, valueBase);
+    const converted = convertStimulus(bits, next);
+    if (converted === undefined) {
+      select('value-radix').value = 'bin';
+      valueBase = 'bin';
+      stimulusInput.value = formatValue(bits, 'bin');
+      previewStimulus();
+      el('value-error').textContent = t('showingBinary');
+      return;
+    }
+    stimulusInput.value = converted;
   } catch { /* Keep unfinished input while selecting a new radix. */ }
+  editing.changedRadix = true;
   valueBase = next;
+  previewStimulus();
 });
 el<HTMLFormElement>('value-form').onsubmit = event => {
   event.preventDefault();
   if (!editing) return;
   try {
     const { signal, time, diagram } = editing;
-    const value = parseValue(input('value-input').value, signal.width, valueBase);
+    const value = parseValue(stimulusInput.value, signal.width, valueBase);
     if (editing.changedRadix) setDisplayRadix(signal, valueBase);
-    const duration = diagram ? 'end' : select('value-duration').value as Duration;
-    submitEdit(signal, time, value, duration);
+    submitEdit(signal, time, value, diagram ? 'end' : durationControl.value as Duration);
     dialog('value-dialog').close();
   } catch (error) { el('value-error').textContent = translate(errorMessage(error)); }
 };
 
+const followGlobal = input('clock-follow');
+const clockPeriod = input('clock-period');
 let clockTarget: Signal | undefined;
+let independentPeriod = '';
+
+function previewClock() {
+  const mhz = 1000 / clockPeriod.valueAsNumber;
+  el('clock-frequency').textContent = Number.isFinite(mhz) && mhz > 0 ? Number(mhz.toPrecision(6)) + ' MHz' : '—';
+  el('clock-error').textContent = '';
+}
+function displayClockMode() {
+  clockPeriod.disabled = followGlobal.checked;
+  clockPeriod.value = followGlobal.checked ? String(nsAt(period)) : independentPeriod;
+  previewClock();
+}
 function showClock(signal: Signal) {
   clockTarget = signal;
-  el('clock-title').textContent = signal.name + ' · ' + t('clockInput');
+  el('clock-name').title = el('clock-name').textContent = signal.name;
   const ticks = clockOverrides.get(signal.id);
-  input('clock-period').value = ticks === undefined ? '' : String(nsAt(ticks));
-  el('clock-error').textContent = '';
+  followGlobal.checked = ticks === undefined;
+  independentPeriod = String(nsAt(ticks ?? period));
+  const multiple = nsAt(2);
+  clockPeriod.min = clockPeriod.step = String(multiple);
+  el('clock-hint').textContent = t('clockHint', { step: stepPs, multiple });
+  displayClockMode();
   dialog('clock-dialog').showModal();
 }
+clockPeriod.oninput = () => {
+  independentPeriod = clockPeriod.value;
+  previewClock();
+};
+followGlobal.onchange = displayClockMode;
 el<HTMLFormElement>('clock-form').onsubmit = event => {
   event.preventDefault();
   if (!clockTarget) return;
-  const value = input('clock-period').value === '' ? undefined : Math.round(input('clock-period').valueAsNumber * 1000) / stepPs;
-  if (value !== undefined && (!Number.isSafeInteger(value) || value < 2 || value % 2)) {
+  const value = followGlobal.checked ? undefined : Math.round(clockPeriod.valueAsNumber * 1000) / stepPs;
+  if (value !== undefined && (!clockPeriod.validity.valid || !Number.isSafeInteger(value) || value < 2 || value % 2)) {
     el('clock-error').textContent = t('invalidClock');
+    clockPeriod.focus();
     return;
   }
   if (value === undefined) clockOverrides.delete(clockTarget.id);
@@ -1080,53 +1145,6 @@ el<HTMLFormElement>('clock-form').onsubmit = event => {
   status(message('clockUpdated'));
   dialog('clock-dialog').close();
 };
-
-const componentColors = [
-  ['input', 'inputColor', '#5b8fb2', '#1b374d'], ['output', 'output', '#bb8b56', '#4a3220'],
-  ['inout', 'inoutColor', '#5c9c90', '#203d38'], ['other', 'otherColor', '#445368', '#1c2633'],
-] as const;
-function diagramColorControl(variable: string, captionText: () => string, initial: string) {
-  const label = document.createElement('label');
-  const control = document.createElement('input');
-  control.type = 'color';
-  let color = initial;
-  try { color = localStorage.getItem(variable) ?? initial; } catch { /* Use the session color. */ }
-  control.value = color;
-  document.documentElement.style.setProperty(variable, control.value);
-  control.oninput = () => {
-    document.documentElement.style.setProperty(variable, control.value);
-    try { localStorage.setItem(variable, control.value); } catch { /* Keep the session color. */ }
-  };
-  const caption = document.createElement('span');
-  label.append(caption, control);
-  return { label, refresh: () => { caption.textContent = captionText(); } };
-}
-const componentControls = componentColors.flatMap(([kind, name, stroke, fill]) => [
-  diagramColorControl('--' + kind + '-stroke', () => t('colorBorder', { name: t(name) }), stroke),
-  diagramColorControl('--' + kind + '-fill', () => t('colorFill', { name: t(name) }), fill),
-]);
-componentControls.push(
-  diagramColorControl('--bus-outline', () => t('busBorder'), '#d4dbea'),
-  diagramColorControl('--critical-color', () => t('criticalPath'), '#ff73b5'),
-  diagramColorControl('--diagram-background', () => t('canvasColor'), '#121820'),
-);
-function showPalette() {
-  const names = { '0': t('logicLow'), '1': t('logicHigh'), x: t('logicUnknown'), z: t('logicHighZ') };
-  el('color-controls').replaceChildren(...(Object.keys(palette) as Logic[]).map(state => {
-    const label = document.createElement('label');
-    const control = document.createElement('input');
-    control.type = 'color'; control.value = palette[state];
-    control.oninput = () => {
-      palette[state] = control.value;
-      try { localStorage.setItem('verilog-palette', JSON.stringify(palette)); } catch { /* Session palette remains available. */ }
-      draw();
-    };
-    label.append(names[state], control);
-    return label;
-  }));
-  el('color-controls').append(...componentControls.map(control => control.label));
-  dialog('color-dialog').showModal();
-}
 
 function discardUnchangedDemo() {
   const demo = files.get('demo');
@@ -1232,7 +1250,6 @@ function changeAllDelays(zero: boolean) {
 }
 on('zero-delays', 'click', () => changeAllDelays(true));
 on('reset-delays', 'click', () => changeAllDelays(false));
-on('colors', 'click', showPalette);
 on('value-cancel', 'click', () => dialog('value-dialog').close());
 on('clock-cancel', 'click', () => dialog('clock-dialog').close());
 const timingErrors = { 'step-size': 'invalidStepField', period: 'invalidPeriodField', end: 'invalidEndField' } as Record<string, MessageKey>;
@@ -1309,7 +1326,6 @@ function renderLanguage() {
   el('signal-menu').hidden = true;
   renderTabs();
   renderInspector();
-  for (const control of componentControls) control.refresh();
   refreshCriticalPath();
   schematic.refreshLanguage();
   waveform.refreshLanguage();

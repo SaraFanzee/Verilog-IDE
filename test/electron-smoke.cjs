@@ -122,9 +122,9 @@ app.whenReady().then(async () => {
     const selected = await evaluate(`document.getElementById('${tab}').getAttribute('aria-selected') === 'true'`);
     await click(selected ? 'synthesize' : tab);
   };
-  const editTime = (id, number) => evaluate(`(() => {
+  const editField = (id, text) => evaluate(`(() => {
     const field = document.getElementById(${JSON.stringify(id)});
-    field.value = ${JSON.stringify(number)};
+    field.value = ${JSON.stringify(text)};
     field.dispatchEvent(new Event('input', { bubbles: true }));
   })()`);
   const checkCircles = () => evaluate(`[...document.querySelectorAll('#schematic circle')].every(circle => {
@@ -584,22 +584,22 @@ app.whenReady().then(async () => {
   assert.equal(await evaluate("document.querySelector('#timing button')"), null);
   await click('timing-toggle');
   await wait(playbackSettings, 'show timing fields');
-  await editTime('end', '80');
+  await editField('end', '80');
   await wait("document.getElementById('time-readout').textContent === '0 / 80 ns'", 'end applied while typing');
-  await editTime('period', '.075');
+  await editField('period', '.075');
   await wait("document.getElementById('status').textContent.includes('正偶数倍')", 'invalid draft');
   assert.equal(await evaluate("document.getElementById('notice').dataset.tone"), 'error');
   await click('cycle');
   await wait("document.getElementById('time-readout').textContent === '1 / 80 ns'", 'previous valid period retained');
-  await editTime('period', '2');
+  await editField('period', '2');
   await evaluate("document.getElementById('period').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))");
   await click('cycle');
   await wait("document.getElementById('time-readout').textContent === '3 / 80 ns'", 'revised period applied');
-  await editTime('step-size', '100');
+  await editField('step-size', '100');
   await wait("document.getElementById('time-readout').textContent === '0 / 80 ns'", 'new step resets cursor');
   await click('step');
   await wait("document.getElementById('time-readout').textContent === '0.1 / 80 ns'", 'new step applied');
-  await editTime('end', '100'); await editTime('step-size', '50'); await editTime('period', '1');
+  await editField('end', '100'); await editField('step-size', '50'); await editField('period', '1');
   await wait("document.getElementById('time-readout').textContent === '0 / 100 ns'", 'restored timing');
   await click('step');
   await wait("document.getElementById('time-readout').textContent === '0.05 / 100 ns'", '50 ps step');
@@ -608,14 +608,86 @@ app.whenReady().then(async () => {
   await wait('!' + playbackSettings, 'collapse timing fields');
   assert.equal(await value('simulation-time'), '0.05 / 100 ns');
   await click('rewind');
+  const fieldsAligned = (a, b) => evaluate(`(() => {
+    const mid = id => { const r = document.getElementById(id).getBoundingClientRect(); return r.y + r.height / 2; };
+    return Math.abs(mid('${a}') - mid('${b}')) < 1;
+  })()`);
+  const changeSelect = (id, option) => evaluate(`(() => {
+    const select = document.getElementById('${id}');
+    select.value = '${option}';
+    select.dispatchEvent(new Event('change'));
+  })()`);
+  const openPart = name => evaluate(`document.querySelector('.part[data-name="${name}"]').dispatchEvent(new MouseEvent('click',{bubbles:true}))`);
+  await click('wave-in');
+  await click('wave-in');
+  await waveClick(6.25, 3);
+  assert.equal(await value('value-name'), 'data_in');
+  assert.equal(await value('value-time'), '6.25 ns');
+  assert.equal(await value('value-range'), '6–7 ns');
+  assert(await fieldsAligned('value-duration', 'value-range'));
+  await changeSelect('value-duration', 'step');
+  assert.equal(await value('value-range'), '6.25–6.3 ns');
+  await changeSelect('value-duration', 'end');
+  assert.equal(await value('value-range'), '6.25–100 ns');
+  await changeSelect('value-radix', 'hex');
+  await editField('value-input', 'A');
+  assert.equal(await value('value-binary'), '1010');
+  await changeSelect('value-radix', 'int');
+  assert.equal(await evaluate("document.getElementById('value-input').value"), '-6');
+  await changeSelect('value-radix', 'bin');
+  await editField('value-input', '10XZ');
+  await changeSelect('value-radix', 'hex');
+  assert.equal(await evaluate("document.getElementById('value-radix').value"), 'bin');
+  assert.equal(await value('value-binary'), '10XZ');
+  await editField('value-input', 'ZZZZ');
+  await changeSelect('value-radix', 'hex');
+  assert.equal(await evaluate("document.getElementById('value-input').value"), 'Z');
+  await click('value-cancel');
+  await click('wave-fit');
+  await openPart('data_in');
+  assert(await evaluate("document.querySelector('#value-duration:disabled').value === 'end'"));
+  await click('value-cancel');
+
+  const clockState = () => evaluate(`[document.querySelector('#clock-follow').checked, document.querySelector('#clock-period').disabled,
+    document.querySelector('#clock-period').value, document.querySelector('#clock-frequency').textContent]`);
+  const saveClock = () => evaluate("document.getElementById('clock-form').requestSubmit()");
+  await openPart('clk');
+  assert.deepEqual(await clockState(), [true, true, '1', '1000 MHz']);
+  assert(await fieldsAligned('clock-period', 'clock-frequency'));
+  await click('clock-follow');
+  assert.equal(await evaluate("document.querySelector('#clock-period').stepUp(); document.querySelector('#clock-period').value"), '1.1');
+  await editField('clock-period', '0.05');
+  await saveClock();
+  assert(await evaluate("document.querySelector('#clock-dialog').open && !!document.querySelector('#clock-error').textContent"));
+  await editField('clock-period', '2');
+  await click('clock-follow');
+  assert.deepEqual(await clockState(), [true, true, '1', '1000 MHz']);
+  await click('clock-follow');
+  assert.deepEqual(await clockState(), [false, false, '2', '500 MHz']);
+  await saveClock();
+  await openPart('clk');
+  assert.deepEqual(await clockState(), [false, false, '2', '500 MHz']);
+  await click('clock-follow');
+  await saveClock();
+  await openPart('clk');
+  assert.deepEqual(await clockState(), [true, true, '1', '1000 MHz']);
+  await click('clock-cancel');
+  console.log('OK clock modes, frequency, stimulus intervals and lossless radix changes');
   await click('colors');
   assert.equal(await evaluate("document.querySelectorAll('#color-controls input').length"), 15);
-  assert.deepEqual(await evaluate("[...document.querySelectorAll('#color-controls label')].slice(0,4).map(l=>l.textContent)"),
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('#logic-colors label span')].map(l=>l.textContent)"),
     ['0 · 低电平', '1 · 高电平', 'X · 不确定', 'Z · 高阻']);
+  await evaluate("document.querySelector('[aria-controls=part-colors]').click()");
   assert(await evaluate(`(() => {
-    const controls = [...document.querySelectorAll('#color-controls label')];
-    const input = controls.find(label => label.textContent === '输入（含时钟）填充').querySelector('input');
-    const output = controls.find(label => label.textContent === '输出填充').querySelector('input');
+    const rows = [...document.querySelectorAll('#part-colors .color-row')];
+    return rows.length === 4 && rows.every(row => {
+      const [stroke, fill] = row.querySelectorAll('input');
+      return stroke.offsetWidth && stroke.offsetTop === fill.offsetTop;
+    });
+  })()`), 'part border and fill pickers share a row');
+  assert(await evaluate(`(() => {
+    const input = document.querySelector('#color-input-colorFill + input');
+    const output = document.querySelector('#color-output-colorFill + input');
     const previous = [input.value, output.value];
     const set = (control, value) => { control.value = value; control.dispatchEvent(new Event('input')); };
     try {
@@ -628,8 +700,9 @@ app.whenReady().then(async () => {
       });
     } finally { set(input, previous[0]); set(output, previous[1]); }
   })()`), 'signal symbols update with the schematic palette');
+  await evaluate("document.querySelector('[aria-controls=canvas-colors]').click()");
   assert(await evaluate(`(() => {
-    const control = [...document.querySelectorAll('#color-controls label')].find(l => l.textContent === '总线边框').querySelector('input');
+    const control = document.querySelector('#canvas-colors [data-i18n=busBorder] ~ input');
     const buses = [...document.querySelectorAll('path.bus-wire, line.bus-wire')];
     const old = control.value, core = buses[0].getAttribute('stroke');
     control.value = '#de139c'; control.dispatchEvent(new Event('input'));
@@ -784,10 +857,9 @@ app.whenReady().then(async () => {
   assert.equal(await value('diagram-scale'), '100%');
   await click('colors');
   assert(await evaluate(`(() => {
-    const controls = [...document.querySelectorAll('#color-controls label')];
-    const pick = name => controls.find(l => l.textContent === name).querySelector('input');
+    const pick = key => document.querySelector('#canvas-colors [data-i18n=' + key + '] ~ input');
     const set = (c, value) => { c.value = value; c.dispatchEvent(new Event('input')); };
-    const path = pick('关键路径'), canvas = pick('画布背景');
+    const path = pick('criticalPath'), canvas = pick('canvasColor');
     const oldPath = path.value, oldCanvas = canvas.value;
     try {
       set(path, '#28d7ad'); set(canvas, '#354456');
@@ -1110,8 +1182,8 @@ app.whenReady().then(async () => {
       && xor.parentNode.querySelector('.symbol-detail').getAttribute('d') === xnor.parentNode.querySelector('.symbol-detail').getAttribute('d');
   })()`), 'XNOR adds the bubble without changing the XOR artwork');
   await click('colors');
-  await evaluate(`for (const [label, color] of [['其他元件边框', '#7554b0'], ['关键路径', '#28d7ad']]) {
-    const input = [...document.querySelectorAll('#color-controls label')].find(node => node.textContent === label).querySelector('input');
+  await evaluate(`for (const [selector, color] of [['#color-other-colorBorder + input', '#7554b0'], ['#canvas-colors [data-i18n=criticalPath] ~ input', '#28d7ad']]) {
+    const input = document.querySelector(selector);
     input.value = color;
     input.dispatchEvent(new Event('input'));
   }`);
