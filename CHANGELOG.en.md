@@ -2,6 +2,13 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## v1.2.1
+
+- The source editor now fills the left column, with the schematic above the waveforms on the right. Click the left divider arrow to hide the editor or the right arrow to maximize it. The edge arrow restores the previous split.
+- Adjust the step size, clock period, end time and playback speed directly in the title bar. The file name and type stay in the editor. The timing controls slide out and back in with the schematic when switching to and from the full-width editor.
+- The simulation progress bar follows the schematic width as you resize panels or collapse the inspector.
+- Restored the logic legend below the schematic. Waveforms and wires now share the colors for 0, 1, X and Z and update together when you change the palette.
+
 ## v1.2.0
 
 - Switch between Editor only, Side by side and Hide editor. The app starts in Editor only and switches to Side by side on synthesis. Waveforms span the workspace, and the split ratio is retained for the session.
