@@ -542,6 +542,33 @@ app.whenReady().then(async () => {
   assert.match(await evaluate("document.querySelector('.bus-wire + .wire-hit title').textContent"), /\n到达延迟 · \d+(?:\.\d+)? (ps|ns)$/);
   assert.equal(await value('show-signals'), '信号');
   assert.equal(await evaluate("document.querySelectorAll('.signal-columns span').length"), 5);
+  const signalSizes = await evaluate(`(() => {
+    const pane = document.querySelector('.inspector');
+    const row = document.querySelector('#signals .signal-row');
+    const value = row.querySelector('.signal-value');
+    const saved = [pane.style.cssText, value.textContent];
+    try {
+      value.textContent = '0123456789ABCDEF';
+      return [174, 280, 286, 360, 540].map(width => {
+        pane.style.cssText += ';flex: none; max-width: none; width:' + width + 'px';
+        const tracks = element => getComputedStyle(element).gridTemplateColumns.split(' ').map(parseFloat);
+        return { columns: tracks(row), header: tracks(document.querySelector('.signal-columns')),
+          fits: value.scrollWidth <= value.clientWidth, overflow: row.scrollWidth > row.clientWidth };
+      });
+    } finally {
+      [pane.style.cssText, value.textContent] = saved;
+    }
+  })()`);
+  for (const size of signalSizes) {
+    assert.deepEqual(size.columns, size.header);
+    assert(!size.overflow);
+  }
+  assert(signalSizes.every(({ columns }, i) => !i || columns[4] > signalSizes[i - 1].columns[4]),
+    'value column keeps growing across compact layout breakpoints');
+  assert(!signalSizes[2].fits && signalSizes.at(-1).fits, 'widening reveals a full 64-bit hex value');
+  const ratio = signalSizes[4].columns[0] / signalSizes[3].columns[0];
+  assert(ratio > 1 && signalSizes[4].columns.every((width, i) =>
+    Math.abs(width / signalSizes[3].columns[i] - ratio) < 0.01), 'all signal columns scale together');
   await evaluate("document.getElementById('show-signals').focus()");
   await moveTab('Right', 'show-parts');
   await moveTab('Left', 'show-signals');

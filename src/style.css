@@ -499,8 +499,10 @@ main { display: flex; flex: 1; min-height: 0; border-top: 1px solid var(--line);
 #signal-filter { min-width: 0; flex: 1; height: 30px; padding: 0; border: 0; color: var(--text); outline: none; }
 .inspector input::placeholder { color: #96a7be; }
 #signal-pane {
-  --signal-columns: 28px 20px minmax(0, 1fr) 32px 48px 44px;
-  --signal-padding: 0 7px 0 4px;
+  /* Watch, direction + name, width, value, radix. Keep controls usable at the narrowest split. */
+  --signal-columns: minmax(23px, 9fr) minmax(14px, 6fr) minmax(0, 31fr)
+                    minmax(23px, 11fr) minmax(34px, 29fr) minmax(34px, 14fr);
+  --signal-padding: 0 clamp(4px, 2cqi, 7px) 0 clamp(2px, 1cqi, 4px);
 }
 .signal-columns, .part-columns, .memory-columns {
   position: sticky; top: 0; z-index: 1; min-height: 26px; background: #141b25; color: var(--muted);
@@ -543,7 +545,7 @@ main { display: flex; flex: 1; min-height: 0; border-top: 1px solid var(--line);
 .signal-icon.output path { fill: var(--output-fill); }
 .watch-mark + .signal-name { grid-column: span 2; padding-left: 4px; }
 .signal-row .tag { text-align: center; color: var(--muted); }
-.signal-value { text-align: right; padding-right: 10px; color: var(--accent); }
+.signal-value { text-align: right; padding-right: clamp(5px, 2.5cqi, 10px); color: var(--accent); }
 .signal-row .radix-chip, .watch-row .radix-chip {
   min-height: 24px; padding: 0; color: #b7d6ff; background: #212e40; border-color: #34465d; font: 11px var(--mono);
 }
@@ -571,9 +573,7 @@ main { display: flex; flex: 1; min-height: 0; border-top: 1px solid var(--line);
   .inspector-header button { padding-inline: 6px; }
   .part-actions button { padding-inline: 5px; gap: 3px; }
   #part-pane { --part-columns: minmax(0, 1fr) 40px 76px; }
-  #signal-pane { --signal-columns: 26px 16px minmax(0, 1fr) 28px minmax(44px, .8fr) 40px; --signal-padding: 0 4px 0 2px; }
   .signal-columns, .part-columns { font-size: 11px; }
-  .signal-value { padding-right: 5px; }
 }
 @container inspector (max-width: 222px) {
   .inspector-header { gap: 0; }
@@ -584,7 +584,6 @@ main { display: flex; flex: 1; min-height: 0; border-top: 1px solid var(--line);
   .part-actions button { font-size: 12px; }
   #part-pane { --part-columns: minmax(0, 1fr) 34px 63px; }
   .part-columns, .part-row { padding: 0 4px; }
-  #signal-pane { --signal-columns: 23px 14px minmax(0, 1fr) 23px 34px 34px; }
   .signal-columns span:nth-child(4) { font-size: 10px; }
   .signal-row .radix-chip { font-size: 10px; }
   .memory-kind { display: none; }
