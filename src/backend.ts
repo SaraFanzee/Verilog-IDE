@@ -2,7 +2,7 @@ import { applyImages } from './memory';
 import { errorMessage, LocalizedError, message } from './i18n';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, delimiter, parse, win32 } from 'node:path';
 import type { BuildOptions, BuildResult, Diagnostic, Netlist, Source } from './protocol';
@@ -89,24 +89,47 @@ function overlayPath(path: string) {
 
 // Yosys runs in a temporary workspace. Qualify literal memory filenames in
 // the synthesis copy only, leaving editor text and lint positions intact.
-function memoryPaths(source: Source) {
-  if (!source.path || !source.text.includes('$readmem')) return source.text;
-  const directory = resolve(dirname(source.path)).replaceAll('\\', '/');
-  const prefix = JSON.stringify(directory.endsWith('/') ? directory : directory + '/').slice(1, -1);
+async function memoryPaths(source: Source, workspace: string, copies: Map<string, string>) {
+  if (!source.text.includes('$readmem')) return source.text;
+  const directory = source.path ? resolve(dirname(source.path)).replaceAll('\\', '/') : '';
+  const prefix = directory && JSON.stringify(directory.endsWith('/') ? directory : directory + '/').slice(1, -1);
   // Skip comments and consume whole strings and escaped identifiers so that
   // text resembling a system task inside them cannot start a match.
   const tokens = /\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\])*"|\\\S+|[\w$]+|\S/g;
   let previous = '', before = '';
-  return source.text.replace(tokens, token => {
-    if (token.startsWith('//') || token.startsWith('/*')) return token;
+  let result = '', offset = 0;
+  for (const match of source.text.matchAll(tokens)) {
+    const token = match[0];
+    if (token.startsWith('//') || token.startsWith('/*')) continue;
     const filename = (before === '$readmemh' || before === '$readmemb') && previous === '(';
     before = previous;
     previous = token;
-    if (!filename || !token.startsWith('"') || token.length <= 2) return token;
+    if (!filename || !token.startsWith('"') || token.length <= 2) continue;
     const path = token.slice(1, -1);
-    if (isAbsolute(path) || win32.isAbsolute(path)) return token;
-    return '"' + prefix + token.slice(1);
-  });
+    const absolute = isAbsolute(path) || win32.isAbsolute(path);
+    if (!absolute && !directory) continue;
+    let qualified = absolute ? path : prefix + path;
+    // Windows Yosys opens memory files through a narrow path API. Give it
+    // a job-local ASCII name even when the temp directory itself is Unicode.
+    if (process.platform === 'win32' && /[^\x00-\x7f]/.test(qualified)) {
+      const original = resolve(qualified.replaceAll('\\\\', '\\'));
+      let alias = copies.get(original);
+      if (!alias) {
+        alias = 'memory-' + copies.size + '.mem';
+        try {
+          await copyFile(original, join(workspace, alias));
+          copies.set(original, alias);
+        } catch {
+          // Let Slang diagnose active references and ignore inactive branches.
+          alias = undefined;
+        }
+      }
+      if (alias) qualified = alias;
+    }
+    result += source.text.slice(offset, match.index) + '"' + qualified + '"';
+    offset = match.index + token.length;
+  }
+  return result + source.text.slice(offset);
 }
 
 function diagnostics(log: string, files: Map<string, Source>) {
@@ -140,6 +163,7 @@ export async function hdlJob(sources: Source[], options: BuildOptions, lint: boo
       environment.PATH = [join(root, 'bin'), ...(process.platform === 'win32' ? [join(root, 'lib')] : []), process.env.PATH].join(delimiter);
     }
     const files = new Map<string, Source>();
+    const copies = new Map<string, string>();
     const includes = new Set(options.includes);
     const inputs: string[] = [];
     for (const [index, source] of sources.entries()) {
@@ -148,7 +172,7 @@ export async function hdlJob(sources: Source[], options: BuildOptions, lint: boo
       if (files.has(relative)) throw new LocalizedError(message('duplicateFile', { name: source.name }));
       const path = join(workspace, relative);
       await mkdir(dirname(path), { recursive: true });
-      await writeFile(path, lint ? source.text : memoryPaths(source), 'utf8');
+      await writeFile(path, lint ? source.text : await memoryPaths(source, workspace, copies), 'utf8');
       files.set(relative, source);
       if (source.path) {
         files.set(source.path.replaceAll('\\', '/'), source);

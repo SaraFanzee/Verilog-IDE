@@ -46,8 +46,8 @@ await test('source breadcrumbs skip comments, strings and definitions and keep u
   assert.deepEqual(['mod.sv', 'code.V', 'defs.svh', 'defs.vh', 'other'].map(fileKind), ['SV', 'V', 'SVH', 'VH', 'HDL']);
 });
 
-await test('memory files resolve beside each source, including identical names in separate directories', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'memory files '));
+for (const prefix of ['', '中文 ']) await test(`memory files resolve beside each source, including duplicate names (${prefix || 'ASCII'})`, async () => {
+  const root = await mkdtemp(join(tmpdir(), prefix + 'memory files '));
   try {
     const files = [source('module top(input a, output [7:0] x,y,z); rom1 u(a,x,z); rom2 v(a,y); endmodule')];
     for (const name of ['rom1', 'rom2']) {
@@ -60,7 +60,7 @@ await test('memory files resolve beside each source, including identical names i
           // $readmemh("ignored.hex", m);
           $readmemh /* data */ ("data.hex", m);
           $readmemb(
-            "../other data.bin", n, 0, 1);
+            "../${prefix}other data.bin", n, 0, 1);
         end
         assign x=m[a]; assign z=n[a]; endmodule` :
         `module rom2(input a, output [7:0] y);
@@ -69,7 +69,7 @@ await test('memory files resolve beside each source, including identical names i
         assign y=m[a]; endmodule`;
       files.push({ id: name, name: 'rom.sv', path: join(dir, 'rom.sv'), text });
     }
-    await writeFile(join(root, 'other data.bin'), '10101010 00000000');
+    await writeFile(join(root, prefix + 'other data.bin'), '10101010 00000000');
     for (const absolute of [false, true]) {
       if (absolute) files[2].text = files[2].text.replace('./data.hex', join(root, 'rom2', 'data.hex').replaceAll('\\', '/'));
       const result = await hdlJob(files, options, false);

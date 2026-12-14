@@ -32,7 +32,7 @@
 
 ### 外部存储器初始化
 
-先保存 HDL 源文件。将 `rv32i_test.hex` 放在 `ROM.v` 旁边，即可写 `initial $readmemh("rv32i_test.hex", mem);`。也可以写 `initial $readmemb("../data/boot.bin", mem);`。直接写在调用中的相对路径以该源文件所在目录为准，绝对路径保持不变。通过宏或参数传入文件名时请使用绝对路径。修改数据文件后重新综合。
+先保存 HDL 源文件。将 `rv32i_test.hex` 放在 `ROM.v` 旁边，即可写 `initial $readmemh("rv32i_test.hex", mem);`。也可以写 `initial $readmemb("../data/boot.bin", mem);`。直接写在调用中的相对路径以该源文件所在目录为准，也支持绝对路径。Windows 下可直接写中文路径，例如 `$readmemh("数据/程序.hex", mem);`。建议使用正斜杠 `/`。通过宏或参数传入文件名时请使用不含中文等非 ASCII 字符的绝对路径。修改数据文件后重新综合。
 
 ### 存储器窗口
 

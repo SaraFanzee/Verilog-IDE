@@ -20,7 +20,7 @@ See the [English changelog](CHANGELOG.en.md) or [Simplified Chinese changelog](C
 
 ### External memory initialization
 
-Save the HDL source first. Place `rv32i_test.hex` beside `ROM.v` and use `initial $readmemh("rv32i_test.hex", mem);`. You can also use `initial $readmemb("../data/boot.bin", mem);`. Relative string literals resolve from the directory of the source containing the call. Absolute paths remain unchanged. Use absolute paths for filenames supplied through macros or parameters. Synthesize again after editing a data file.
+Save the HDL source first. Place `rv32i_test.hex` beside `ROM.v` and use `initial $readmemh("rv32i_test.hex", mem);`. You can also use `initial $readmemb("../data/boot.bin", mem);`. Relative string literals resolve from the directory of the source containing the call. Absolute paths are also supported. On Windows, use forward slashes for literal paths such as `$readmemh("数据/程序.hex", mem);`. Use ASCII absolute paths for filenames supplied through macros or parameters. Synthesize again after editing a data file.
 
 ### Memory editor
 
