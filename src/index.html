@@ -18,7 +18,7 @@
     <div class="transport-slot">
       <section id="transport" class="transport" data-i18n-aria-label="simulationControls" hidden>
         <form id="timing">
-          <label><span data-i18n="stepSize"></span><span><input id="step-size" type="number" min="1" max="1000000" value="50" required>ps</span></label>
+          <label><span data-i18n="timeStep"></span><span><input id="step-size" type="number" min="1" max="1000000" value="50" required>ps</span></label>
           <label><span data-i18n="clockPeriod"></span><span><input id="period" type="number" min="0.002" step="0.001" max="10000000" value="1" required>ns</span></label>
           <label><span data-i18n="endTime"></span><span><input id="end" type="number" min="0.001" step="0.001" max="1000000000" value="100" required>ns</span></label>
         </form>
@@ -387,7 +387,7 @@
         <div class="binary-preview"><span data-i18n="binary"></span><output id="value-binary" for="value-input value-radix"></output></div>
         <div class="tool-pair">
           <label><span data-i18n="effectiveRange"></span><select id="value-duration">
-            <option value="step" data-i18n="oneStep"></option><option value="period" data-i18n="withinCycle"></option><option value="end" data-i18n="untilEnd"></option>
+            <option value="step" data-i18n="timeStep"></option><option value="period" data-i18n="withinCycle"></option><option value="end" data-i18n="untilEnd"></option>
           </select></label>
           <output id="value-range" for="value-duration"></output>
         </div>
