@@ -373,6 +373,9 @@ app.whenReady().then(async () => {
         wave: width('.wave-panel'), total: width('#workspace'),
         arrows: [...document.querySelectorAll('#editor-split .split-actions button')].filter(visible)
           .sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left).map(button => button.id),
+        hitTargets: [actions.left - 2, actions.left + 2, actions.right - 2, actions.right + 2]
+          .map(x => document.elementFromPoint(x, actions.top + actions.height / 2)
+            ?.closest('.split-actions button')?.id ?? null),
         size: [actions.width, actions.height],
         leftGap: actions.left - workspace.left, rightGap: workspace.right - actions.right,
         offset: (actions.left + actions.right - divider.left - divider.right) / 2,
@@ -392,6 +395,8 @@ app.whenReady().then(async () => {
     })()`);
     const { editor, diagram, divider, transport, wave, total } = layout;
     assert.deepEqual(layout.arrows, mode === 'full' ? ['editor-less'] : mode === 'hidden' ? ['editor-more'] : ['editor-less', 'editor-more']);
+    assert.deepEqual(layout.hitTargets, [null, layout.arrows[0], layout.arrows.at(-1), null],
+      'only visible arrow bounds intercept clicks, including over the editor scrollbar');
     // Device scaling rounds each edge to a fractional CSS pixel.
     const expectedSize = mode === 'split' ? [13, 36] : [6.75, 48];
     assert(layout.size.every((value, i) => Math.abs(value - expectedSize[i]) < .05), 'slim arrow dimensions');

@@ -250,11 +250,6 @@ main { display: flex; flex: 1; min-height: 0; border-top: 1px solid var(--line);
   stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; pointer-events: none;
 }
 #editor-more { border-radius: 0 4px 4px 0; }
-/* Extend each hit area away from the seam without overlapping the other arrow. */
-.split-actions button::after {
-  content: ""; position: absolute; inset: 0 0 0 auto; width: 25px;
-}
-#editor-more::after { inset: 0 auto 0 0; }
 .split-actions button:is(:hover, :focus-visible) { color: #78f8d4; background: #20524f; }
 .split-actions button:active { background: #276762; }
 .workspace:not([data-editor="split"]):not([data-transitioning]) #editor-split {
@@ -394,7 +389,8 @@ main { display: flex; flex: 1; min-height: 0; border-top: 1px solid var(--line);
   #source-path { padding-inline: 6px; gap: 3px; }
   #source-path svg:not(.path-arrow) { display: none; }
 }
-#editor { flex: 1; min-height: 0; background: var(--input); }
+/* Keep Monaco scrollbars below the overlapping divider buttons. */
+#editor { isolation: isolate; flex: 1; min-height: 0; background: var(--input); }
 #editor .hdl-module { color: var(--accent); }
 #editor .line-numbers { font-size: 12px; }
 .diagnostic {
