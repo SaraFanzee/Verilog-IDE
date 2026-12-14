@@ -30,7 +30,7 @@ const input = (id: string) => el<HTMLInputElement>(id);
 const select = (id: string) => el<HTMLSelectElement>(id);
 const dialog = (id: string) => el<HTMLDialogElement>(id);
 const on = (id: string, event: string, handler: () => void) => el(id).addEventListener(event, handler);
-const workspace = bindWorkspace(el('workspace'), el('editor-layout'));
+const workspace = bindWorkspace(el('workspace'), el('transport'));
 const languageControl = button('interface-language');
 const languageMenu = el('language-options');
 const languageChoices = languageMenu.querySelectorAll('button');
@@ -144,7 +144,8 @@ function readPlaybackRate() {
   // Each half of the track spans one decade: 1 → 10 → 100 ns/s.
   const rate = Number((10 ** (speed.valueAsNumber / 50)).toFixed(2));
   const label = rate + ' ns/s';
-  el('playback-rate').textContent = el('speed-label').textContent = label;
+  speed.style.setProperty('--fill', speed.value + '%');
+  el('speed-label').textContent = label;
   speed.setAttribute('aria-valuetext', label);
   return rate;
 }
@@ -270,7 +271,6 @@ function addFile(source: Source) {
     if (dirty !== file.dirty) {
       file.dirty = dirty;
       file.tab.update(source.id === active, dirty);
-      if (source.id === active) el('active-file').toggleAttribute('data-dirty', dirty);
     }
     inputsChanged();
   });
@@ -290,14 +290,12 @@ function switchTab(id: string) {
 function renderTabs() {
   for (const file of files.values()) file.tab.update(file.source.id === active, file.dirty);
   const current = files.get(active);
-  el('active-file').hidden = el('source-language').hidden = el('source-path').hidden = !current;
+  el('source-language').hidden = el('source-path').hidden = !current;
   if (!current) return;
   const { name, path } = current.source;
   const kind = fileKind(name);
-  el('file-kind').textContent = kind;
-  el('source-filename').textContent = el('file-name').textContent = name;
-  el('source-filename').title = el('active-file').title = path ?? name;
-  el('active-file').toggleAttribute('data-dirty', current.dirty);
+  el('source-filename').textContent = name;
+  el('source-filename').title = path ?? name;
   el('source-language').textContent = kind === 'HDL' ? kind : kind.startsWith('S') ? 'SystemVerilog' : 'Verilog';
 }
 function disposeFile(file: FileTab) {

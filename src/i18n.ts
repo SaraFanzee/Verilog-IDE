@@ -24,7 +24,6 @@ const messages = {
   editorSide: ["并排联调", "Side by side"],
   editorHide: ["隐藏源码", "Hide editor"],
   simulationControls: ["仿真控制", "Simulation controls"],
-  playbackSettings: ["时间与速度", "Timing and speed"],
   stepSize: ["步长", "Step size"],
   timeStep: ["仿真间隔", "Time step"],
   clockPeriod: ["时钟周期", "Clock period"],

@@ -15,43 +15,26 @@
         <path d="M9 2v2.5M15 2v2.5M9 19.5V22M15 19.5V22M2 9h2.5M2 15h2.5M19.5 9H22M19.5 15H22"/>
       </svg>Verilog IDE
     </div>
-    <div id="active-file" hidden><span id="file-kind"></span><span id="file-name"></span></div>
-    <section class="transport" data-i18n-aria-label="simulationControls">
-      <div class="playback">
-        <button id="rewind" data-i18n-title="rewindHint" data-i18n-aria-label="rewind"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></svg></button>
-        <button id="step" data-i18n-title="stepHint" data-i18n-aria-label="step"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M11 5l10 7-10 7z"/></svg></button>
-        <button id="cycle" data-i18n-title="cycleHint" data-i18n-aria-label="cycle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5l10 7-10 7zM19 5v14"/></svg></button>
-        <button id="play"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="play-icon" d="M5 3l15 9-15 9z"/><g class="pause-icon"><rect x="5" y="4" width="4" height="16" rx="1"/><rect x="15" y="4" width="4" height="16" rx="1"/></g></svg><span id="play-label"></span></button>
-        <output id="time-readout" data-i18n-aria-label="timeReadout"><strong id="current-time"></strong><span id="total-time"></span></output>
-        <button id="timing-toggle" popovertarget="playback-settings" data-i18n-title="playbackSettings" data-i18n-aria-label="playbackSettings"><span id="playback-rate" aria-hidden="true"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h4m4 0h10M3 12h10m4 0h4M3 18h6m4 0h8"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="11" cy="18" r="2"/></svg></button>
-        <div id="playback-settings" popover role="group" data-i18n-aria-label="playbackSettings">
-          <form id="timing">
-            <label><span data-i18n="stepSize"></span><span><input id="step-size" type="number" min="1" max="1000000" value="50" required>ps</span></label>
-            <label><span data-i18n="clockPeriod"></span><span><input id="period" type="number" min="0.002" step="0.001" max="10000000" value="1" required>ns</span></label>
-            <label><span data-i18n="endTime"></span><span><input id="end" type="number" min="0.001" step="0.001" max="1000000000" value="100" required>ns</span></label>
-          </form>
-          <div class="speed">
-            <label for="speed" data-i18n="speed"></label>
-            <input type="range" id="speed" min="0" max="100" step="0.5" value="50">
-            <output id="speed-label" for="speed"></output>
-          </div>
+    <div class="transport-slot">
+      <section id="transport" class="transport" data-i18n-aria-label="simulationControls" hidden>
+        <form id="timing">
+          <label><span data-i18n="stepSize"></span><span><input id="step-size" type="number" min="1" max="1000000" value="50" required>ps</span></label>
+          <label><span data-i18n="clockPeriod"></span><span><input id="period" type="number" min="0.002" step="0.001" max="10000000" value="1" required>ns</span></label>
+          <label><span data-i18n="endTime"></span><span><input id="end" type="number" min="0.001" step="0.001" max="1000000000" value="100" required>ns</span></label>
+        </form>
+        <div class="speed">
+          <label for="speed" data-i18n="speed"></label>
+          <input type="range" id="speed" min="0" max="100" step="0.5" value="50">
+          <output id="speed-label" for="speed"></output>
         </div>
-      </div>
-      <progress id="playback-progress" aria-hidden="true" value="0"></progress>
-    </section>
-    <div id="editor-layout" role="group" data-i18n-aria-label="editorLayout">
-      <button id="editor-full" value="full" data-i18n-title="editorFull" data-i18n-aria-label="editorFull">
-        <svg viewBox="0 0 20 16" aria-hidden="true"><rect x="1" y="1" width="18" height="14" rx="2"/><path d="m7 5-3 3 3 3m6-6 3 3-3 3"/></svg>
-        <span data-i18n="editorFull"></span>
-      </button>
-      <button id="editor-side" value="split" data-i18n-title="editorSide" data-i18n-aria-label="editorSide">
-        <svg viewBox="0 0 20 16" aria-hidden="true"><rect x="1" y="1" width="18" height="14" rx="2"/><path d="M8 1v14m0-5h11"/></svg>
-        <span data-i18n="editorSide"></span>
-      </button>
-      <button id="editor-hide" value="hidden" data-i18n-title="editorHide" data-i18n-aria-label="editorHide">
-        <svg viewBox="0 0 20 16" aria-hidden="true"><rect x="1" y="1" width="18" height="14" rx="2"/><path d="M1 10h18M5 6h3V4h4v2h3"/></svg>
-        <span data-i18n="editorHide"></span>
-      </button>
+        <div class="playback">
+          <button id="rewind" data-i18n-title="rewindHint" data-i18n-aria-label="rewind"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></svg></button>
+          <button id="step" data-i18n-title="stepHint" data-i18n-aria-label="step"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M11 5l10 7-10 7z"/></svg></button>
+          <button id="cycle" data-i18n-title="cycleHint" data-i18n-aria-label="cycle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5l10 7-10 7zM19 5v14"/></svg></button>
+          <button id="play"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="play-icon" d="M5 3l15 9-15 9z"/><g class="pause-icon"><rect x="5" y="4" width="4" height="16" rx="1"/><rect x="15" y="4" width="4" height="16" rx="1"/></g></svg><span id="play-label"></span></button>
+          <output id="time-readout" data-i18n-aria-label="timeReadout"><strong id="current-time"></strong><span id="total-time"></span></output>
+        </div>
+      </section>
     </div>
     <button id="interface-language" type="button" popovertarget="language-options" data-i18n-aria-label="language" data-i18n-title="language" aria-describedby="editor-language-note">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5h13M8 2v3m4 0c-1 5-4 9-9 12M5 9c1 2 3 4 6 6m1 7 5-12 5 12m-8.5-4h7"/></svg>
@@ -65,7 +48,7 @@
   </header>
   <main>
     <section id="workspace" class="workspace" data-editor="full">
-      <section class="editor-panel panel" data-i18n-aria-label="editorA11y">
+      <section id="source-panel" class="editor-panel panel" data-i18n-aria-label="editorA11y">
         <div class="panel-header"><h2 data-i18n="editor"></h2>
           <div class="file-actions" role="group" data-i18n-aria-label="sourceFiles">
             <button id="new" class="file-icon" data-i18n-title="new" data-i18n-aria-label="new"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h9l5 5v13H5z M14 3v6h5 M9 14h6 M12 11v6"/></svg></button>
@@ -116,10 +99,20 @@
           </div>
         </section>
       </section>
-      <div class="splitter vertical" id="editor-split" aria-hidden="true"></div>
+      <div class="splitter vertical" id="editor-split">
+        <div class="split-actions" role="group" data-i18n-aria-label="editorLayout">
+          <button type="button" id="editor-less" aria-controls="source-panel">
+            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M8 2 4 6l4 4"/></svg>
+          </button>
+          <button type="button" id="editor-more" aria-controls="source-panel" hidden>
+            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="m4 2 4 4-4 4"/></svg>
+          </button>
+        </div>
+      </div>
       <div class="simulation-panels">
         <div class="diagram-row">
           <section class="diagram-panel panel" data-i18n-aria-label="synthSchematic">
+            <progress id="playback-progress" aria-hidden="true" value="0"></progress>
             <div class="panel-header">
               <div class="mode-tabs" role="tablist" data-i18n-aria-label="synthLevel">
                 <button id="mode-rtl" data-i18n-title="rtlHint" role="tab" aria-controls="schematic" aria-selected="true">RTL</button>

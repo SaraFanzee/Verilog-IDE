@@ -176,7 +176,32 @@ app.whenReady().then(async () => {
   assert.equal(await value('source-module'), 'counter');
   assert(await evaluate("document.getElementById('lint-status').classList.contains('passed')"));
   await evaluate("window.initialSourceTab = document.querySelector('#tabs [role=tab]'); void 0");
-  await click('editor-side');
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll(
+    '#active-file, #file-name, #file-kind, #editor-layout, #editor-full, #editor-side, #editor-hide, #timing-toggle, #playback-settings, #playback-rate'
+  )].map(node => node.id)`), [], 'retired title bar controls are removed');
+  const waitLayout = mode => wait(`document.querySelector('#workspace[data-editor="${mode}"]:not([data-transitioning])')`, 'settled ' + mode + ' layout');
+  const checkTransition = async (arrow, mode) => {
+    const motion = await evaluate(`(async () => {
+      document.getElementById('${arrow}').click();
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) return null;
+      await new Promise(requestAnimationFrame);
+      const timing = selector => document.querySelector(selector).getAnimations().map(animation => {
+        const { duration, delay, easing } = animation.effect.getTiming();
+        return [duration, delay, easing, animation.startTime];
+      });
+      return {
+        active: !!document.querySelector('#workspace[data-transitioning]'),
+        panels: timing('.simulation-panels'), transport: timing('.transport'),
+      };
+    })()`);
+    if (motion) {
+      assert(motion.active, 'workspace marks the transition in progress');
+      assert(motion.panels.some(([duration]) => duration === 210), 'simulation panels animate for 210 ms');
+      assert.deepEqual(motion.transport, motion.panels, 'playback and simulation panels animate together');
+    }
+    await waitLayout(mode);
+  };
+  await checkTransition('editor-less', 'split');
   await click('show-parts');
   assert(await evaluate(`(() => {
     const heading = document.querySelector('.part-delay-heading').getBoundingClientRect();
@@ -185,7 +210,7 @@ app.whenReady().then(async () => {
     return heading.width > 0 && zero.bottom <= heading.top && zero.top === reset.top && zero.right <= reset.left;
   })()`), 'delay actions share a row above the component columns');
   await click('show-signals');
-  await click('editor-full');
+  await checkTransition('editor-more', 'full');
   assert.equal(Menu.getApplicationMenu(), null);
   assert.deepEqual(await evaluate("[...document.querySelectorAll('.editor-panel .panel-header .file-actions button')].map(button => button.id)"), ['new', 'open', 'save']);
   assert.deepEqual(await evaluate("[...document.querySelectorAll('.diagram-zoom > *')].map(control => control.id)"),
@@ -238,8 +263,8 @@ app.whenReady().then(async () => {
   assert.equal(await evaluate(`Boolean(${languageOpen})`), false);
   assert(await evaluate(`['.brand-mark', '#interface-language svg', '#synthesize svg'].every(selector =>
     document.querySelector(selector).getBBox().width > 0)`), 'toolbar vector icons are visible');
-  assert.equal(await value('file-name'), 'counter.sv');
-  assert.equal(await value('file-kind'), 'SV');
+  assert.equal(await evaluate("document.querySelector('.tabs [aria-selected=true]').textContent"), 'counter.sv');
+  assert.equal(await evaluate("document.querySelector('.tabs [aria-selected=true]').dataset.kind"), 'SV');
   assert.equal(await value('source-language'), 'SystemVerilog');
   assert.equal(await value('language-name'), '简体中文');
   assert(await evaluate("document.getElementById('simulation-state').hidden"));
@@ -320,7 +345,7 @@ app.whenReady().then(async () => {
   assert.equal(await value('source-filename'), 'counter.sv');
   await language('en');
   assert.equal(await evaluate("document.querySelector('.view-lines').textContent.trim()"), 'Q');
-  assert(await evaluate("document.getElementById('active-file').hasAttribute('data-dirty')"));
+  assert(await evaluate("document.querySelector('#tabs [aria-selected=true]').hasAttribute('data-dirty')"));
   assert.equal(await evaluate("document.querySelector('#tabs [data-dirty]').getAttribute('aria-label')"), 'counter.sv (unsaved)');
   await language('zh-CN');
   await evaluate("document.querySelector('.monaco-editor textarea').focus()");
@@ -331,46 +356,83 @@ app.whenReady().then(async () => {
   await key('Home', ['control']);
   await wait("document.getElementById('source-module').textContent === 'counter'", 'restore module after undo');
   const checkLayout = async mode => {
+    await waitLayout(mode);
     const layout = await evaluate(`(() => {
       const width = selector => document.querySelector(selector).clientWidth;
-      return [
-        document.getElementById('workspace').dataset.editor,
-        [...document.querySelectorAll('#editor-layout [aria-pressed=true]')].map(b => b.value),
-        width('.editor-panel'), width('.diagram-row'), width('#editor-split'),
-        width('.transport'), width('.wave-panel'), width('#workspace')
-      ];
+      const rect = selector => document.querySelector(selector).getBoundingClientRect();
+      const visible = control => control?.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+      const workspace = rect('#workspace');
+      const actions = rect('#editor-split .split-actions');
+      const divider = rect('#editor-split');
+      const diagram = rect('.diagram-panel');
+      const progress = rect('#playback-progress');
+      const bar = rect('.appbar .transport');
+      const controls = ['#play', '#time-readout', '#timing', '#step-size', '#period', '#end', '#speed', '#speed-label'];
+      return {
+        editor: width('.editor-panel'), diagram: width('.diagram-row'), divider: width('#editor-split'),
+        wave: width('.wave-panel'), total: width('#workspace'),
+        arrows: [...document.querySelectorAll('#editor-split .split-actions button')].filter(visible)
+          .sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left).map(button => button.id),
+        size: [actions.width, actions.height],
+        leftGap: actions.left - workspace.left, rightGap: workspace.right - actions.right,
+        offset: (actions.left + actions.right - divider.left - divider.right) / 2,
+        centered: Math.abs(actions.top + actions.bottom - workspace.top - workspace.bottom) < 2,
+        transport: bar.width > 0, progress: progress.height > 0,
+        aligned: Math.abs(progress.left - diagram.left) < 1 && Math.abs(progress.right - diagram.right) < 1,
+        fits: bar.left >= rect('.transport-slot').left - 1 && bar.right <= rect('.transport-slot').right + 1
+          && bar.top >= 0 && bar.bottom <= rect('main').top,
+        clipped: controls.filter(selector => {
+          const control = document.querySelector('.appbar .transport ' + selector);
+          if (!visible(control)) return true;
+          const box = control.getBoundingClientRect();
+          return !box.width || !box.height || box.left < bar.left - 1 || box.right > bar.right + 1
+            || box.top < bar.top - 1 || box.bottom > bar.bottom + 1;
+        }),
+      };
     })()`);
-    const [current, selected, editor, diagram, divider, transport, wave, total] = layout;
-    assert.equal(current, mode);
-    assert.deepEqual(selected, [mode]);
+    const { editor, diagram, divider, transport, wave, total } = layout;
+    assert.deepEqual(layout.arrows, mode === 'full' ? ['editor-less'] : mode === 'hidden' ? ['editor-more'] : ['editor-less', 'editor-more']);
+    // Device scaling rounds each edge to a fractional CSS pixel.
+    const expectedSize = mode === 'split' ? [13, 36] : [6.75, 48];
+    assert(layout.size.every((value, i) => Math.abs(value - expectedSize[i]) < .05), 'slim arrow dimensions');
+    assert(layout.centered, 'arrows are vertically centered');
     assert.equal(editor > 0, mode !== 'hidden');
     assert.equal(diagram > 0, mode !== 'full');
-    assert.equal(divider > 0, mode === 'split');
-    assert(Math.abs(editor + diagram + divider - total) <= 1);
-    assert.equal(transport > 0, mode !== 'full');
+    if (mode === 'split') {
+      assert.equal(divider, 6);
+      assert(Math.abs(editor + diagram + divider - total) <= 1);
+      assert(Math.abs(layout.offset) < 1, 'arrows straddle the divider');
+    } else {
+      assert.equal(editor + diagram, total, 'edge arrow takes no workspace width');
+      assert(Math.abs(mode === 'full' ? layout.rightGap : layout.leftGap) < 1, 'arrow sits on the workspace edge');
+    }
+    assert.equal(transport, mode !== 'full');
+    assert.equal(layout.progress, mode !== 'full');
     assert.equal(wave, diagram);
     if (editor) assert(await evaluate("document.querySelector('.editor-panel').clientHeight === document.getElementById('workspace').clientHeight"));
-    if (transport) assert(await evaluate(`(() => {
-      const bar = document.querySelector('.appbar .transport').getBoundingClientRect();
-      const layout = document.getElementById('editor-layout').getBoundingClientRect();
-      return bar.right <= layout.left && bar.bottom < document.querySelector('main').getBoundingClientRect().top;
-    })()`), 'playback fits in the title bar');
+    if (transport) {
+      assert(layout.fits, 'playback fits between the brand and language selector');
+      assert.deepEqual(layout.clipped, [], 'playback, timing and speed controls are visible in the title bar');
+      assert(layout.aligned, 'progress spans the schematic, excluding the inspector');
+    }
     return editor;
   };
+  const switchLayout = async (arrow, mode) => {
+    await pressAt('#editor-' + arrow);
+    return checkLayout(mode);
+  };
   await checkLayout('full');
-  await pressAt('#editor-hide');
-  await wait("document.getElementById('workspace').dataset.editor === 'hidden'", 'hide editor from title bar');
-  await checkLayout('hidden');
-  await click('editor-side');
-  await checkLayout('split');
-  await click('editor-full');
-  await checkLayout('full');
+  await switchLayout('less', 'split');
+  await switchLayout('less', 'hidden');
+  await switchLayout('more', 'split');
+  await switchLayout('more', 'full');
   assert(await evaluate("!!document.querySelector('.editor-panel .panel-header .synth-actions #synthesize + #settings')"));
   assert.equal(await evaluate("document.getElementById('settings').getBoundingClientRect().width"), 24);
   assert(await evaluate("!!document.querySelector('.diagram-panel .panel-header [role=tablist] #mode-rtl[aria-selected=true] + #mode-gate[aria-selected=false]')"));
-  await click('settings');
+  await pressAt('#settings');
   const settingsTab = "document.querySelector('#settings-form [aria-selected=true]').id";
   const settingsOpen = "document.getElementById('settings-dialog').open";
+  await wait(settingsOpen, 'synthesis settings opened from the source header');
   assert.equal(await evaluate(settingsTab), 'general-tab');
   assert.equal(await value('settings-save'), '保存');
   assert(await evaluate("document.getElementById('general-settings').scrollHeight <= document.getElementById('general-settings').clientHeight"), 'general settings fit without scrolling');
@@ -418,6 +480,7 @@ app.whenReady().then(async () => {
   console.log('OK synthesis settings tabs, contextual hints, validation, cancel and save without synthesis');
   await click('synthesize');
   await wait("document.querySelector('#schematic svg') && document.getElementById('preview').textContent.includes('100 ns')", 'synthesis and waveform');
+  const originalEditorWidth = await checkLayout('split');
   await click('mode-rtl');
   await evaluate("document.getElementById('mode-rtl').focus()");
   await moveTab('Home', 'mode-rtl');
@@ -436,12 +499,12 @@ app.whenReady().then(async () => {
   assert(await evaluate("document.querySelector('#critical-delay').hidden && !!document.querySelector('.diagram-actions #critical-path + #colors')"));
   assert.equal(await value('simulation-label'), '已暂停');
   assert.equal(await value('simulation-time'), await value('time-readout'));
-  assert(await evaluate("!document.getElementById('active-file').hasAttribute('data-dirty')"));
-  const originalEditorWidth = await checkLayout('split');
+  assert(await evaluate("!document.querySelector('#tabs [aria-selected=true]').hasAttribute('data-dirty')"));
   const dragHandle = async (id, dx, dy = 0) => {
     const point = await evaluate(`(() => {
       const rect = document.getElementById('${id}').getBoundingClientRect();
-      return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
+      const fraction = '${id}' === 'editor-split' ? 0.25 : 0.5;
+      return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height * fraction) };
     })()`);
     const target = { x: point.x + dx, y: point.y + dy };
     webContents.sendInputEvent({ type: 'mouseDown', ...point, button: 'left', clickCount: 1 });
@@ -458,18 +521,18 @@ app.whenReady().then(async () => {
   await pressAt('#panel-toggle');
   await wait("document.querySelector('#panel-toggle[aria-expanded=false]') && document.getElementById('inspector').hidden", 'collapse inspector');
   assert(await evaluate("document.querySelector('.diagram-panel').clientWidth === document.querySelector('.wave-panel').clientWidth"));
+  await checkLayout('split');
   await click('panel-toggle');
   assert.equal(await evaluate("document.querySelector('.diagram-panel').clientWidth"), diagramWidth);
+  await checkLayout('split');
   console.log('OK full-height editor, independent waveform resize and collapsible inspector');
   await dragHandle('editor-split', 60);
   await wait(`document.querySelector('.editor-panel').clientWidth > ${originalEditorWidth + 50}`, 'resize source panel');
   const resizedWidth = await checkLayout('split');
-  await click('editor-hide');
-  await checkLayout('hidden');
-  await click('editor-full');
-  await checkLayout('full');
-  await click('editor-side');
-  assert.equal(await checkLayout('split'), resizedWidth, 'remember the dragged split across both focus modes');
+  await switchLayout('less', 'hidden');
+  assert.equal(await switchLayout('more', 'split'), resizedWidth, 'restore split after hiding the editor');
+  await switchLayout('more', 'full');
+  assert.equal(await switchLayout('less', 'split'), resizedWidth, 'restore split after maximizing the editor');
   assert(await evaluate("document.querySelector('.bus-wire + .wire-hit title').textContent.includes('4 bit')"));
   assert.match(await evaluate("document.querySelector('.bus-wire + .wire-hit title').textContent"), /\n到达延迟 · \d+(?:\.\d+)? (ps|ns)$/);
   assert.equal(await value('show-signals'), '信号');
@@ -535,16 +598,6 @@ app.whenReady().then(async () => {
   })()`;
   assert(await evaluate(headersFit), 'editor buttons and centered module name at normal width');
   assert(await evaluate(sameRow));
-  const playbackSettings = "document.querySelector('#playback-settings:popover-open')";
-  assert.equal(await evaluate('!!' + playbackSettings), false);
-  await pressAt('#timing-toggle');
-  await wait(playbackSettings, 'open timing and speed');
-  assert(await evaluate(`(() => {
-    const panel = document.getElementById('playback-settings').getBoundingClientRect();
-    const bar = document.querySelector('.playback').getBoundingClientRect();
-    return Math.abs(panel.left - bar.left) < 1 && Math.abs(panel.right - bar.right) < 1 &&
-      panel.top >= bar.bottom && panel.bottom < innerHeight;
-  })()`), 'timing panel aligns under playback controls');
   const setSpeed = position => evaluate(`(() => {
     const slider = document.getElementById('speed');
     slider.valueAsNumber = ${position};
@@ -555,16 +608,20 @@ app.whenReady().then(async () => {
   for (const [position, rate] of [[0, 1], [25, 3.16], [50, 10], [75, 31.62], [100, 100]]) {
     assert.equal(await setSpeed(position), rate + ' ns/s');
     assert.equal(await value('speed-label'), rate + ' ns/s');
-    assert.equal(await value('playback-rate'), rate + ' ns/s');
   }
   await pressAt('#speed');
   await wait("document.getElementById('speed-label').textContent === '10 ns/s'", 'pointer at logarithmic midpoint');
-  await key('Escape');
-  await wait('!' + playbackSettings, 'close timing with Escape');
-  console.log('OK logarithmic speed range, pointer midpoint, accessible rate and timing panel');
+  console.log('OK inline timing controls, logarithmic speed range, pointer midpoint and accessible rate');
   const [initialWidth, initialHeight] = window.getSize();
   window.setSize(950, initialHeight);
   await wait('innerWidth <= 950', 'narrow window');
+  await checkLayout('split');
+  const narrowWidth = await evaluate('innerWidth');
+  for (let step = 0; step < 3; step++) await key('=', ['control']);
+  await wait('innerWidth < 740', 'zoomed narrow window');
+  await checkLayout('split');
+  await key('0', ['control']);
+  await wait('innerWidth === ' + narrowWidth, 'restored narrow window');
   assert(await evaluate(headersFit), 'editor buttons and centered module name at minimum window width');
   assert(await evaluate(sameRow));
   const clippedButtons = `(() => {
@@ -598,7 +655,10 @@ app.whenReady().then(async () => {
   assert.equal(await value('simulation-label'), 'Paused');
   assert.equal(await value('build-level'), 'RTL');
   assert.equal(await value('play-label'), 'Run');
-  assert.equal(await evaluate("document.getElementById('timing-toggle').title"), 'Timing and speed');
+  assert.equal(await evaluate("document.querySelector('.appbar .transport').getAttribute('aria-label')"), 'Simulation controls');
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.split-actions button')].map(button => button.getAttribute('aria-label'))"),
+    ['Hide editor', 'Editor only'], 'split actions describe the destination in English');
+  await checkLayout('split');
   await click('play');
   assert.equal(await value('play-label'), 'Pause');
   assert.equal(await value('simulation-label'), 'Running');
@@ -622,8 +682,6 @@ app.whenReady().then(async () => {
   window.setSize(initialWidth, initialHeight);
   await wait('innerWidth > 950', 'normal window');
   assert.equal(await evaluate("document.querySelector('#timing button')"), null);
-  await click('timing-toggle');
-  await wait(playbackSettings, 'show timing fields');
   await editField('end', '80');
   await wait("document.getElementById('time-readout').textContent === '0 / 80 ns'", 'end applied while typing');
   await editField('period', '.075');
@@ -644,8 +702,6 @@ app.whenReady().then(async () => {
   await click('step');
   await wait("document.getElementById('time-readout').textContent === '0.05 / 100 ns'", '50 ps step');
   assert.equal(await evaluate("document.getElementById('playback-progress').value"), 0.0005);
-  await click('timing-toggle');
-  await wait('!' + playbackSettings, 'collapse timing fields');
   assert.equal(await value('simulation-time'), '0.05 / 100 ns');
   await click('rewind');
   const fieldsAligned = (a, b) => evaluate(`(() => {
@@ -1024,12 +1080,12 @@ app.whenReady().then(async () => {
   console.log('OK schematic header and footer, relative zoom, mouse wheel, panning, fit and palette');
   await mkdir('.test-output', { recursive: true });
   await writeFile('.test-output/workbench.png', (await webContents.capturePage()).toPNG());
-  await click('editor-hide');
+  await switchLayout('less', 'hidden');
   await evaluate("for (const id of ['mode-gate','mode-rtl','mode-gate','mode-rtl']) document.getElementById(id).click()");
   await wait("document.querySelector('#schematic[aria-busy=false][aria-labelledby=mode-rtl] svg')", 'rapid mode switches');
   assert.deepEqual(synthesisModes, ['rtl', 'gate', 'rtl']);
   assert.equal(await evaluate("document.getElementById('workspace').dataset.editor"), 'hidden');
-  await click('editor-side');
+  await switchLayout('more', 'split');
   const source = process.env.VERILOG_IDE_SMOKE_SOURCE;
   if (source) {
     ipcMain.removeHandler('open');
