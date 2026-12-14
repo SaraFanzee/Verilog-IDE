@@ -551,6 +551,9 @@ function signalIcon(kind: keyof typeof signalGlyphs) {
   else {
     icon.setAttribute('role', 'img');
     icon.setAttribute('aria-label', t(kind));
+    const title = document.createElementNS(namespace, 'title');
+    title.textContent = t(`${kind}Signal`);
+    icon.append(title);
   }
   const shape = document.createElementNS(namespace, 'path');
   shape.setAttribute('d', signalGlyphs[kind]);
@@ -662,7 +665,7 @@ function signalRow(signal: Signal) {
   const control = document.createElement('button');
   control.disabled = !signal.bits;
   control.className = 'signal-control';
-  control.title = signal.bits ? t('watchToggle') : t('unobservable');
+  if (!signal.bits) control.title = t('unobservable');
   const name = document.createElement('span');
   name.className = 'signal-name';
   name.title = signal.name;
@@ -677,6 +680,7 @@ function signalRow(signal: Signal) {
   if (kind === 'clock' || kind === 'input' || kind === 'output') control.append(signalIcon(kind));
   const watchMark = document.createElement('span');
   watchMark.className = 'watch-mark';
+  if (signal.bits) watchMark.title = t('watchToggle');
   watchMark.setAttribute('aria-hidden', 'true');
   tag.textContent = String(signal.width);
   if (kind === 'inout') name.title = signal.name + ' · ' + t('bidirectional');

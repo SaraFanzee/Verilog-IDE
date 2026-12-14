@@ -593,12 +593,15 @@ app.whenReady().then(async () => {
     }).map(icon => icon.closest('button').id || icon.closest('button').className);
   })()`);
   assert.deepEqual(offCenterIcons, [], 'visible button icons are vertically centered');
-  assert(await evaluate(`(() => {
-    const icons = [...document.querySelectorAll('#signals .signal-icon')];
-    return ['clock', 'input', 'output'].every(kind => icons.some(icon => icon.classList.contains(kind)))
-      && icons.every(icon => icon.nextElementSibling.matches('.signal-name')
-        && icon.parentElement.title === '点击以在波形图中添加/移除');
-  })()`), 'clock, input and output icons precede names and show the waveform action tooltip');
+  const signalTips = () => evaluate(`['clock', 'input', 'output'].map(kind =>
+    document.querySelector('#signals .signal-icon.' + kind + ' title')?.textContent)`);
+  assert.deepEqual(await signalTips(), ['时钟信号', '输入信号', '输出信号']);
+  assert(await evaluate(`[...document.querySelectorAll('#signals .signal-icon')].every(icon =>
+    icon.nextElementSibling.matches('.signal-name'))`));
+  assert(await evaluate(`['added', 'available'].every(state => {
+    const mark = document.querySelector('#signals .watch-mark[data-state="' + state + '"]');
+    return mark?.title === '点击以在波形图中添加/移除' && !mark.parentElement.title;
+  })`), 'only the check and plus marks show the waveform action');
   assert.equal(await evaluate("document.querySelector('.signal-icon.clock').getAttribute('aria-label')"), '时钟');
   assert.equal(await evaluate("document.getElementById('follow').getAttribute('aria-pressed')"), 'true');
   const followColor = await evaluate("getComputedStyle(document.getElementById('follow')).backgroundColor");
@@ -677,6 +680,7 @@ app.whenReady().then(async () => {
   const diagramBeforeSwitch = await evaluate("window.schematicBeforeSwitch = document.querySelector('#schematic svg'); !!window.schematicBeforeSwitch");
   assert(diagramBeforeSwitch);
   await language('en');
+  assert.deepEqual(await signalTips(), ['Clock signal', 'Input signal', 'Output signal']);
   assert.equal(await evaluate('document.documentElement.lang'), 'en');
   assert.equal((await value('synthesize')).trim(), 'Synthesize');
   assert.equal(await evaluate("document.getElementById('save').getAttribute('aria-label')"), 'Save');
