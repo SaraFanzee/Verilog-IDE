@@ -144,7 +144,7 @@ function readPlaybackRate() {
   // Each half of the track spans one decade: 1 → 10 → 100 ns/s.
   const rate = Number((10 ** (speed.valueAsNumber / 50)).toFixed(2));
   const label = rate + ' ns/s';
-  el('speed-label').textContent = label;
+  el('playback-rate').textContent = el('speed-label').textContent = label;
   speed.setAttribute('aria-valuetext', label);
   return rate;
 }
@@ -780,7 +780,8 @@ function renderInspector() {
 function showScope() {
   if (!design) return;
   const path = el('scope-path');
-  path.replaceChildren(...scopes.map((id, index) => {
+  const icon = el('source-path').querySelector('.path-box')!.cloneNode(true);
+  path.replaceChildren(icon, ...scopes.map((id, index) => {
     const element = document.createElement(index === scopes.length - 1 ? 'span' : 'button');
     element.textContent = (JSON.parse(id) as string[]).at(-1)!;
     element.title = element.textContent;
@@ -994,6 +995,7 @@ function submitEdit(signal: Signal, time: number, value: Vector, duration: Durat
 }
 function handlePart(part: Part, alternate: boolean) {
   if (part.child && alternate && memory.openScope(part.child)) {
+    workspace.revealInspector();
     showInspector('memory');
     return;
   }

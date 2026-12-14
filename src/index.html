@@ -16,8 +16,29 @@
       </svg>Verilog IDE
     </div>
     <div id="active-file" hidden><span id="file-kind"></span><span id="file-name"></span></div>
-    <div class="spacer"></div>
-    <p id="editor-language-note" data-i18n="editorLanguageOnRestart" hidden></p>
+    <section class="transport" data-i18n-aria-label="simulationControls">
+      <div class="playback">
+        <button id="rewind" data-i18n-title="rewindHint" data-i18n-aria-label="rewind"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></svg></button>
+        <button id="step" data-i18n-title="stepHint" data-i18n-aria-label="step"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M11 5l10 7-10 7z"/></svg></button>
+        <button id="cycle" data-i18n-title="cycleHint" data-i18n-aria-label="cycle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5l10 7-10 7zM19 5v14"/></svg></button>
+        <button id="play"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="play-icon" d="M5 3l15 9-15 9z"/><g class="pause-icon"><rect x="5" y="4" width="4" height="16" rx="1"/><rect x="15" y="4" width="4" height="16" rx="1"/></g></svg><span id="play-label"></span></button>
+        <output id="time-readout" data-i18n-aria-label="timeReadout"><strong id="current-time"></strong><span id="total-time"></span></output>
+        <button id="timing-toggle" popovertarget="playback-settings" data-i18n-title="playbackSettings" data-i18n-aria-label="playbackSettings"><span id="playback-rate" aria-hidden="true"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h4m4 0h10M3 12h10m4 0h4M3 18h6m4 0h8"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="11" cy="18" r="2"/></svg></button>
+        <div id="playback-settings" popover role="group" data-i18n-aria-label="playbackSettings">
+          <form id="timing">
+            <label><span data-i18n="stepSize"></span><span><input id="step-size" type="number" min="1" max="1000000" value="50" required>ps</span></label>
+            <label><span data-i18n="clockPeriod"></span><span><input id="period" type="number" min="0.002" step="0.001" max="10000000" value="1" required>ns</span></label>
+            <label><span data-i18n="endTime"></span><span><input id="end" type="number" min="0.001" step="0.001" max="1000000000" value="100" required>ns</span></label>
+          </form>
+          <div class="speed">
+            <label for="speed" data-i18n="speed"></label>
+            <input type="range" id="speed" min="0" max="100" step="0.5" value="50">
+            <output id="speed-label" for="speed"></output>
+          </div>
+        </div>
+      </div>
+      <progress id="playback-progress" aria-hidden="true" value="0"></progress>
+    </section>
     <div id="editor-layout" role="group" data-i18n-aria-label="editorLayout">
       <button id="editor-full" value="full" data-i18n-title="editorFull" data-i18n-aria-label="editorFull">
         <svg viewBox="0 0 20 16" aria-hidden="true"><rect x="1" y="1" width="18" height="14" rx="2"/><path d="m7 5-3 3 3 3m6-6 3 3-3 3"/></svg>
@@ -39,86 +60,64 @@
     <div id="language-options" popover role="group" data-i18n-aria-label="language">
       <button type="button" value="zh-CN" lang="zh-CN" translate="no" aria-pressed="true">简体中文</button>
       <button type="button" value="en" lang="en" translate="no" aria-pressed="false">English</button>
+      <p id="editor-language-note" data-i18n="editorLanguageOnRestart" hidden></p>
     </div>
   </header>
   <main>
     <section id="workspace" class="workspace" data-editor="full">
-      <section class="transport" data-i18n-aria-label="simulationControls">
-        <div class="playback">
-          <button id="rewind" data-i18n-title="rewindHint" data-i18n-aria-label="rewind"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></svg></button>
-          <button id="step" data-i18n-title="stepHint" data-i18n-aria-label="step"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v16M11 5l10 7-10 7z"/></svg></button>
-          <button id="cycle" data-i18n-title="cycleHint" data-i18n-aria-label="cycle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5l10 7-10 7zM19 5v14"/></svg></button>
-          <button id="play"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="play-icon" d="M5 3l15 9-15 9z"/><g class="pause-icon"><rect x="5" y="4" width="4" height="16" rx="1"/><rect x="15" y="4" width="4" height="16" rx="1"/></g></svg><span id="play-label"></span></button>
-          <output id="time-readout" data-i18n-aria-label="timeReadout"><strong id="current-time"></strong><span id="total-time"></span></output>
-          <button id="timing-toggle" popovertarget="playback-settings" data-i18n-title="playbackSettings" data-i18n-aria-label="playbackSettings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h4m4 0h10M3 12h10m4 0h4M3 18h6m4 0h8"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="11" cy="18" r="2"/></svg></button>
-          <div id="playback-settings" popover role="group" data-i18n-aria-label="playbackSettings">
-            <form id="timing">
-              <label><span data-i18n="stepSize"></span><span><input id="step-size" type="number" min="1" max="1000000" value="50" required>ps</span></label>
-              <label><span data-i18n="clockPeriod"></span><span><input id="period" type="number" min="0.002" step="0.001" max="10000000" value="1" required>ns</span></label>
-              <label><span data-i18n="endTime"></span><span><input id="end" type="number" min="0.001" step="0.001" max="1000000000" value="100" required>ns</span></label>
-            </form>
-            <div class="speed">
-              <label for="speed" data-i18n="speed"></label>
-              <input type="range" id="speed" min="0" max="100" step="0.5" value="50">
-              <output id="speed-label" for="speed"></output>
-            </div>
+      <section class="editor-panel panel" data-i18n-aria-label="editorA11y">
+        <div class="panel-header"><h2 data-i18n="editor"></h2>
+          <div class="file-actions" role="group" data-i18n-aria-label="sourceFiles">
+            <button id="new" class="file-icon" data-i18n-title="new" data-i18n-aria-label="new"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h9l5 5v13H5z M14 3v6h5 M9 14h6 M12 11v6"/></svg></button>
+            <button id="open" class="file-icon" data-i18n-title="open" data-i18n-aria-label="open"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18V5h6l2 2h8v3 M3 19l3-9h16l-3 9z"/></svg></button>
+            <button id="save" class="file-icon" data-i18n-title="save" data-i18n-aria-label="save"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h13l3 3v15H4z M8 3v6h8V3 M8 21v-8h8v8"/></svg></button>
+          </div>
+          <span id="lint-status"></span>
+          <div class="synth-actions">
+            <button id="synthesize" class="primary icon-button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 7 10-5 10 5-10 5ZM2 12l10 5 10-5M2 17l10 5 10-5"/></svg><span data-i18n="synthesize"></span></button>
+            <button id="settings" class="primary icon-button" data-i18n-aria-label="synthSettings" data-i18n-title="synthSettings" aria-haspopup="dialog"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
           </div>
         </div>
-        <progress id="playback-progress" aria-hidden="true" value="0"></progress>
-      </section>
-      <div class="work-row">
-        <section class="editor-panel panel" data-i18n-aria-label="editorA11y">
-          <div class="panel-header"><h2 data-i18n="editor"></h2>
-            <div class="file-actions" role="group" data-i18n-aria-label="sourceFiles">
-              <button id="new" class="file-icon" data-i18n-title="new" data-i18n-aria-label="new"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h9l5 5v13H5z M14 3v6h5 M9 14h6 M12 11v6"/></svg></button>
-              <button id="open" class="file-icon" data-i18n-title="open" data-i18n-aria-label="open"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18V5h6l2 2h8v3 M3 19l3-9h16l-3 9z"/></svg></button>
-              <button id="save" class="file-icon" data-i18n-title="save" data-i18n-aria-label="save"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h13l3 3v15H4z M8 3v6h8V3 M8 21v-8h8v8"/></svg></button>
-            </div>
-            <span id="lint-status"></span>
-            <div class="synth-actions">
-              <button id="synthesize" class="primary icon-button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 7 10-5 10 5-10 5ZM2 12l10 5 10-5M2 17l10 5 10-5"/></svg><span data-i18n="synthesize"></span></button>
-              <button id="settings" class="primary icon-button" data-i18n-aria-label="synthSettings" data-i18n-title="synthSettings" aria-haspopup="dialog"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
-            </div>
-          </div>
-          <div id="tabs" class="tabs" role="tablist" data-i18n-aria-label="sourceFiles"></div>
-          <div id="source-path" hidden>
-            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 2h8l4 4v12H4zM12 2v5h4M9 10l-2 2 2 2m2-4 2 2-2 2"/></svg>
-            <span id="source-filename"></span>
-            <svg class="path-arrow" viewBox="0 0 20 20" aria-hidden="true"><path d="m8 5 5 5-5 5"/></svg>
-            <svg class="path-box" viewBox="0 0 20 20" aria-hidden="true"><path d="m10 2 7.5 4v8L10 18l-7.5-4V6zM2.5 6l7.5 4 7.5-4M10 10v8"/></svg>
-            <span id="source-module"></span>
-          </div>
-          <div id="editor"></div>
-          <section class="diagnostic" data-i18n-aria-label="diagnostics">
-            <div id="diagnostic-grip" class="splitter horizontal" hidden aria-hidden="true"></div>
-            <div class="diagnostic-bar">
-              <div role="tablist" data-i18n-aria-label="diagnostics">
-                <button id="diagnostic-tab" role="tab" aria-controls="diagnostics" aria-selected="true">
-                  <span data-i18n="diagnosticTab"></span><span id="problem-count"></span>
-                </button>
-                <button id="log-tab" role="tab" aria-controls="log" aria-selected="false" tabindex="-1" data-i18n="logTab"></button>
-              </div>
-              <div class="spacer"></div>
-              <span class="summary" data-severity="error" data-i18n-title="diagError">
-                <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8"/><path d="m7.5 7.5 5 5m0-5-5 5"/></svg>
-                <span id="error-count"></span>
-              </span>
-              <span class="summary" data-severity="warning" data-i18n-title="diagWarning">
-                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8.6 3.7a1.6 1.6 0 0 1 2.8 0l7 12A1.6 1.6 0 0 1 17 18H3a1.6 1.6 0 0 1-1.4-2.3zM10 8v4m0 2.5v.1"/></svg>
-                <span id="warning-count"></span>
-              </span>
-              <svg data-severity="note" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8"/><path d="M10 9v5m0-8v.1"/></svg>
-              <button id="log-toggle" aria-controls="log-pane" aria-expanded="false">
-                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 5.5 5 5 5-5"/></svg>
+        <div id="tabs" class="tabs" role="tablist" data-i18n-aria-label="sourceFiles"></div>
+        <div id="source-path" hidden>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 2h8l4 4v12H4zM12 2v5h4M9 10l-2 2 2 2m2-4 2 2-2 2"/></svg>
+          <span id="source-filename"></span>
+          <svg class="path-arrow" viewBox="0 0 20 20" aria-hidden="true"><path d="m8 5 5 5-5 5"/></svg>
+          <svg class="path-box" viewBox="0 0 20 20" aria-hidden="true"><path d="m10 2 7.5 4v8L10 18l-7.5-4V6zM2.5 6l7.5 4 7.5-4M10 10v8"/></svg>
+          <span id="source-module"></span>
+        </div>
+        <div id="editor"></div>
+        <section class="diagnostic" data-i18n-aria-label="diagnostics">
+          <div id="diagnostic-grip" class="splitter horizontal" hidden aria-hidden="true"></div>
+          <div class="diagnostic-bar">
+            <div role="tablist" data-i18n-aria-label="diagnostics">
+              <button id="diagnostic-tab" role="tab" aria-controls="diagnostics" aria-selected="true">
+                <span data-i18n="diagnosticTab"></span><span id="problem-count"></span>
               </button>
+              <button id="log-tab" role="tab" aria-controls="log" aria-selected="false" tabindex="-1" data-i18n="logTab"></button>
             </div>
-            <div id="log-pane" hidden>
-              <div id="diagnostics" role="tabpanel" aria-labelledby="diagnostic-tab" tabindex="0"></div>
-              <pre id="log" role="tabpanel" aria-labelledby="log-tab" tabindex="0" hidden></pre>
-            </div>
-          </section>
+            <div class="spacer"></div>
+            <span class="summary" data-severity="error" data-i18n-title="diagError">
+              <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8"/><path d="m7.5 7.5 5 5m0-5-5 5"/></svg>
+              <span id="error-count"></span>
+            </span>
+            <span class="summary" data-severity="warning" data-i18n-title="diagWarning">
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M8.6 3.7a1.6 1.6 0 0 1 2.8 0l7 12A1.6 1.6 0 0 1 17 18H3a1.6 1.6 0 0 1-1.4-2.3zM10 8v4m0 2.5v.1"/></svg>
+              <span id="warning-count"></span>
+            </span>
+            <svg data-severity="note" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8"/><path d="M10 9v5m0-8v.1"/></svg>
+            <button id="log-toggle" aria-controls="log-pane" aria-expanded="false">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 5.5 5 5 5-5"/></svg>
+            </button>
+          </div>
+          <div id="log-pane" hidden>
+            <div id="diagnostics" role="tabpanel" aria-labelledby="diagnostic-tab" tabindex="0"></div>
+            <pre id="log" role="tabpanel" aria-labelledby="log-tab" tabindex="0" hidden></pre>
+          </div>
         </section>
-        <div class="splitter vertical" id="editor-split" aria-hidden="true"></div>
+      </section>
+      <div class="splitter vertical" id="editor-split" aria-hidden="true"></div>
+      <div class="simulation-panels">
         <div class="diagram-row">
           <section class="diagram-panel panel" data-i18n-aria-label="synthSchematic">
             <div class="panel-header">
@@ -135,11 +134,15 @@
                 <button id="colors" data-i18n-title="colors" data-i18n-aria-label="colors" aria-haspopup="dialog">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22a10 10 0 1 1 10-10c0 3-2 5-5 5h-2a1.5 1.5 0 0 0-1.3 2.3A1.8 1.8 0 0 1 12 22Z"/><circle cx="6.5" cy="12" r=".7"/><circle cx="9" cy="7.5" r=".7"/><circle cx="14" cy="7" r=".7"/><circle cx="17.5" cy="11" r=".7"/></svg>
                 </button>
+                <button id="panel-toggle" aria-controls="inspector" aria-expanded="true" data-i18n-title="collapseInspector" data-i18n-aria-label="collapseInspector">
+                  <svg viewBox="0 0 18 16" aria-hidden="true"><rect x="1" y="1.5" width="16" height="13" rx="2"/><path d="M11 2v12"/></svg>
+                </button>
               </div>
             </div>
             <div id="schematic" role="tabpanel" aria-labelledby="mode-rtl"><div class="empty" data-i18n="emptySchematic"></div></div>
             <div class="diagram-footer">
               <output id="critical-delay" hidden></output>
+              <div id="legend" role="group" data-i18n-aria-label="logicColors"></div>
               <div class="diagram-zoom" role="group" data-i18n-aria-label="diagramZoom">
                 <button id="diagram-out" disabled data-i18n-title="diagramOut" data-i18n-aria-label="diagramOut"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
                 <output id="diagram-scale" data-i18n-aria-label="diagramZoom" data-i18n-title="zoomRelative">—</output>
@@ -149,7 +152,7 @@
             </div>
           </section>
           <div class="splitter vertical" id="inspect-split" aria-hidden="true"></div>
-          <aside class="inspector panel" data-i18n-aria-label="inspector">
+          <aside id="inspector" class="inspector panel" data-i18n-aria-label="inspector">
             <div class="panel-header inspector-header">
               <div role="tablist" data-i18n-aria-label="inspector">
                 <button id="show-signals" role="tab" aria-controls="signal-pane" aria-selected="true" data-i18n="signals"></button>
@@ -185,46 +188,46 @@
             <div id="memory-pane" role="tabpanel" aria-labelledby="show-memory" hidden></div>
           </aside>
         </div>
+        <div class="splitter horizontal" id="wave-split" aria-hidden="true"></div>
+        <section class="wave-panel panel" data-i18n-aria-label="waveform">
+          <div class="panel-header">
+            <h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 13 6-6 4 4 8-8M3 21v-3m5 3v-6m5 6v-5m5 5V11"/></svg><span data-i18n="waveform"></span></h2>
+            <span id="preview"></span>
+            <button id="follow" aria-pressed="true" data-i18n-title="follow" data-i18n-aria-label="follow">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5q0-2 2-2h2m10 0h2q2 0 2 2v2M3 17v2q0 2 2 2h2m10 0h2q2 0 2-2v-2M3 12h18"/></svg>
+              <span data-i18n="follow"></span>
+            </button>
+            <label><span data-i18n="defaultRange"></span>
+              <select id="duration" data-i18n-aria-label="defaultRange" data-i18n-title="defaultRange"><option value="step" data-i18n="timeStep"></option><option value="period" selected data-i18n="withinCycle"></option><option value="end" data-i18n="untilEnd"></option></select>
+            </label>
+            <div class="wave-actions">
+              <button id="wave-out" data-i18n-title="waveOut" data-i18n-aria-label="waveOut"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="M16 16l5 5M7.5 10.5h6"/></svg></button>
+              <button id="wave-in" data-i18n-title="waveIn" data-i18n-aria-label="waveIn"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="M16 16l5 5M7.5 10.5h6m-3-3v6"/></svg></button>
+              <button id="wave-fit" data-i18n-title="waveFit" data-i18n-aria-label="waveFit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5"/></svg></button>
+            </div>
+          </div>
+          <div id="wave-scroll">
+            <div class="wave-surface">
+              <div class="watch-column">
+                <div class="watch-heading"><span data-i18n="signalColumn"></span><span data-i18n="waveValue"></span><span data-i18n="radix"></span></div>
+                <div class="watch-list"></div>
+              </div>
+              <canvas id="wave" data-i18n-aria-label="waveA11y" tabindex="0"></canvas>
+            </div>
+          </div>
+          <div class="wave-nav">
+            <span data-i18n="timeWindow"></span>
+            <div id="wave-range">
+              <div id="range-window" tabindex="0" role="slider" data-i18n-aria-label="panWindow">
+                <button id="range-start" role="slider" data-i18n-aria-label="windowStart"></button>
+                <button id="range-end" role="slider" data-i18n-aria-label="windowEnd"></button>
+              </div>
+              <span id="range-cursor" aria-hidden="true"></span>
+            </div>
+            <span id="range-label"></span>
+          </div>
+        </section>
       </div>
-      <div class="splitter horizontal" id="wave-split" aria-hidden="true"></div>
-      <section class="wave-panel panel" data-i18n-aria-label="waveform">
-        <div class="panel-header">
-          <h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 13 6-6 4 4 8-8M3 21v-3m5 3v-6m5 6v-5m5 5V11"/></svg><span data-i18n="waveform"></span></h2>
-          <span id="preview"></span>
-          <button id="follow" aria-pressed="true" data-i18n-title="follow" data-i18n-aria-label="follow">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5q0-2 2-2h2m10 0h2q2 0 2 2v2M3 17v2q0 2 2 2h2m10 0h2q2 0 2-2v-2M3 12h18"/></svg>
-            <span data-i18n="follow"></span>
-          </button>
-          <label><span data-i18n="defaultRange"></span>
-            <select id="duration" data-i18n-aria-label="defaultRange" data-i18n-title="defaultRange"><option value="step" data-i18n="timeStep"></option><option value="period" selected data-i18n="withinCycle"></option><option value="end" data-i18n="untilEnd"></option></select>
-          </label>
-          <div class="wave-actions">
-            <button id="wave-out" data-i18n-title="waveOut" data-i18n-aria-label="waveOut"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="M16 16l5 5M7.5 10.5h6"/></svg></button>
-            <button id="wave-in" data-i18n-title="waveIn" data-i18n-aria-label="waveIn"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="M16 16l5 5M7.5 10.5h6m-3-3v6"/></svg></button>
-            <button id="wave-fit" data-i18n-title="waveFit" data-i18n-aria-label="waveFit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5"/></svg></button>
-          </div>
-        </div>
-        <div id="wave-scroll">
-          <div class="wave-surface">
-            <div class="watch-column">
-              <div class="watch-heading"><span data-i18n="signalColumn"></span><span data-i18n="waveValue"></span><span data-i18n="radix"></span></div>
-              <div class="watch-list"></div>
-            </div>
-            <canvas id="wave" data-i18n-aria-label="waveA11y" tabindex="0"></canvas>
-          </div>
-        </div>
-        <div class="wave-nav">
-          <span data-i18n="timeWindow"></span>
-          <div id="wave-range">
-            <div id="range-window" tabindex="0" role="slider" data-i18n-aria-label="panWindow">
-              <button id="range-start" role="slider" data-i18n-aria-label="windowStart"></button>
-              <button id="range-end" role="slider" data-i18n-aria-label="windowEnd"></button>
-            </div>
-            <span id="range-cursor" aria-hidden="true"></span>
-          </div>
-          <span id="range-label"></span>
-        </div>
-      </section>
     </section>
   </main>
   <footer>

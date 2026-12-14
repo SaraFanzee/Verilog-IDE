@@ -63,9 +63,18 @@ export function bindPaletteEditor(redraw: () => void) {
       if (/^#[0-9a-f]{6}$/i.test(saved[state] ?? '')) palette[state] = saved[state];
     }
   } catch { /* Defaults also work when storage is unavailable. */ }
+  const legend = document.getElementById('legend')!;
   const names = { '0': 'logicLow', '1': 'logicHigh', x: 'logicUnknown', z: 'logicHighZ' } as const;
   for (const state of Object.keys(palette) as Logic[]) {
+    const item = document.createElement('span');
+    item.dataset.state = state.toUpperCase();
+    item.dataset.i18nTitle = names[state];
+    const dot = document.createElement('i');
+    dot.style.backgroundColor = palette[state];
+    item.append(dot, caption(names[state]));
+    legend.append(item);
     picker(colorRow('logic-colors'), names[state], palette[state], value => {
+      dot.style.backgroundColor = value;
       palette[state] = value;
       try { localStorage.setItem('verilog-palette', JSON.stringify(palette)); } catch { /* Session palette remains available. */ }
       redraw();

@@ -83,6 +83,8 @@ const messages = {
   diagramIn: ["放大电路图", "Zoom into the schematic"],
   colors: ["配色", "Colors"],
   emptySchematic: ["综合源码后，电路图将显示在这里。", "Synthesize the source to display the schematic here."],
+  collapseInspector: ["收起检查栏", "Collapse inspector"],
+  expandInspector: ["展开检查栏", "Expand inspector"],
   inspector: ["信号与元件", "Signals and components"],
   signals: ["信号", "Signals"],
   parts: ["元件", "Parts"],

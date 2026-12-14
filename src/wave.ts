@@ -2,7 +2,7 @@ import { t } from './i18n';
 import { formatValue, logicState, radixShort } from './design';
 import type { Radix, Signal, Vector } from './design';
 import type { Frame } from './sim-worker';
-import { defaultPalette, type Palette } from './schematic';
+import type { Palette } from './schematic';
 
 const axisHeight = 32;
 const laneHeight = 38;
@@ -16,13 +16,6 @@ interface WaveData {
   frame?: Frame;
   palette: Palette;
   radixFor: (signal: Signal) => Radix;
-}
-
-// Distinguish scalar traces from buses while respecting user-defined logic colors.
-function waveColor(bits: Vector, palette: Palette, bus = false) {
-  const state = logicState(bits);
-  if (state === 'x' || state === 'z' || palette[state] !== defaultPalette[state]) return palette[state];
-  return bus ? '#81b2ed' : '#58d6b4';
 }
 
 function gridStep(span: number, width: number) {
@@ -135,7 +128,7 @@ export class Waveform {
       const bits = signal.bits?.map(bit => typeof bit === 'number' ? data.frame?.values[bit] ?? 'x' : bit) ?? [];
       const radix = data.radixFor(signal);
       value.textContent = value.title = formatValue(bits, radix);
-      value.style.color = waveColor(bits, data.palette);
+      value.style.color = data.palette[logicState(bits)];
       base.textContent = radixShort[radix];
     }
     for (const [id, controls] of this.rows) if (!visible.has(id)) {
@@ -210,7 +203,7 @@ export class Waveform {
         const left = x(Math.max(start, change.time));
         const right = x(Math.min(end, changes[i + 1]?.time ?? frame?.computed ?? -1));
         if (right < left) return;
-        const color = waveColor(change.value, palette, signal.width > 1);
+        const color = palette[logicState(change.value)];
         if (signal.width === 1) {
           const bit = change.value[0];
           const level = mid + (bit === '1' ? -9 : bit === '0' ? 9 : 0);
@@ -259,7 +252,7 @@ export class Waveform {
     const text = formatValue(value, radix);
     const width = ctx.measureText(text).width;
     if (width < right - left - 7) {
-      ctx.fillStyle = '#c6ddfa';
+      ctx.fillStyle = color;
       ctx.fillText(text, (left + right - width) / 2, mid);
     }
   }
