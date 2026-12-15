@@ -346,7 +346,7 @@ export function memoryEditor(actions: Actions) {
       ' · ' + (init() ? tr('初始值','Initial') : actions.ns(time) + ' ns');
     modal.querySelector('span')!.textContent = fill ? tr('填充值','Fill with') : tr('输入数值或粘贴连续数据','Enter a word or paste consecutive values');
     const save = modal.querySelector<HTMLButtonElement>('.primary')!;
-    save.textContent = init() ? tr('暂存','Stage') : tr('写入一次','Deposit');
+    save.textContent = init() ? tr('暂存','Stage') : tr('单次写入','Deposit');
     modal.querySelector('form')!.onsubmit = e => {
       e.preventDefault();
       try {

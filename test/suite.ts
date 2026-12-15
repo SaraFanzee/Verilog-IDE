@@ -627,7 +627,11 @@ await test('critical path traverses hierarchy, stops at storage and follows dela
   const path = analyse(new Map());
   assert.equal(path.ticks, 5, JSON.stringify({ steps: path.steps, types: design.cells.map(c => [c.name, c.type]) }));
   assert(path.parts.has(root.parts.find(p => p.child)!.id));
-  assert.equal(analyse(new Map(), design.scopes[1]).ticks, 3);
+  const leaf = analyse(new Map(), design.scopes[1]);
+  assert.equal(leaf.ticks, path.ticks);
+  assert.deepEqual(leaf.steps, path.steps);
+  assert.equal(leaf.links[0].from.part.name, 'q');
+  assert.equal(leaf.links.at(-1)!.to.part.name, 'y');
   assert.equal(analyse(new Map([['$xor', 9]])).ticks, 9);
   assert.equal(analyse(new Map(design.cells.map(c => [c.type, 0]))).ticks, 0);
   // Inject combinational feedback into the XOR driving a capture input.
@@ -644,6 +648,45 @@ await test('critical path traverses hierarchy, stops at storage and follows dela
   assert.equal(loop[0], loop.at(-1));
   assert(loop.includes(xor.name + '.A') && loop.includes(xor.name + '.Y'));
   assert.equal(endpoint, 'fast');
+});
+
+await test('nested instances keep upstream arrivals and the output chosen by downstream logic', async () => {
+  const fixture = source(`module leaf(input early, late, output y, other);
+    assign y = early & late;
+    assign other = ~late;
+    endmodule
+    module wrap(input a,b, output y,z);
+    leaf u(a,b,y,z);
+    endmodule
+    module top(input a,b,c, output y,z,side);
+    wire late = a ^ b;
+    wire mid, unused;
+    wrap target(c, late, mid, z);
+    wrap sibling(c, late, side, unused);
+    assign y = mid | c;
+    endmodule`);
+  const result = await hdlJob([fixture], options, false);
+  assert(result.ok && result.netlist && result.top, result.log);
+  const design = compile(result.netlist, result.top);
+  const delays = new Map([['$xor', 7], ['$and', 2], ['$not', 4], ['$or', 6]]);
+  const analyse = (label: string) => {
+    const scope = design.scopes.find(s => s.label === label)!;
+    const analysis = criticalPath(design, scope, delays);
+    assert('path' in analysis);
+    return analysis;
+  };
+  const top = analyse('top');
+  assert.equal(top.path.ticks, 15);
+  const leaf = analyse('top / target / u');
+  assert.deepEqual(leaf.path.steps, top.path.steps);
+  assert.equal(leaf.path.links[0].from.part.name, 'late');
+  assert.equal(leaf.arrivals[leaf.path.links[0].bit], 7);
+  assert.equal(leaf.path.links.at(-1)!.to.part.name, 'y');
+  assert.equal(leaf.arrivals[leaf.path.links.at(-1)!.bit], 9);
+  assert.equal(analyse('top / target').path.links[0].from.part.name, 'b');
+  assert.equal(analyse('top / sibling / u').path.parts.size, 0);
+  delays.set('$or', 1);
+  assert.equal(analyse('top / target / u').path.links.at(-1)!.to.part.name, 'other');
 });
 
 await test('critical wire follows the selected fanout branch', () => {

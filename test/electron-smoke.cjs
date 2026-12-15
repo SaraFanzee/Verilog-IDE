@@ -1554,9 +1554,18 @@ app.whenReady().then(async () => {
       painted(contact('lsu', 'mem_addr'), contact('data_memory', 'addr'))];
   })()`);
   assert.deepEqual(addressPath, [true, true], 'highlight both routed nets across hierarchical address forwarding');
-  await click('critical-path');
+  const topDelay = await value('critical-delay');
+  for (const instance of ['lsu', 'alignment']) {
+    await evaluate(`document.querySelector('.part[data-name=${instance}]').dispatchEvent(new MouseEvent('click'))`);
+    await wait(`document.querySelector('#schematic svg[aria-label$=" / ${instance}"] .critical-wires path')`, 'critical wires inside ' + instance);
+    assert.equal(await value('critical-delay'), topDelay);
+  }
+  await evaluate("document.querySelector('#scope-path button').click()");
+  await wait("document.querySelector('.part[data-name=data_memory]')", 'back to top');
   await evaluate("document.querySelector('.part[data-name=data_memory]').dispatchEvent(new MouseEvent('click'))");
   assert.equal(await value('scope-name'), 'through_path / data_memory');
+  assert.equal(await value('critical-delay'), topDelay);
+  await click('critical-path');
   await evaluate("document.querySelector('#scope-path button').click()");
   assert.equal(await value('scope-name'), 'through_path');
   console.log('OK critical path follows both wires across a nested module feedthrough');
@@ -1610,6 +1619,7 @@ app.whenReady().then(async () => {
   await key('Right', ['shift']);
   await wait("document.querySelectorAll('.mem-grid .picked').length === 2", 'keyboard range selection');
   await click('mem-fill');
+  assert.equal(await evaluate("document.querySelector('#memory-change .primary').textContent"), '单次写入');
   await evaluate("document.querySelector('#memory-change textarea').value='2A';document.querySelector('#memory-change .primary').click()");
   await wait("[...document.querySelectorAll('.mem-grid .picked')].every(cell => cell.textContent === '2A')", 'range fill');
   await click('mem-undo');

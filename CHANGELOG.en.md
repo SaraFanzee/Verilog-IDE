@@ -2,6 +2,13 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## v1.2.2
+
+- Submodule inputs now inherit arrival times from the parent on each bit. Opening an instance highlights its segment of the top-level critical path and preserves the total delay and path order. Instances outside that path show no local highlight.
+- Renamed the Chinese label for Deposit from “写入一次” to “单次写入” in the memory editor. Write behavior is unchanged.
+- Fixed synthesis on Windows when memory initialization files have non-ASCII paths.
+- Signal columns now resize proportionally with the inspector. Hover over a signal to see its type. Waveform hints appear only on watch marks. Updated time step terminology and corrected the divider arrows’ click targets.
+
 ## v1.2.1
 
 - The source editor now fills the left column, with the schematic above the waveforms on the right. Click the left divider arrow to hide the editor or the right arrow to maximize it. The edge arrow restores the previous split.

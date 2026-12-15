@@ -50,10 +50,10 @@ export function criticalPath(design: Design, scope: Scope, delays: Map<string, n
   function capture(bit: Bit, contact: Contact) {
     if (typeof bit === 'number') sinks.push({ bit, contact });
   }
-  function visit(part: Part, visible: Part) {
-    owner.set(part, visible);
+  function visit(part: Part, visible?: Part) {
+    if (visible) owner.set(part, visible);
     if (part.child) {
-      for (const child of scopes.get(part.child)!.parts) if (!child.signal) visit(child, visible);
+      for (const child of scopes.get(part.child)!.parts) if (!child.signal) visit(child, part.child === scope.id ? child : visible);
       return;
     }
     if (part.signal) {
@@ -133,7 +133,9 @@ export function criticalPath(design: Design, scope: Scope, delays: Map<string, n
       }
     }
   }
-  for (const part of scope.parts) visit(part, part);
+  // Only top-level ports launch or capture paths. Instance ports already
+  // share canonical bits with their parent, including per-lane arrival times.
+  for (const part of scopes.get(design.root)!.parts) visit(part, scope.id === design.root ? part : undefined);
   const queue = pending.flatMap((count, i) => count === 0 ? [i] : []);
   for (let i = 0; i < queue.length; i++) {
     const node = queue[i];
@@ -194,13 +196,11 @@ export function criticalPath(design: Design, scope: Scope, delays: Map<string, n
   while (true) {
     const driver = prev[bit]!;
     const from = driver.contact;
-    const visibleFrom = owner.get(from.part)!;
-    const visibleTo = owner.get(to.part)!;
-    parts.add(visibleFrom.id); parts.add(visibleTo.id);
-    if (visibleFrom !== visibleTo || !visibleFrom.child) {
-      links.push({ bit, from: { part: visibleFrom, pin: visibleFrom === from.part ? from.pin : '' },
-        to: { part: visibleTo, pin: visibleTo === to.part ? to.pin : '' } });
+    for (const contact of [from, to]) {
+      const visible = owner.get(contact.part);
+      if (visible) parts.add(visible.id);
     }
+    links.push({ bit, from, to });
     steps.push(label(from));
     if (driver.node < 0) break;
     let input = prev[driver.node]!;
@@ -208,5 +208,74 @@ export function criticalPath(design: Design, scope: Scope, delays: Map<string, n
     bit = input.node;
     to = input.contact;
   }
-  return { arrivals, path: { ticks: arrival[best.bit], links: links.reverse(), parts, steps: steps.reverse() } };
+  const visibleLinks = scopeLinks(scopes, scope, links.reverse());
+  for (const { from, to } of visibleLinks) {
+    parts.add(from.part.id);
+    parts.add(to.part.id);
+  }
+  return { arrivals, path: { ticks: arrival[best.bit], links: visibleLinks, parts, steps: steps.reverse() } };
+}
+
+// A canonical bit may fan out to multiple instances or pass through a module
+// without a cell. Follow local nets across ports to select only the branch
+// between the actual driver and sink, then draw its segments in this scope.
+function scopeLinks(scopes: Map<string, Scope>, scope: Scope, links: PathLink[]): PathLink[] {
+  if (scopes.size === 1) return links;
+  const pathBits = new Set(links.map(link => link.bit));
+  const home = new Map<Part, Scope>();
+  const key = (s: Scope, lane: Bit) => s.id + ':' + lane;
+  interface Crossing { next: string; exit: Contact; entry: Contact }
+  const crossings = new Map<string, Crossing[]>();
+  function connect(start: string, next: string, exit: Contact, entry: Contact) {
+    const edges = crossings.get(start) ?? [];
+    edges.push({ next, exit, entry });
+    crossings.set(start, edges);
+  }
+  for (const parent of scopes.values()) for (const part of parent.parts) {
+    home.set(part, parent);
+    if (!part.child) continue;
+    const child = scopes.get(part.child)!;
+    const ports = new Map(child.parts.filter(p => p.signal).map(p => [p.name, p]));
+    for (const pin of part.pins) {
+      const port = ports.get(pin.name);
+      if (!port) continue;
+      const outer = { part, pin: pin.name };
+      const inner = { part: port, pin: pin.name };
+      pin.bits.forEach((bit, i) => {
+        if (typeof bit !== 'number' || !pathBits.has(bit)) return;
+        const a = key(parent, (pin.localBits ?? pin.bits)[i]);
+        const b = key(child, (port.pins[0].localBits ?? port.pins[0].bits)[i]);
+        if (pin.direction !== 'output') connect(a, b, outer, inner);
+        if (pin.direction !== 'input') connect(b, a, inner, outer);
+      });
+    }
+  }
+  const result: PathLink[] = [];
+  for (const { bit, from, to } of links) {
+    function net(contact: Contact) {
+      const pin = contact.part.pins.find(p => p.name === contact.pin)!;
+      return key(home.get(contact.part)!, (pin.localBits ?? pin.bits)[pin.bits.indexOf(bit)]);
+    }
+    const start = net(from), end = net(to);
+    const previous = new Map<string, { net: string; edge: Crossing }>();
+    const queue = new Set([start]);
+    for (const current of queue) {
+      if (current === end) break;
+      for (const edge of crossings.get(current) ?? []) {
+        if (queue.has(edge.next)) continue;
+        previous.set(edge.next, { net: current, edge });
+        queue.add(edge.next);
+      }
+    }
+    if (!queue.has(end)) continue;
+    const segments: PathLink[] = [];
+    let sink = to;
+    for (let step = previous.get(end); step; step = previous.get(step.net)) {
+      if (home.get(sink.part) === scope) segments.push({ bit, from: step.edge.entry, to: sink });
+      sink = step.edge.exit;
+    }
+    if (home.get(sink.part) === scope) segments.push({ bit, from, to: sink });
+    result.push(...segments.reverse());
+  }
+  return result;
 }
