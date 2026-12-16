@@ -1,0 +1,81 @@
+name: Publish Verilog IDE v1.2.2
+on:
+  push:
+    branches: [publish-v1.2.2]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3e511092346418c366a1d2d7b1e0021a73495476
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build the tagged application and reuse verified v1.2.1 runtimes
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run typecheck
+          npm run build
+          npm run release:notes
+          mkdir output
+          cp release/*更新日志.md output/Verilog-IDE-1.2.2-release-notes.md
+          for file in linux-x64.tar.gz win32-x64.zip; do
+            curl -fsSL --retry 3 "https://github.com/SaraFanzee/Verilog-IDE/releases/download/v1.2.1/Verilog-IDE-1.2.1-$file" -o "$file"
+          done
+          echo "1548a9ea2a96eb35df0014abc12271d31a18062a09b78a636ff3afe4818ae0fb  linux-x64.tar.gz" | sha256sum -c
+          echo "14f0e0e6f9a16ac4ab47fd0cf11a7255d2564062a514d748e5fca4ad9767f5c1  win32-x64.zip" | sha256sum -c
+          tar -xzf linux-x64.tar.gz
+          unzip -q win32-x64.zip
+          for p in linux win32; do
+            d="Verilog-IDE-1.2.2-$p-x64"
+            mv "Verilog-IDE-1.2.1-$p-x64" "$d"
+            mv "$d/resources/app" "previous-$p"
+            mkdir "$d/resources/app"
+            cp -r dist package.json "$d/resources/app/"
+            cp README*.md CHANGELOG.en.md LICENSE "$d/"
+            cp output/*notes.md "$d/CHANGELOG.md"
+          done
+          d=Verilog-IDE-1.2.2-linux-x64
+          test -x "$d/resources/toolchain/lib/yosys-abc"
+          test -f "Verilog-IDE-1.2.2-win32-x64/Verilog IDE.exe"
+          echo "84dec2b1b4d72f23011e23118a526724cf2eb23d7ca17f9309590c336561de70  output/Verilog-IDE-1.2.2-release-notes.md" | sha256sum -c
+          export VERILOG_IDE_TOOLCHAIN="$PWD/$d/resources/toolchain"
+          npm test
+          tar -czf "output/$d.tar.gz" "$d"
+          zip -qr output/Verilog-IDE-1.2.2-win32-x64.zip Verilog-IDE-1.2.2-win32-x64
+          cd output
+          unzip -tq Verilog-IDE-1.2.2-win32-x64.zip
+          tar -tzf Verilog-IDE-1.2.2-linux-x64.tar.gz > /dev/null
+          sha256sum Verilog-IDE-1.2.2-{win32-x64.zip,linux-x64.tar.gz,release-notes.md} | tee SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: output/*
+          compression-level: 0
+          retention-days: 1
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS.txt
+          repo=SaraFanzee/Verilog-IDE
+          test "$(gh api repos/$repo/releases/484067042 --jq '.draft and .tag_name == "v1.2.2"')" = true
+          test "$(gh api repos/$repo/commits/v1.2.2 --jq .sha)" = 3e511092346418c366a1d2d7b1e0021a73495476
+          gh release upload v1.2.2 -R "$repo" Verilog-IDE-1.2.2-{win32-x64.zip,linux-x64.tar.gz,release-notes.md} SHA256SUMS.txt
