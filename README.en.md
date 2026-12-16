@@ -81,3 +81,18 @@ To build a Linux archive on Windows, pass the Linux toolchain tarball.
 ```powershell
 npm run package -- --platform linux --toolchain-archive runtime/oss-cad-suite-linux-x64.tgz
 ```
+
+## Automated releases
+
+1. Start from current `main`. Run `npm version patch --no-git-tag-version` (or use `minor` or `major`), update both changelogs, run `node scripts/publish.mjs --check`, `npm run typecheck` and `npm test`, then commit.
+2. Run these commands on the release commit. Pushing a stable version tag triggers public release. Branch pushes alone do not publish.
+
+   ```sh
+   tag="v$(node -p "require('./package.json').version")"
+   git tag -a "$tag" -m "Verilog IDE $tag"
+   git push --atomic origin HEAD:main "refs/tags/$tag"
+   ```
+
+3. Follow [Actions → Release](https://github.com/SaraFanzee/Verilog-IDE/actions/workflows/release.yml). The workflow validates the version and bilingual notes, packages both x64 targets with SHA-256 verified HDL tools, runs tests and checks both archives. It uses the built-in GitHub token to upload to a draft and verifies GitHub's digests for both archives, the notes and the checksum manifest before publishing.
+
+**Dry runs and retries** — Select **Run workflow** to build and verify packages without publishing. Artifacts are retained for seven days. Use **Re-run failed jobs** on the original run to reuse the build and skip verified uploads. After artifacts expire, use **Re-run all jobs**. The workflow leaves published releases and manual drafts untouched. Update the baseline version and both checksums in `scripts/ci-package.sh` only when changing the HDL tools.

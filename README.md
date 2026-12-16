@@ -96,3 +96,18 @@ npm run package -- --platform linux --toolchain-archive runtime/oss-cad-suite-li
 ```
 
 桌面集成测试执行 `npm run build` 后，可用 `node_modules/.bin/electron test/electron-smoke.cjs` 运行。它检查实际桌面窗口中的编辑器、实时检查、综合、电路图输入交互、周期步进和历史激励回改。
+
+## 自动发行
+
+1. 在最新的 `main` 上用 `npm version patch --no-git-tag-version` 同步版本和锁文件。需要次版本或主版本时，将 `patch` 换成 `minor` 或 `major`。补齐两份更新日志，运行 `node scripts/publish.mjs --check`、`npm run typecheck` 和 `npm test` 后提交。
+2. 在要发行的提交上执行以下命令。推送正式标签会触发公开发行，普通分支推送不会。
+
+   ```sh
+   tag="v$(node -p "require('./package.json').version")"
+   git tag -a "$tag" -m "Verilog IDE $tag"
+   git push --atomic origin HEAD:main "refs/tags/$tag"
+   ```
+
+3. 在 [Actions → Release](https://github.com/SaraFanzee/Verilog-IDE/actions/workflows/release.yml) 查看进度。工作流校验版本和双语日志，用经过 SHA-256 校验的 HDL 工具链构建 Windows、Linux x64 包，运行测试并检查压缩包。它使用 GitHub 提供的临时令牌上传到草稿，核对两个压缩包、双语日志和校验清单的远端摘要后自动发布。
+
+**演练与重试**　在 Release 页面选择 **Run workflow** 可只构建和校验，产物保留 7 天。上传失败时，在原运行中选择 **Re-run failed jobs**，可复用构建产物及已校验的附件。产物过期后选择 **Re-run all jobs**。工作流不会覆盖公开版本或接管手工草稿。升级 HDL 工具链时才需要修改 `scripts/ci-package.sh` 中的基准版本和两个校验值。
