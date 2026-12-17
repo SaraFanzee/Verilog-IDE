@@ -20,6 +20,7 @@ export interface BuildOptions {
   parameters: string[];
   images?: import('./memory').Image[];
   extraCommands?: string[];
+  lint?: import('./lint-config').LintConfig;
 }
 
 export type Bit = number | '0' | '1' | 'x' | 'z';
@@ -61,6 +62,9 @@ export interface Diagnostic {
   column: number;
   severity: 'error' | 'warning' | 'note';
   message: string;
+  code?: string;
+  option?: string;
+  location?: string;
 }
 export interface BuildResult {
   ok: boolean;

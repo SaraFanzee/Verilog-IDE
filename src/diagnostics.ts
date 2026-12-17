@@ -1,3 +1,4 @@
+import { diagnosticMessage } from './diagnostic-message';
 import { bindTabs } from './tabs';
 import { t, translate } from './i18n';
 import type { BuildResult, Diagnostic } from './protocol';
@@ -63,14 +64,17 @@ export function bindDiagnostics(filename: (id: string) => string, navigate: (ite
   function renderList() {
     const counts = { error: 0, warning: 0, note: 0 };
     list.replaceChildren(...items.map(item => {
-      const { id, line, column, message, severity } = item;
+      const { id, line, column, severity } = item;
+      const message = diagnosticMessage(item);
       counts[severity]++;
       const row = document.createElement('button');
       row.type = 'button';
       row.dataset.severity = severity;
       const description = document.createElement('span');
       const location = document.createElement('small');
-      location.textContent = t('diagLocation', { file: filename(id), line, column });
+      location.textContent = id ? t('diagLocation', { file: filename(id), line, column }) : item.location ?? 'slang';
+      row.title = diagnosticMessage(item, 'en');
+      row.disabled = !id;
       description.append(message, location);
       row.append(icons[severity].cloneNode(true), description);
       row.setAttribute('aria-label', [t(labels[severity]), message, location.textContent].join(', '));
@@ -111,6 +115,7 @@ export function bindDiagnostics(filename: (id: string) => string, navigate: (ite
       log.dataset.empty = t('logEmpty');
       renderList();
       renderOutput(log, output);
+      return items;
     },
   };
 }

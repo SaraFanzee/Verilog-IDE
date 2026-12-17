@@ -1,3 +1,7 @@
+import { defaultLint, extraLintArgs, levelFor, lintArgs, validConfig } from '../src/lint-config';
+import { rules } from '../src/lint-rules';
+import { diagnosticMessage } from '../src/diagnostic-message';
+import { diagnosticZh } from '../src/diagnostic-zh';
 import { moduleRanges, fileKind } from '../src/source-editor';
 import { checkStorage, type Memory } from '../src/memory';
 import { parseWords, importWords, exportWords } from '../src/memory-file';
@@ -695,6 +699,140 @@ await test('critical wire follows the selected fanout branch', () => {
   const route: Route = { segments: [[a, b], [joint, c]], joints: [joint] };
   assert.deepEqual(routeBranch(route, a, c), [a, joint, c]);
   assert.deepEqual(routeBranch(route, a, b), [a, joint, b]);
+});
+
+await test('lint catalogue, argument validation, and preset boundaries', () => {
+  assert.equal(rules.length, 250);
+  assert.equal(new Set(rules.map(rule => rule.option)).size, 250);
+  assert.equal(rules.filter(rule => rule.baseline !== 'ignore').length, 113);
+  assert.equal(rules.filter(rule => rule.baseline === 'error').length, 41);
+  assert.equal(rules.filter(rule => levelFor(defaultLint, rule) !== 'ignore').length, 169);
+  rules.forEach((rule, i) => {
+    assert.equal(rule.id, 'W' + String(i + 1).padStart(3, '0'));
+    assert(rule.en && rule.zh);
+    assert.notEqual(levelFor({ ...defaultLint, preset: 'all' }, rule), 'ignore');
+  });
+  assert.equal(Object.keys(diagnosticZh).length, 1008);
+  assert.deepEqual(lintArgs({ ...defaultLint, preset: 'default' }), []);
+  assert.deepEqual(lintArgs({ ...defaultLint, preset: 'all', mode: 'quick' }), ['--lint-only', '-Weverything']);
+  assert.deepEqual(extraLintArgs('-Werror=implicit-net --error-limit 20 --compat=vcs --ignore-unknown-modules'),
+    ['-Werror=implicit-net', '--error-limit', '20', '--compat=vcs', '--ignore-unknown-modules']);
+  for (const arg of ['-Wall', '-Wbogus', '--error-limit', '--error-limit=2=3', '--diag-json a.json', '-F bad.f', '--ast-json=a', 'bad.sv']) {
+    assert.throws(() => extraLintArgs(arg));
+  }
+  assert.equal(validConfig({ ...defaultLint, custom: { 'implicit-net': 'ignored' } }), false);
+  assert.equal(validConfig({ ...defaultLint, mode: 'oops' }), false);
+});
+
+await test('default full strict lint, overrides, quick mode and localized diagnostics', async () => {
+  const design = source(`module child(input wire [7:0] a, input wire [3:0] b, output wire z);
+assign z = a[0] & b[0];
+endmodule
+module top(input wire signed [7:0] s, input wire [7:0] u, input wire [3:0] n,
+ output wire [7:0] a,b,c,d,e, output wire [3:0] f, output wire lt, output logic [7:0] y);
+assign a = (s >>> 1) + u;
+assign b = u + n;
+assign c = u & n;
+assign d = n;
+assign e = s >> 1;
+assign f = u;
+assign lt = s < u;
+assign typo = n[0];
+wire [4:0] nothing;
+wire undriven;
+always_comb if (undriven) y = u;
+child i(.a(),.b(u),.z());
+child j(.a(n));
+child k(.b());
+endmodule`);
+  const check = (lint?: BuildOptions['lint']) => hdlJob([design], { ...options, lint }, true);
+  const full = await check();
+  assert(full.ok, full.log);
+  for (const key of ['sign-conversion', 'unsigned-arith-shift', 'signed-logical-shift', 'arith-op-mismatch',
+    'bitwise-op-mismatch', 'width-expand', 'width-trunc', 'port-width-expand', 'port-width-trunc',
+    'sign-compare', 'implicit-net', 'unused-net', 'inferred-latch', 'undriven-net',
+    'unconnected-input-port', 'empty-input-connection']) {
+    const d = full.diagnostics.find(item => item.option === key);
+    assert(d && d.id === 'test' && d.severity === 'warning', key + '\n' + full.log);
+    assert.match(diagnosticMessage(d, 'zh-CN'), /[\u4e00-\u9fff]/);
+    assert.equal(diagnosticMessage(d, 'en'), d.message + ' [-W' + key + ']');
+  }
+  const truncation = full.diagnostics.find(d => d.option === 'width-trunc')!;
+  assert.equal(truncation.line, 11);
+  assert.match(diagnosticMessage(truncation, 'zh-CN'), /8 位.*4 位/);
+  assert.match(full.log, /implicit conversion truncates/);
+  const quick = await check({ ...defaultLint, mode: 'quick' });
+  assert(quick.diagnostics.some(d => d.option === 'width-trunc'));
+  assert(!quick.diagnostics.some(d => d.option === 'unconnected-input-port'));
+  const base = await check({ ...defaultLint, preset: 'default' });
+  assert(!base.diagnostics.some(d => d.option === 'width-trunc'));
+  const all = await check({ ...defaultLint, preset: 'all' });
+  assert(all.diagnostics.some(d => d.option === 'empty-output-connection'));
+  const custom = await check({ ...defaultLint, preset: 'custom',
+    custom: { 'unconnected-input-port': 'ignore', 'width-trunc': 'error' }, extra: '-Wimplicit-net --error-limit 10' });
+  assert(!custom.ok);
+  assert(!custom.diagnostics.some(d => d.option === 'unconnected-input-port'));
+  assert(custom.diagnostics.some(d => d.option === 'width-trunc' && d.severity === 'error'));
+  assert(custom.diagnostics.some(d => d.option === 'implicit-net'));
+  const invalid = await check({ ...defaultLint, extra: '--parse-only' });
+  assert.equal(invalid.logMessage?.key, 'invalidLintArgument');
+});
+
+await test('default RTL checks retain slang severity and allow demoting multi-driver errors', async () => {
+  const rtl = source(`module top #(parameter DEPTH=3) (input logic clk, d, input logic [1:0] sel, output logic y, q);
+    always_comb begin
+      y = d;
+      case (sel)
+        2'd1: y = 1'b0;
+        2'd2: y = 1'b1;
+      endcase
+    end
+    always_ff @(posedge clk) q <= d;
+    always_ff @(negedge clk) q <= ~d;
+  endmodule`);
+  const result = await hdlJob([rtl], options, true);
+  assert(!result.ok);
+  assert(result.diagnostics.some(d => d.option === 'case-default'), result.log);
+  assert(result.diagnostics.some(d => d.option === 'unused-parameter'), result.log);
+  assert(result.diagnostics.some(d => d.option === 'multiple-always-assigns' && d.severity === 'error'));
+  for (const level of ['warning', 'ignore'] as const) {
+    const lint = { ...defaultLint, preset: 'custom' as const, custom: { 'multiple-always-assigns': level } };
+    const changed = await hdlJob([rtl], { ...options, lint }, true);
+    assert(changed.ok, changed.log);
+    assert.equal(changed.diagnostics.some(d => d.option === 'multiple-always-assigns'), level === 'warning');
+  }
+});
+
+await test('full lint follows top and parameter overrides, localized notes survive language changes', async () => {
+  const param = source(`module top #(parameter W=4) (input wire [7:0] a, output wire [W-1:0] y);
+assign y = a;
+endmodule
+module other; unknown inst(); endmodule`);
+  const full = await hdlJob([param], { ...options, parameters: ['W=8'] }, true);
+  assert(full.ok, full.log);
+  assert(!full.diagnostics.some(d => d.option === 'width-trunc'), full.log);
+  const withoutOverride = await hdlJob([param], options, true);
+  assert(withoutOverride.diagnostics.some(d => d.option === 'width-trunc'), withoutOverride.log);
+  const quick = await hdlJob([param], { ...options, lint: { ...defaultLint, mode: 'quick' } }, true);
+  assert(quick.ok && !quick.diagnostics.some(d => d.option === 'width-trunc'), quick.log);
+  const typo = await hdlJob([source('module top(input wire enable, output wire y); assign y = enabl; endmodule')], options, true);
+  const error = typo.diagnostics.find(d => d.code === 'TypoIdentifier')!;
+  assert(error, typo.log);
+  assert.match(diagnosticMessage(error, 'zh-CN'), /未声明.*enabl.*enable/);
+  assert.match(diagnosticMessage(error, 'en'), /did you mean/);
+  assert(typo.diagnostics.some(d => d.severity === 'note' && diagnosticMessage(d, 'zh-CN') === '声明位置'));
+  assert.equal(diagnosticMessage({ ...error, code: 'FutureCode' }, 'zh-CN'), error.message);
+});
+
+await test('fatal hierarchy and global top diagnostics keep severity and Chinese context', async () => {
+  const recursive = await hdlJob([source('module top; top inst(); endmodule')], options, true);
+  assert(!recursive.ok);
+  const fatal = recursive.diagnostics.find(item => item.severity === 'error')!;
+  assert(fatal, recursive.log);
+  assert.match(diagnosticMessage(fatal, 'zh-CN'), /无限递归.*inst/);
+  const global = await hdlJob([source('module leaf; endmodule')], options, true);
+  assert(global.diagnostics.some(item => !item.id && item.severity === 'error' &&
+    diagnosticMessage(item, 'zh-CN').includes('top')), global.log);
 });
 
 await test('real-time lint on an unsaved source with a space in its name', async () => {

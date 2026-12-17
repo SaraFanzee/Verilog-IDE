@@ -1,3 +1,4 @@
+import { diagnosticMessage } from './diagnostic-message';
 import { bindTabs } from './tabs';
 import { bindDiagnostics } from './diagnostics';
 import { memoryEditor } from './memory-editor';
@@ -35,7 +36,10 @@ const languageControl = button('interface-language');
 const languageMenu = el('language-options');
 const languageChoices = languageMenu.querySelectorAll('button');
 let selectedMode: BuildOptions['mode'] = 'rtl';
-const settings = bindSynthesisSettings(inputsChanged);
+const settings = bindSynthesisSettings(inputsChanged, () => {
+  ++jobSequence;
+  queueLint();
+});
 const options = (): BuildOptions => ({ ...settings.options, mode: selectedMode });
 
 const sample = `module counter (
@@ -391,6 +395,7 @@ function queueLint() {
     applyDiagnostics([]);
     return;
   }
+  logMode = 'lint';
   lintStatus(message('lintPending'));
   lintTimer = setTimeout(() => { void lint(); }, 420);
 }
@@ -403,14 +408,14 @@ async function lint() {
   const job = ++jobSequence;
   lintStatus(message('lintRunning'));
   try {
-    const result = await window.desktop.hdl(snapshot(), options(), true);
+    const result = await window.desktop.hdl(snapshot(), { ...options(), lint: settings.lint }, true);
     if (started !== revision || job !== jobSequence) return;
     const errors = applyDiagnostics(result.diagnostics);
     lintStatus(errors ? message('lintErrors', { count: errors }) : !result.ok ? message('lintFailed')
       : result.diagnostics.length ? message('lintDiagnostics', { count: result.diagnostics.length }) : message('lintPassed'));
     if (logMode === 'lint') problems.setOutput(result);
   } catch (error) {
-    if (started === revision) { lintStatus(message('lintFailed')); status(errorMessage(error), true); }
+    if (started === revision && job === jobSequence) { lintStatus(message('lintFailed')); status(errorMessage(error), true); }
   } finally {
     lintBusy = false;
     if (lintQueued) { lintQueued = false; void lint(); }
@@ -431,9 +436,12 @@ const markerSeverity = {
   warning: monaco.MarkerSeverity.Warning,
   note: monaco.MarkerSeverity.Info,
 };
-function applyDiagnostics(diagnostics: Diagnostic[]) {
+function updateMarkers(diagnostics: Diagnostic[]) {
   const byFile = new Map<string, monaco.editor.IMarkerData[]>();
-  for (const { id, line, column, message, severity } of diagnostics) {
+  for (const item of diagnostics) {
+    const { id, line, column, severity } = item;
+    if (!id) continue;
+    const message = diagnosticMessage(item);
     const markers = byFile.get(id) ?? [];
     const word = files.get(id)?.model.getWordAtPosition({ lineNumber: line, column });
     markers.push({
@@ -443,6 +451,10 @@ function applyDiagnostics(diagnostics: Diagnostic[]) {
     byFile.set(id, markers);
   }
   for (const [id, file] of files) monaco.editor.setModelMarkers(file.model, 'hdl', byFile.get(id) ?? []);
+}
+
+function applyDiagnostics(diagnostics: Diagnostic[]) {
+  updateMarkers(diagnostics);
   return problems.update(diagnostics);
 }
 
@@ -1291,7 +1303,7 @@ function renderLanguage() {
       element.setAttribute(name, t(element.getAttribute(`data-i18n-${name}`) as MessageKey));
     }
   }
-  problems.language();
+  updateMarkers(problems.language());
   status(statusContent, el('notice').dataset.tone === 'error');
   lintStatus(lintContent);
   renderSynthesisStatus();

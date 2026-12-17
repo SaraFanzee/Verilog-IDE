@@ -1,8 +1,9 @@
+import { lintArgs } from './lint-config';
 import { applyImages } from './memory';
 import { errorMessage, LocalizedError, message } from './i18n';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve, delimiter, parse, win32 } from 'node:path';
 import type { BuildOptions, BuildResult, Diagnostic, Netlist, Source } from './protocol';
@@ -52,12 +53,12 @@ function buildScript(options: BuildOptions, files: string[], includes: string[],
   if (!['1364-2005', '1800-2017', '1800-2023'].includes(standard)) throw new LocalizedError(message('invalidStandard'));
   if (top && !/^[\w$]+$/.test(top)) throw new LocalizedError(message('invalidTop'));
   const read = ['--std', standard];
-  if (lint) read.push('--lint-only');
-  if (top && !lint) read.push('--top', top);
+  const elaborate = !lint || options.lint?.mode !== 'quick';
+  if (top && elaborate) read.push('--top', top);
   if (hierarchy && !lint) read.push('--best-effort-hierarchy');
   for (const directory of includes) read.push('-I', quote(directory.replaceAll('\\', '/')));
   for (const define of defines) read.push('-D', quote(define));
-  if (!lint) for (const parameter of parameters) read.push('-G', quote(parameter));
+  if (elaborate) for (const parameter of parameters) read.push('-G', quote(parameter));
   read.push(...files.map(quote));
   const args = read.join('\n');
   const commands = ['read_slang -F inputs.f'];
@@ -132,14 +133,51 @@ async function memoryPaths(source: Source, workspace: string, copies: Map<string
   return result + source.text.slice(offset);
 }
 
+function findSource(files: Map<string, Source>, path: string) {
+  const file = path.replaceAll('\\', '/');
+  return files.get(file) ?? [...files].find(([name]) => file.endsWith('/' + name))?.[1];
+}
+
+interface SlangDiagnostic {
+  severity?: 'error' | 'warning' | 'fatal error' | 'note';
+  code: string;
+  message: string;
+  location?: string;
+  optionName?: string;
+  notes?: SlangDiagnostic[];
+}
+
+// JSON provides stable codes for localization and keeps secondary notes attached.
+// Keep the original log for inspection and as a fallback on interrupted / large jobs.
+async function lintDiagnostics(workspace: string, files: Map<string, Source>) {
+  const path = join(workspace, 'diagnostics.json');
+  const result: Diagnostic[] = [];
+  function add(item: SlangDiagnostic) {
+    const match = /^(.*):(\d+):(\d+)$/.exec(item.location ?? '');
+    const source = match && findSource(files, match[1]);
+    result.push({
+      id: source?.id ?? '', line: Number(match?.[2] ?? 1), column: Number(match?.[3] ?? 1),
+      severity: item.severity === 'fatal error' ? 'error' : item.severity ?? 'note',
+      code: item.code, option: item.optionName, message: item.message,
+      location: source ? undefined : item.location,
+    });
+    item.notes?.forEach(add);
+  }
+  try {
+    if ((await stat(path)).size > 16 * logHalfLimit) return;
+    const entries: SlangDiagnostic[] = JSON.parse(await readFile(path, 'utf8'));
+    entries.forEach(add);
+    return result;
+  } catch { return undefined; }
+}
+
 function diagnostics(log: string, files: Map<string, Source>) {
   const result: Diagnostic[] = [];
   const lines = log.split(/\r?\n/);
   for (const [index, line] of lines.entries()) {
     const match = /^(.+?):(\d+):(?:(\d+):)?\s+(error|warning|note):\s+(.+)$/i.exec(line.trim());
     if (!match) continue;
-    const file = match[1].replaceAll('\\', '/');
-    const source = files.get(file) ?? [...files].find(([name]) => file.endsWith('/' + name))?.[1];
+    const source = findSource(files, match[1]);
     if (source) result.push({
       id: source.id, line: Number(match[2]), column: Number(match[3]) || Math.max(1, (lines[index + 2]?.indexOf('^') ?? -1) + 1),
       severity: match[4].toLowerCase() as Diagnostic['severity'], message: match[5],
@@ -195,8 +233,11 @@ export async function hdlJob(sources: Source[], options: BuildOptions, lint: boo
       await writeFile(path, JSON.stringify(original));
     }
     await writeFile(join(workspace, 'job.ys'), script, 'utf8');
-    const { code, log, truncated } = await run(executable, lint ? ['-F', 'inputs.f'] : ['-Q', '-T', '-s', 'job.ys'], workspace, environment);
-    const result: BuildResult = { ok: code === 0, log, diagnostics: diagnostics(log, files) };
+    const argv = lint ? ['-F', 'inputs.f', '--diag-json', 'diagnostics.json', ...lintArgs(options.lint)]
+      : ['-Q', '-T', '-s', 'job.ys'];
+    const { code, log, truncated } = await run(executable, argv, workspace, environment);
+    const items = lint ? await lintDiagnostics(workspace, files) : undefined;
+    const result: BuildResult = { ok: code === 0, log, diagnostics: items ?? diagnostics(log, files) };
     if (truncated) result.logMessage = message('toolLogTruncated');
     else if (!log && code !== 0) result.logMessage = message('toolExit', { code });
     if (!lint) result.log = preparation + `[job.ys]\n${script}\n\n[inputs.f]\n${args}\n\n${result.log}`;
