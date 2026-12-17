@@ -36,10 +36,7 @@ const languageControl = button('interface-language');
 const languageMenu = el('language-options');
 const languageChoices = languageMenu.querySelectorAll('button');
 let selectedMode: BuildOptions['mode'] = 'rtl';
-const settings = bindSynthesisSettings(inputsChanged, () => {
-  ++jobSequence;
-  queueLint();
-});
+const settings = bindSynthesisSettings(inputsChanged, queueLint);
 const options = (): BuildOptions => ({ ...settings.options, mode: selectedMode });
 
 const sample = `module counter (
@@ -108,7 +105,9 @@ interface FileTab {
 const files = new Map<string, FileTab>();
 let active: string;
 let revision = 0;
-let jobSequence = 0;
+let lintGeneration = 0;
+let lintDiagnostics: Diagnostic[] = [];
+let synthesisDiagnostics: Diagnostic[] = [];
 let lintTimer: ReturnType<typeof setTimeout>;
 let lintBusy = false;
 let lintQueued = false;
@@ -354,6 +353,11 @@ function renderPlaybackStatus() {
 
 function inputsChanged() {
   revision++;
+  if (synthesisDiagnostics.length || lintDiagnostics.length) {
+    synthesisDiagnostics = [];
+    lintDiagnostics = [];
+    refreshDiagnostics();
+  }
   if (design && buildRevision !== revision) renderSynthesisStatus();
   queueLint();
 }
@@ -384,15 +388,19 @@ function lintStatus(content: Message | string) {
   indicator.classList.toggle('error', key === 'lintErrors' || key === 'lintFailed');
 }
 function queueLint() {
+  ++lintGeneration;
   clearTimeout(lintTimer);
+  lintQueued = false;
+  if (lintDiagnostics.length) {
+    lintDiagnostics = [];
+    refreshDiagnostics();
+  }
   if (!files.size) {
     lintStatus('');
-    applyDiagnostics([]);
     return;
   }
   if (!settings.liveLint) {
     lintStatus(message('lintOff'));
-    applyDiagnostics([]);
     return;
   }
   logMode = 'lint';
@@ -404,18 +412,19 @@ async function lint() {
   if (!settings.liveLint) return;
   if (lintBusy) { lintQueued = true; return; }
   lintBusy = true;
-  const started = revision;
-  const job = ++jobSequence;
+  const generation = lintGeneration;
   lintStatus(message('lintRunning'));
   try {
     const result = await window.desktop.hdl(snapshot(), { ...options(), lint: settings.lint }, true);
-    if (started !== revision || job !== jobSequence) return;
-    const errors = applyDiagnostics(result.diagnostics);
+    if (generation !== lintGeneration) return;
+    lintDiagnostics = result.diagnostics;
+    refreshDiagnostics();
+    const errors = lintDiagnostics.filter(item => item.severity === 'error').length;
     lintStatus(errors ? message('lintErrors', { count: errors }) : !result.ok ? message('lintFailed')
       : result.diagnostics.length ? message('lintDiagnostics', { count: result.diagnostics.length }) : message('lintPassed'));
     if (logMode === 'lint') problems.setOutput(result);
   } catch (error) {
-    if (started === revision && job === jobSequence) { lintStatus(message('lintFailed')); status(errorMessage(error), true); }
+    if (generation === lintGeneration) { lintStatus(message('lintFailed')); status(errorMessage(error), true); }
   } finally {
     lintBusy = false;
     if (lintQueued) { lintQueued = false; void lint(); }
@@ -453,9 +462,25 @@ function updateMarkers(diagnostics: Diagnostic[]) {
   for (const [id, file] of files) monaco.editor.setModelMarkers(file.model, 'hdl', byFile.get(id) ?? []);
 }
 
-function applyDiagnostics(diagnostics: Diagnostic[]) {
-  updateMarkers(diagnostics);
-  return problems.update(diagnostics);
+function refreshDiagnostics() {
+  // Yosys infers columns from caret lines, so match repeated messages one
+  // occurrence at a time and prefer slang's precise locations and codes.
+  const key = (item: Diagnostic) =>
+    JSON.stringify([item.id, item.line, item.severity, diagnosticMessage(item, 'en')]);
+  const remaining = new Map<string, number>();
+  for (const item of lintDiagnostics) {
+    const k = key(item);
+    remaining.set(k, (remaining.get(k) ?? 0) + 1);
+  }
+  const combined = [...lintDiagnostics];
+  for (const item of synthesisDiagnostics) {
+    const k = key(item);
+    const count = remaining.get(k) ?? 0;
+    if (count) remaining.set(k, count - 1);
+    else combined.push(item);
+  }
+  updateMarkers(combined);
+  problems.update(combined);
 }
 
 const memory = memoryEditor({
@@ -486,7 +511,6 @@ async function synthesize(images?: BuildOptions['images']) {
   synthesisBusy = true;
   button('synthesize').disabled = true;
   el('schematic').setAttribute('aria-busy', 'true');
-  ++jobSequence;
   logMode = 'synth';
   status(message('synthRunning'));
   try {
@@ -494,7 +518,8 @@ async function synthesize(images?: BuildOptions['images']) {
     if (synthesisQueued) return;
     if (started !== revision) { status(message('synthInputsChanged')); return; }
     problems.setOutput(result);
-    applyDiagnostics(result.diagnostics);
+    synthesisDiagnostics = result.diagnostics;
+    refreshDiagnostics();
     if (!result.ok || !result.netlist || !result.top) {
       problems.show(result.diagnostics.length ? 'diagnostics' : 'log');
       status(message('synthFailed'), true);

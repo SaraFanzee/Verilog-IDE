@@ -1833,6 +1833,26 @@ endmodule` },
   await click('synthesize');
   await wait("!document.getElementById('synthesize').disabled && !document.getElementById('log-pane').hidden", 'build failure opens output panel');
   assert((await value('log')).includes('[job.ys]'));
+  assert.match(await value('diagnostics'), /8 位变为 4 位/, 'lint survives failed synthesis');
+  assert.equal(await value('problem-count'), '5', 'do not double count shared diagnostics');
+  assert.match(await evaluate("document.querySelector('#diagnostics [aria-current] small').textContent"), /9 行，14 列/);
+  const editCounter = async width => {
+    await evaluate("document.querySelector('.monaco-editor textarea').focus()");
+    await key('a', ['control']);
+    await wait("document.querySelectorAll('.view-overlays .selected-text').length > 1", "counter source selected before replacing it");
+    await webContents.insertText(`module counter(input wire [7:0] data_in, output wire [3:0] count);
+  assign count = data_in${width === 4 ? '[3:0]' : ''};
+endmodule`);
+  };
+  await editCounter(8);
+  const oneWarning = "document.getElementById('problem-count').textContent === '1' && document.getElementById('diagnostics').textContent.includes('-Wwidth-trunc')";
+  await wait(oneWarning, 'new lint replaces diagnostics from failed synthesis');
+  await click('synthesize');
+  await wait("!document.getElementById('synthesize').disabled && document.querySelector('#schematic svg')", 'successful synthesis with lint warning');
+  assert(await evaluate(oneWarning), 'lint survives successful synthesis');
+  await waitLayout('split');
+  await editCounter(4);
+  await wait("document.getElementById('lint-status').classList.contains('passed') && !document.getElementById('problem-count').textContent", 'fixed warning removed');
   console.log('OK diagnostic counts, source navigation, tab switching, raw output, resize and collapse');
   clearTimeout(timeout);
   console.log('OK Electron UI: editor, live lint, synthesis, schematic input, stepping and historical edit');

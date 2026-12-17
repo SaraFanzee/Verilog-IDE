@@ -93,15 +93,16 @@ export function bindDiagnostics(filename: (id: string) => string, navigate: (ite
       counter.textContent = String(counts[severity]);
       counter.parentElement!.setAttribute('aria-label', t(labels[severity]) + ' ' + counts[severity]);
     }
-    return counts.error;
   }
 
   return {
     update(next: Diagnostic[]) {
       items = next;
-      selected = undefined;
-      list.scrollTop = 0;
-      return renderList();
+      if (!selected || !items.includes(selected)) {
+        selected = undefined;
+        list.scrollTop = 0;
+      }
+      renderList();
     },
     setOutput({ log: text, logMessage }: Output) {
       output = { log: text, logMessage };
