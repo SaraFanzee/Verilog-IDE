@@ -2,6 +2,14 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## v1.2.3
+
+- Live lint now defaults to full hierarchy elaboration and the Strict preset. It adds 56 checks to slang’s 113 defaults, covering widths, signedness, unsigned arithmetic shifts, implicit nets, port connections, undriven signals and inferred latches.
+- Choose Quick lint under **Synthesis and lint settings → Lint** when dependencies are incomplete. This mode may miss issues that depend on instance hierarchy or parameter overrides.
+- Choose slang defaults, Strict, All warnings or Custom. Search 250 rules by category, ID, flag or description and set each to Ignore, Warning or Error. Common extra slang arguments are supported. Lint preferences are saved locally.
+- The Simplified Chinese interface now shows Chinese explanations in Problems and editor markers. Switching languages refreshes existing diagnostics immediately. Hover over a row for the English message. The log preserves the original tool output.
+- GitHub Actions now builds, tests and publishes Windows and Linux x64 archives, bilingual release notes and SHA-256 checksums when a stable version tag is pushed.
+
 ## v1.2.2
 
 - Submodule inputs now inherit arrival times from the parent on each bit. Opening an instance highlights its segment of the top-level critical path and preserves the total delay and path order. Instances outside that path show no local highlight.
