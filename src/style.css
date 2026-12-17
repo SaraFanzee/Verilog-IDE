@@ -686,7 +686,7 @@ dialog {
   width: min(398px, 94vw); padding: 0; color: var(--text); background: #141b25;
   border: 1px solid #384658; border-radius: 10px; box-shadow: 0 20px 85px #0009;
 }
-#settings-dialog { width: min(476px, 94vw); }
+#settings-dialog { width: min(624px, 94vw); }
 dialog::backdrop { background: #0b111bd0; }
 dialog form { display: grid; }
 dialog h2 { font-size: 14px; }
@@ -755,7 +755,7 @@ dialog p { margin: 0; }
 }
 #settings-form {
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto minmax(0, 366px) auto; max-height: 90vh; line-height: 1.45;
+  grid-template-rows: auto auto minmax(0, 1fr) auto; height: min(604px, 90vh); line-height: 1.45;
 }
 #settings-form :is(h2, [role="tablist"], .dialog-actions) { background: var(--surface); }
 #settings-form :where(h2, .directory-heading, #add-include, .settings-flags label, .command-hint) {
@@ -776,7 +776,8 @@ dialog p { margin: 0; }
 }
 #settings-form textarea { font: 13px/1.6 var(--mono); resize: vertical; }
 #settings-form ::placeholder { color: #8ea1ba; }
-.settings-flags { margin-top: 14px; }
+#general-settings { display: grid; grid-template-rows: auto 1fr auto; }
+.settings-flags { display: grid; grid-auto-rows: 1fr; margin-top: 14px; }
 .settings-flags label { justify-content: space-between; min-height: 39px; cursor: pointer; border-top: 1px solid var(--line); }
 dialog input[role="switch"] {
   appearance: none; flex: none; width: 30px; height: 17px; margin: 0; padding: 3px; border: 0;
@@ -915,8 +916,6 @@ dialog input[role="switch"]:checked::before { margin-left: auto; background: #11
 }
 
 /* Lint controls stay in view while the searchable rule list scrolls. */
-#settings-dialog:has(#lint-settings:not([hidden])) { width: min(676px, 94vw); }
-#settings-form:has(#lint-settings:not([hidden])) { grid-template-rows: auto auto minmax(0, 564px) auto; }
 #lint-settings {
   display: grid; grid-template-rows: auto auto auto minmax(136px, 1fr) auto auto;
   gap: 8px; grid-template-columns: minmax(0, 1fr); font-size: 13px;
@@ -931,7 +930,7 @@ dialog input[role="switch"]:checked::before { margin-left: auto; background: #11
 #lint-rules { overflow-y: auto; height: 100%; scrollbar-gutter: stable; }
 #lint-rules label {
   display: grid; grid-template-columns: minmax(0, 1fr) 100px; align-items: center;
-  padding: 9px 12px; gap: 12px; font-size: 12px; overflow-wrap: anywhere;
+  padding: 7px 12px; gap: 12px; font-size: 12px; overflow-wrap: anywhere;
 }
 #lint-rules label + label { border-top: 1px solid var(--line); }
 #lint-rules label:is(:hover, :focus-within) { background: var(--surface); }

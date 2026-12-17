@@ -455,12 +455,18 @@ app.whenReady().then(async () => {
           tab.tabIndex === (tab === active ? 0 : -1) && tab.getAttribute('aria-selected') === String(tab === active));
     })()`), 'one selected tab connected to the visible panel: ' + id);
   };
+  const settingsBounds = "document.getElementById('settings-dialog').getBoundingClientRect().toJSON()";
+  const generalBounds = await evaluate(settingsBounds);
+  const moveSettingsTab = async (keyName, id) => {
+    await moveTab(keyName, id);
+    assert.deepEqual(await evaluate(settingsBounds), generalBounds, 'stable settings dialog on ' + id);
+  };
   await evaluate("document.getElementById('general-tab').focus()");
-  await moveTab('End', 'commands-tab');
-  await moveTab('Home', 'general-tab');
-  await moveTab('Right', 'inputs-tab');
+  await moveSettingsTab('End', 'commands-tab');
+  await moveSettingsTab('Home', 'general-tab');
+  await moveSettingsTab('Right', 'inputs-tab');
   await evaluate("document.getElementById('defines').value='WIDTH=8'");
-  await moveTab('Right', 'lint-tab');
+  await moveSettingsTab('Right', 'lint-tab');
   const setField = (id, value) => evaluate(`(() => {
     const field = document.getElementById('${id}');
     field.value = '${value}';
