@@ -173,16 +173,25 @@ export function compile(netlist: Netlist, top: string, source?: Netlist): Design
 export type Radix = 'bin' | 'hex' | 'uint' | 'int';
 export const radixShort: Record<Radix, string> = { bin: 'BIN', hex: 'HEX', uint: 'DEC', int: 'SDEC' };
 export function formatValue(bits: Vector, radix: Radix) {
+  if (radix === 'hex') {
+    // Read each nibble directly in display order, including a partial high
+    // nibble. Only an all-Z group displays Z, mixed unknowns display X.
+    const digits = new Array<string>(Math.ceil(bits.length / 4));
+    for (let i = 0; i < digits.length; i++) {
+      const start = i * 4;
+      let digit = 0, highZ = true, known = true;
+      for (let j = Math.min(start + 4, bits.length) - 1; j >= start; j--) {
+        const bit = bits[j];
+        if (bit !== 'z') highZ = false;
+        if (bit !== '0' && bit !== '1') known = false;
+        digit = 2 * digit + (bit === '1' ? 1 : 0);
+      }
+      digits[digits.length - 1 - i] = known ? '0123456789ABCDEF'[digit] : highZ ? 'Z' : 'X';
+    }
+    return digits.join('');
+  }
   const binary = bits.toReversed().join('');
   if (!binary || radix === 'bin') return binary.toUpperCase();
-  if (radix === 'hex') {
-    const digits: string[] = [];
-    for (let end = binary.length; end > 0; end -= 4) {
-      const nibble = binary.slice(Math.max(0, end - 4), end);
-      digits.unshift(/^[01]+$/.test(nibble) ? parseInt(nibble, 2).toString(16) : /^z+$/.test(nibble) ? 'z' : 'x');
-    }
-    return digits.join('').toUpperCase();
-  }
   if (!/^[01]+$/.test(binary)) return binary.toUpperCase();
   const raw = BigInt('0b' + binary);
   return (radix === 'int' ? BigInt.asIntN(bits.length, raw) : raw).toString();

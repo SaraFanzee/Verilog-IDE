@@ -52,6 +52,7 @@ function copyState(state: Snapshot): Snapshot {
 function upperBound<T>(changes: Change<T>[], time: number) {
   let low = 0;
   let high = changes.length;
+  if (high && changes[high - 1].time <= time) return high;
   while (low < high) {
     const middle = (low + high) >>> 1;
     if (changes[middle].time <= time) low = middle + 1;
@@ -60,7 +61,47 @@ function upperBound<T>(changes: Change<T>[], time: number) {
   return low;
 }
 
+function sample(trace: Change<Logic>[], time: number): Logic {
+  return trace[upperBound(trace, time) - 1]?.value ?? 'x';
+}
+
+// Keep the checkpoint key format without allocating arrays of pin values
+// and strings on every evaluation. Scalar outputs already are strings.
+function encodeOutputs(values: Record<string, Vector>): string {
+  let encoded: string | undefined;
+  for (const pin in values) {
+    const output = values[pin];
+    const level = output.length === 1 ? output[0] : output.join('');
+    encoded = encoded === undefined ? level : encoded + '|' + level;
+  }
+  return encoded ?? '';
+}
+
+// Track identifiers once in insertion order, clearing only the used slots.
+class IndexSet {
+  private readonly marks: Uint8Array;
+  readonly items: number[] = [];
+
+  constructor(size: number) {
+    this.marks = new Uint8Array(size);
+  }
+
+  add(index: number) {
+    if (this.marks[index]) return;
+    this.marks[index] = 1;
+    this.items.push(index);
+  }
+
+  clear() {
+    for (const index of this.items) this.marks[index] = 0;
+    this.items.length = 0;
+  }
+}
+
 export class Simulation {
+  private readonly changed: IndexSet;
+  private readonly touched: IndexSet;
+  private readonly dirty: IndexSet;
   private deposits = new Map<number, Deposit[]>();
   private readonly storage = new Map<number, {cell: number; lane: number}>();
   private readonly traces: Change<Logic>[][];
@@ -80,6 +121,9 @@ export class Simulation {
   computed = -1;
 
   constructor(readonly design: Design, public timing: Timing) {
+    this.changed = new IndexSet(design.bitCount);
+    this.touched = new IndexSet(design.bitCount);
+    this.dirty = new IndexSet(design.cells.length);
     this.traces = Array.from({ length: design.bitCount }, () => []);
     this.inputs = design.signals.filter(signal => signal.editable);
     const counts = new Uint8Array(design.bitCount);
@@ -276,16 +320,19 @@ export class Simulation {
     if (!refreshInputs && !updates && !due && !edits && !this.clockEdgeAt(time)) return;
     this.unchangedSnapshot = undefined;
     const state = this.state;
-    const changed = new Set<number>();
-    const dirty = new Set<number>();
-    const touched = new Set<number>();
+    const { changed, touched, dirty } = this;
+    changed.clear();
+    touched.clear();
+    dirty.clear();
     const readBit = (bit: Bit) => typeof bit === 'number' ? state.values[bit] : bit;
-    const drive = (bits: Bit[], values: Vector, driver: number) => bits.forEach((bit, i) => {
-      if (typeof bit !== 'number') return;
-      if (driveBit(state, bit, driver, values[i] ?? 'x')) touched.add(bit);
-    });
+    const drive = (bits: Bit[], values: Vector, driver: number) => {
+      for (let i = 0; i < bits.length; i++) {
+        const bit = bits[i];
+        if (typeof bit === 'number' && driveBit(state, bit, driver, values[i] ?? 'x')) touched.add(bit);
+      }
+    };
     const settle = () => {
-      for (const bit of touched) {
+      for (const bit of touched.items) {
         const value = resolveDrivers(state.drivers[bit]);
         if (value === state.values[bit]) continue;
         state.values[bit] = value;
@@ -321,10 +368,10 @@ export class Simulation {
     }
     settle();
     if (time === 0) this.models.forEach((_, index) => dirty.add(index));
-    for (let delta = 0; dirty.size || edits; delta++) {
+    for (let delta = 0; dirty.items.length || edits; delta++) {
       // Finish normal delta cycles, then atomically replace storage and Q.
       // Invalidate older delayed Q events without suppressing future edges.
-      if (!dirty.size && edits) {
+      if (!dirty.items.length && edits) {
         const written = new Set<number>();
         for (const edit of edits) {
           const memory = this.design.memories!.find(m => m.id === edit.id)!;
@@ -348,29 +395,30 @@ export class Simulation {
         continue;
       }
       if (delta >= 128) throw new LocalizedError(message('unstableFeedback', { time }));
-      const batch = [...dirty];
-      dirty.clear();
-      for (const index of batch) {
+      // Even zero-delay commits only touch drivers. New dirty cells are
+      // collected by settle() after the entire batch has read its inputs.
+      for (const index of dirty.items) {
         const cell = this.design.cells[index];
         const read = (name: string) => cell.pins.find(pin => pin.name === name)?.bits.map(readBit) ?? [];
         const values = this.models[index](read, state.memory[index]);
-        const encoded = Object.values(values).map(bits => bits.join('')).join('|');
+        const encoded = encodeOutputs(values);
         if (state.requested[index] === encoded) continue;
         state.requested[index] = encoded;
         const event = { cell: index, values, token: ++state.tokens[index] };
         const delay = this.delay(cell.type);
         if (delay === 0) commit(event);
         else {
-          const events = state.pending.get(time + delay) ?? [];
-          events.push(event);
-          state.pending.set(time + delay, events);
+          const events = state.pending.get(time + delay);
+          if (events) events.push(event);
+          else state.pending.set(time + delay, [event]);
         }
       }
+      dirty.clear();
       settle();
     }
     if (!record) return;
     if (time === 0) state.values.forEach((_, bit) => changed.add(bit));
-    for (const bit of changed) {
+    for (const bit of changed.items) {
       const trace = this.traces[bit];
       if (trace.at(-1)?.value !== state.values[bit]) trace.push({ time, value: state.values[bit] });
     }
@@ -386,7 +434,11 @@ export class Simulation {
   }
 
   value(bits: Bit[], time: number): Vector {
-    return bits.map(bit => typeof bit === 'number' ? this.traces[bit][upperBound(this.traces[bit], time) - 1]?.value ?? 'x' : bit);
+    return bits.map(bit => typeof bit === 'number' ? sample(this.traces[bit], time) : bit);
+  }
+
+  valuesAt(time: number): Vector {
+    return this.traces.map(trace => sample(trace, time));
   }
 
   wave(bits: Bit[], start: number, end: number): Change<Vector>[] {

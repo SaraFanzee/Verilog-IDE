@@ -42,7 +42,7 @@ function frame(request: Request, error?: Message | string): Frame {
   if (!simulation) return { version, cursor: view.cursor, computed: -1, values: [], waves: {}, error };
   const cursor = view.cursor;
   const computed = simulation.computed;
-  const values = cursor > computed ? [] : simulation.value(Array.from({ length: simulation.design.bitCount }, (_, bit) => bit), cursor);
+  const values = cursor > computed ? [] : simulation.valuesAt(cursor);
   const waves: Frame['waves'] = {};
   for (const signal of view.watched) {
     if (signal.bits) waves[signal.id] = simulation.wave(signal.bits, view.start, Math.min(computed, view.end));

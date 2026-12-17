@@ -43,19 +43,28 @@ worker.onmessage = async ({ data }: MessageEvent<LayoutRequest>) => {
       height = Math.max(height, box.y + box.height + margin);
     }
     // Reserve the outer columns even for isolated ports and feedback networks.
-    const inputWidth = Math.max(0, ...boxes.map((box, i) => ['input', 'clock', 'inout'].includes(kinds[i]) ? box.width : 0));
-    const outputX = width + inputWidth + 12;
-    const portRows = [margin, margin];
-    const indices = boxes.map((_, i) => i).sort((a, b) => boxes[a].y - boxes[b].y);
-    for (const i of indices) {
-      const box = boxes[i];
-      const side = kinds[i] === 'output' ? 1 : ['input', 'clock', 'inout'].includes(kinds[i]) ? 0 : -1;
-      if (side < 0) box.x += inputWidth + 6;
-      else {
-        box.x = side ? outputX : margin;
-        box.y = Math.max(box.y, portRows[side]);
-        portRows[side] = box.y + box.height + 4;
+    const inputs: Box[] = [], outputs: Box[] = [];
+    let inputWidth = 0;
+    boxes.forEach((box, i) => {
+      if (kinds[i] === 'output') outputs.push(box);
+      else if (['input', 'clock', 'inout'].includes(kinds[i])) {
+        inputs.push(box);
+        inputWidth = Math.max(inputWidth, box.width);
       }
+    });
+    for (const box of boxes) box.x += inputWidth + 6;
+    // Only ports in the same column compete for vertical space.
+    for (const column of [inputs, outputs]) {
+      const x = column === inputs ? margin : width + inputWidth + 12;
+      let top = margin;
+      column.sort((a, b) => a.y - b.y);
+      for (const box of column) {
+        box.x = x;
+        box.y = Math.max(box.y, top);
+        top = box.y + box.height + 4;
+      }
+    }
+    for (const box of boxes) {
       width = Math.max(width, box.x + box.width + margin);
       height = Math.max(height, box.y + box.height + margin);
     }

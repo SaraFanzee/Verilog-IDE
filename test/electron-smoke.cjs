@@ -729,6 +729,8 @@ app.whenReady().then(async () => {
   assert.equal((await value('synthesize')).trim(), 'Synthesize');
   assert.equal(await evaluate("document.getElementById('save').getAttribute('aria-label')"), 'Save');
   assert.equal(await evaluate("document.querySelector('#schematic svg') === window.schematicBeforeSwitch"), true);
+  assert(await evaluate("[...document.querySelectorAll('.wire-hit title, .symbol-pin title')].every(t => t.textContent.includes('Arrival delay · '))"),
+    'stable wires and pins refresh their tooltip language');
   assert.equal(await value('language-name'), 'English');
   assert.equal(await evaluate("document.querySelector('#legend > span:last-child').title"), 'Z · High impedance');
   assert.equal(await evaluate("document.getElementById('panel-toggle').title"), 'Collapse inspector');
@@ -773,8 +775,13 @@ app.whenReady().then(async () => {
   await evaluate("document.getElementById('period').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))");
   await click('cycle');
   await wait("document.getElementById('time-readout').textContent === '3 / 80 ns'", 'revised period applied');
+  const wireDelays = () => evaluate(`[...document.querySelectorAll('.wire-hit title')].map(t => t.textContent.split('到达延迟 · ').at(-1))`);
+  const initialDelays = await wireDelays();
+  assert(initialDelays.some(delay => /^[1-9]/.test(delay)));
   await editField('step-size', '100');
   await wait("document.getElementById('time-readout').textContent === '0 / 80 ns'", 'new step resets cursor');
+  const ps = delay => parseFloat(delay) * (delay.endsWith('ns') ? 1000 : 1);
+  assert.deepEqual((await wireDelays()).map(ps), initialDelays.map(delay => 2 * ps(delay)), 'step size rescales wire delays');
   await click('step');
   await wait("document.getElementById('time-readout').textContent === '0.1 / 80 ns'", 'new step applied');
   await editField('end', '100'); await editField('step-size', '50'); await editField('period', '1');
@@ -1119,9 +1126,11 @@ app.whenReady().then(async () => {
   assert(await evaluate("new Set([...document.querySelectorAll('#parts input')].map(input => input.value)).size") > 1);
   await click('zero-delays');
   assert.equal(await value('critical-delay'), '关键路径 · 0 ps');
+  assert((await wireDelays()).every(delay => delay === '0 ps' || delay === '—'));
   assert(await evaluate("[...document.querySelectorAll('#parts input')].every(input => input.value === '0')"));
   await click('reset-delays');
   assert.equal(await value('critical-delay'), timing);
+  assert.deepEqual(await wireDelays(), initialDelays);
   await click('critical-path');
   assert.equal(await evaluate("document.getElementById('critical-path').getAttribute('aria-pressed')"), 'false');
   assert.equal(await evaluate("document.querySelectorAll('.critical-wires path, .critical-part, .critical-pin').length"), 0);

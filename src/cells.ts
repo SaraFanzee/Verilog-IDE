@@ -13,7 +13,13 @@ const or = (a: Logic, b: Logic): Logic => a === '1' || b === '1' ? '1' : a === '
 const xor = (a: Logic, b: Logic): Logic => logic(a) === 'x' || logic(b) === 'x' ? 'x' : a === b ? '0' : '1';
 const truth = (a: Vector): Logic => a.reduce(or, '0');
 const choose = (a: Logic, b: Logic, s: Logic): Logic => s === '0' ? a : s === '1' ? b : a === b ? a : 'x';
-const mux = (a: Vector, b: Vector, s: Logic) => a.map((bit, index) => choose(bit, b[index] ?? 'x', s));
+function mux(a: Vector, b: Vector, s: Logic) {
+  // State and pending outputs are immutable. A known select can share the
+  // chosen vector when no padding or truncation is needed.
+  if (s === '0') return a;
+  if (s === '1' && a.length === b.length) return b;
+  return a.map((bit, index) => choose(bit, b[index] ?? 'x', s));
+}
 const extend = (bits: Vector, width: number, signed = false) =>
   bits.length === width ? bits : Array.from({ length: width }, (_, index) => bits[index] ?? (signed ? bits.at(-1) ?? '0' : '0'));
 const fromBig = (value: bigint, width: number): Vector =>
@@ -76,13 +82,20 @@ export function makeCell(part: Part): Evaluation {
     case '$_NMUX_': return y(r => mux(r('A'), r('B'), r('S')[0]).map(inv));
     case '$pmux': return y(r => {
       const selects = r('S');
-      const branches = r('B');
-      const active = selects.flatMap((bit, index) => bit === '1' ? [index] : []);
-      if (active.length > 1 || selects.some(bit => logic(bit) === 'x')) return unknown(w);
-      return active.length ? branches.slice(active[0] * w, (active[0] + 1) * w) : r('A');
+      let active = -1;
+      for (let i = 0; i < selects.length; i++) {
+        if (selects[i] === '0') continue;
+        if (selects[i] !== '1' || active !== -1) return unknown(w);
+        active = i;
+      }
+      return active === -1 ? r('A') : r('B').slice(active * w, (active + 1) * w);
     });
     case '$bmux': return y(r => selectBinary(r('A'), r('S'), w));
-    case '$tribuf': case '$_TBUF_': return y(r => r('A').map(bit => choose('z', bit, r(type === '$tribuf' ? 'EN' : 'E')[0])));
+    case '$tribuf': case '$_TBUF_': return y(r => {
+      const enable = r(type === '$tribuf' ? 'EN' : 'E')[0];
+      const data = r('A');
+      return enable === '1' ? data : data.map(bit => choose('z', bit, enable));
+    });
     case '$reduce_and': return reduce(and, '1');
     case '$reduce_or': case '$reduce_bool': return reduce(or, '0');
     case '$reduce_xor': return reduce(xor, '0');

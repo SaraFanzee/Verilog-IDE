@@ -1,4 +1,4 @@
-import { t, translate } from './i18n';
+import { getLocale, t, translate } from './i18n';
 import type { Message } from './i18n';
 import type { ElkNode, ElkExtendedEdge } from 'elkjs/lib/elk-api';
 import { formatValue, logicState, radixShort } from './design';
@@ -62,7 +62,8 @@ interface WireShape {
   strokes: SVGElement[];
   dots: SVGCircleElement[];
   titles: SVGTitleElement[];
-  aliases?: { signals: Signal[]; title: SVGTitleElement };
+  aliases?: { signals: Signal[]; title: SVGTitleElement; radices: Radix[] };
+  radix?: Radix;
   color?: string;
   tooltip?: string;
 }
@@ -75,9 +76,14 @@ function exactAliases(net: WireNet) {
 }
 interface Contact { part: Part; slot: Slot; point: Point }
 interface Trace { route: Route; contacts: Contact[]; net: WireNet }
-function valueTitle(value: Logic[], radix: Radix) {
+function changed(bits: Bit[], previous: Logic[], values: Logic[]) {
+  if (previous === values) return false;
+  for (const bit of bits) if (typeof bit === 'number' && previous[bit] !== values[bit]) return true;
+  return false;
+}
+function valueTitle(value: Logic[], radix: Radix, text = formatValue(value, radix)) {
   const decimalUnknown = (radix === 'int' || radix === 'uint') && value.some(v => v === 'x' || v === 'z');
-  return formatValue(value, radix) + ' (' + radixShort[radix] + (decimalUnknown ? ', ' + t('showingBinary') : '') + ')';
+  return text + ' (' + radixShort[radix] + (decimalUnknown ? ', ' + t('showingBinary') : '') + ')';
 }
 
 function layoutNodes(parts: Part[], nets: WireNet[], portWidths: Map<string, number>) {
@@ -167,7 +173,8 @@ export class Schematic {
   private shift = { x: 0, y: 0 };
   private viewBoxShift = { x: 0, y: 0 };
   private lastValues: Logic[] = [];
-  private palette = defaultPalette;
+  private palette = { ...defaultPalette };
+  private locale = getLocale();
   private radixFor: (signal: Signal) => Radix = signal => signal.width === 1 ? 'bin' : 'hex';
   private highlights = '';
   private pinnedNet?: string;
@@ -177,10 +184,10 @@ export class Schematic {
   private feedthroughs: ReturnType<typeof diagramFeedthroughs> = new Map();
   private overlay?: SVGGElement;
   private wires: WireShape[] = [];
-  private labels: { shape: SVGTextElement; signal: Signal; title: SVGTitleElement; color?: string }[] = [];
+  private labels: { shape: SVGTextElement; signal: Signal; title: SVGTitleElement; color?: string; radix?: Radix }[] = [];
   private current?: { scope: Scope; signals: Signal[]; scopes: Scope[] };
   private portWidths = new Map<string, number>();
-  private portRadices = new Map<string, Radix>();
+  private portRadices = new Map<Signal, Radix>();
   private groups: { shape: SVGGElement; part: Part }[] = [];
 
   constructor(
@@ -263,7 +270,7 @@ export class Schematic {
     for (const signal of signals) if (signal.direction) {
       const radix = this.radixFor(signal);
       this.portWidths.set(signal.id, this.portWidth(signal, radix));
-      this.portRadices.set(signal.id, radix);
+      this.portRadices.set(signal, radix);
     }
     this.layout?.terminate();
     const placeholder = document.createElement('div');
@@ -373,7 +380,7 @@ export class Schematic {
     hit.append(title);
     const paint = this.trackWire(bits, net.signal);
     paint.strokes.push(wire);
-    if (aliases.length > 1) paint.aliases = { signals: aliases, title };
+    if (aliases.length > 1) paint.aliases = { signals: aliases, title, radices: [] };
     else paint.titles.push(title);
     if (bits.length > 1) group.append(svg('path', { class: 'bus-outline', d: data }));
     group.append(wire, hit);
@@ -555,23 +562,33 @@ export class Schematic {
     if (highlight !== this.highlights) {
       for (const { shape, part } of this.groups) shape.classList.toggle('highlight', part.type === highlight);
     }
-    this.lastValues = values; this.palette = palette; this.radixFor = radixFor; this.highlights = highlight;
-    const resized = this.current?.signals.find(s => {
-      if (!s.direction) return false;
-      const radix = radixFor(s);
-      const width = this.portWidth(s, radix);
-      const prior = this.portWidths.get(s.id) ?? 0;
-      const changed = this.portRadices.get(s.id) !== radix;
-      this.portRadices.set(s.id, radix);
-      return width > prior || (changed && width < prior);
-    });
-    if (resized && this.current) {
-      this.show(this.current.scope, this.current.signals, this.current.scopes, resized.id);
+    // Worker frames are immutable. The palette editor mutates its palette in
+    // place, so retain a separate snapshot for comparisons between frames.
+    const previous = this.lastValues;
+    const repaint = this.locale !== getLocale() || this.palette[0] !== palette[0] || this.palette[1] !== palette[1]
+      || this.palette.x !== palette.x || this.palette.z !== palette.z;
+    this.locale = getLocale();
+    this.lastValues = values; this.palette = { ...palette }; this.radixFor = radixFor; this.highlights = highlight;
+    for (const [signal, priorRadix] of this.portRadices) {
+      const radix = radixFor(signal);
+      // Only decimal ports can grow without a radix change (X/Z fallback).
+      if (radix === priorRadix && (radix === 'bin' || radix === 'hex')) continue;
+      const width = this.portWidth(signal, radix);
+      const prior = this.portWidths.get(signal.id)!;
+      this.portRadices.set(signal, radix);
+      if (this.current && (width > prior || (radix !== priorRadix && width < prior))) {
+        this.show(this.current.scope, this.current.signals, this.current.scopes, signal.id);
+        break;
+      }
     }
     const read = (bits: Bit[]) => bits.map(bit => typeof bit === 'number' ? values[bit] ?? 'x' : bit);
     const arrival = '\n' + t('arrivalDelay') + ' · ';
     for (const wire of this.wires) {
       const { bits, signal, aliases, delay } = wire;
+      const radix = signal ? radixFor(signal) : bits.length > 1 ? 'hex' : 'bin';
+      if (!repaint && wire.radix === radix && !changed(bits, previous, values)
+        && !aliases?.signals.some((alias, i) => radixFor(alias) !== aliases.radices[i])) continue;
+      wire.radix = radix;
       const value = read(bits);
       const color = palette[logicState(value)];
       if (wire.color !== color) {
@@ -579,29 +596,32 @@ export class Schematic {
         for (const dot of wire.dots) dot.setAttribute('fill', color);
         wire.color = color;
       }
-      const radix = signal ? radixFor(signal) : bits.length > 1 ? 'hex' : 'bin';
       const info = (signal ? signal.name + ' · ' : '') + bits.length + ' bit · ' + valueTitle(value, radix) + arrival + delay;
       if (wire.tooltip !== info) {
         for (const title of wire.titles) title.textContent = info;
         wire.tooltip = info;
       }
       if (aliases) {
-        const text = aliases.signals.map(s => s.name + ' · ' + bits.length + ' bit · ' + valueTitle(value, radixFor(s))).join('\n') + arrival + delay;
+        aliases.radices = aliases.signals.map(radixFor);
+        const text = aliases.signals.map((s, i) => s.name + ' · ' + bits.length + ' bit · ' + valueTitle(value, aliases.radices[i])).join('\n') + arrival + delay;
         if (aliases.title.textContent !== text) aliases.title.textContent = text;
       }
     }
     for (const label of this.labels) {
       const { shape, signal, title } = label;
-      const value = read(signal.bits ?? []);
+      const radix = radixFor(signal);
+      const bits = signal.bits ?? [];
+      if (!repaint && label.radix === radix && !changed(bits, previous, values)) continue;
+      label.radix = radix;
+      const value = read(bits);
       const color = palette[logicState(value)];
       if (label.color !== color) {
         shape.style.fill = color;
         label.color = color;
       }
-      const radix = radixFor(signal);
       const text = formatValue(value, radix);
       if (shape.textContent !== text) shape.textContent = text;
-      const info = signal.name + ' · ' + signal.width + ' bit · ' + valueTitle(value, radix);
+      const info = signal.name + ' · ' + signal.width + ' bit · ' + valueTitle(value, radix, text);
       if (title.textContent !== info) title.textContent = info;
     }
   }
@@ -616,7 +636,13 @@ export class Schematic {
       }
       return format(latest);
     };
-    for (const wire of this.wires) wire.delay = this.wireDelay(wire.bits);
+    for (const wire of this.wires) {
+      const delay = this.wireDelay(wire.bits);
+      if (wire.delay !== delay) {
+        wire.delay = delay;
+        wire.radix = undefined; // Invalidate the tooltip even if the signal is stable.
+      }
+    }
     if (this.wires.length) this.update(this.lastValues, this.palette, this.radixFor, this.highlights);
   }
 

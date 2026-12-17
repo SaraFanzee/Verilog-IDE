@@ -21,14 +21,30 @@ function indexJoints(joints: Point[], fixed: 'x' | 'y') {
   return lines;
 }
 
+interface Vertex {
+  point: Point;
+  neighbours: Vertex[];
+  used?: Set<Vertex>;
+}
+
 function connections(route: Route) {
   const columns = route.joints.length > 16 ? indexJoints(route.joints, 'x') : undefined;
   const rows = columns && indexJoints(route.joints, 'y');
-  const adjacent = new Map<string, Point[]>();
-  const add = (a: Point, b: Point) => {
-    const id = key(a);
-    if (!adjacent.has(id)) adjacent.set(id, []);
-    adjacent.get(id)!.push(b);
+  // Resolve coordinates once. Traversals can then follow vertex references
+  // without formatting point and edge keys at each step.
+  const vertices = new Map<string, Vertex>();
+  const vertex = (point: Point) => {
+    const id = key(point);
+    let result = vertices.get(id);
+    if (!result) {
+      result = { point, neighbours: [] };
+      vertices.set(id, result);
+    }
+    return result;
+  };
+  const link = (a: Vertex, b: Vertex) => {
+    a.neighbours.push(b);
+    b.neighbours.push(a);
   };
   for (const [a, b] of route.segments) {
     if (a.x === b.x && a.y === b.y) continue;
@@ -36,9 +52,9 @@ function connections(route: Route) {
     const fixed = axis === 'y' ? 'x' : 'y';
     const low = Math.min(a[axis], b[axis]), high = Math.max(a[axis], b[axis]);
     const lines = fixed === 'x' ? columns : rows;
-    const line = lines ? lines.get(a[fixed]) : route.joints
+    const line = lines ? lines.get(a[fixed]) : route.joints.length && route.joints
       .filter(p => p[fixed] === a[fixed]).sort((u, v) => u[axis] - v[axis]);
-    let prev = a[axis] === low ? a : b;
+    let prev = vertex(a[axis] === low ? a : b);
     if (line) {
       // Skip joints at the endpoint and on earlier portions of this line.
       let left = 0, right = line.length;
@@ -48,56 +64,58 @@ function connections(route: Route) {
         else right = mid;
       }
       for (let i = left; i < line.length && line[i][axis] < high; i++) {
-        add(prev, line[i]); add(line[i], prev);
-        prev = line[i];
+        const next = vertex(line[i]);
+        link(prev, next);
+        prev = next;
       }
     }
-    const last = a[axis] === low ? b : a;
-    add(prev, last); add(last, prev);
+    link(prev, vertex(a[axis] === low ? b : a));
   }
-  return adjacent;
+  return vertices;
 }
 
 // Draw each uninterrupted wire as a single stroke, including all its elbows.
 export function routePaths(route: Route): Point[][] {
-  const adjacent = connections(route);
   const paths: Point[][] = [];
-  const used = new Set<string>();
-  for (const [id, neighbours] of adjacent) {
-    if (neighbours.length === 2) continue;
-    for (const next of neighbours) {
-      if (used.has(id + '/' + key(next))) continue;
-      const [x, y] = id.split(',').map(Number);
-      const path = [{ x, y }, next];
-      let prev = id;
-      let at = key(next);
-      while (adjacent.get(at)!.length === 2) {
-        const other = adjacent.get(at)!.find(p => key(p) !== prev)!;
-        path.push(other);
+  for (const start of connections(route).values()) {
+    if (start.neighbours.length === 2) continue;
+    for (const next of start.neighbours) {
+      if (start.used?.has(next)) continue;
+      const path = [start.point];
+      let prev = start;
+      let at = next;
+      while (at.neighbours.length === 2) {
+        const other = at.neighbours[0] === prev ? at.neighbours[1] : at.neighbours[0];
+        const p = at.point;
+        if (!(prev.point.x === p.x && p.x === other.point.x || prev.point.y === p.y && p.y === other.point.y))
+          path.push(p);
         prev = at;
-        at = key(other);
+        at = other;
       }
-      used.add(at + '/' + prev);
-      paths.push(path.filter((p, i) => !i || i === path.length - 1 ||
-        !(path[i-1].x === p.x && p.x === path[i+1].x || path[i-1].y === p.y && p.y === path[i+1].y)));
+      (at.used ??= new Set()).add(prev);
+      path.push(at.point);
+      paths.push(path);
     }
   }
   return paths;
 }
 
 export function routeBranch(route: Route, from: Point, to: Point): Point[] {
-  const adjacent = connections(route);
-  const previous = new Map<string, Point | undefined>([[key(from), undefined]]);
-  const queue = [from];
+  if (from.x === to.x && from.y === to.y) return [from];
+  const vertices = connections(route);
+  const start = vertices.get(key(from)), end = vertices.get(key(to));
+  if (!start || !end) return [];
+  const previous = new Map<Vertex, Vertex | undefined>([[start, undefined]]);
+  const queue = [start];
   for (let i = 0; i < queue.length; i++) {
     const at = queue[i];
-    if (at.x === to.x && at.y === to.y) {
+    if (at === end) {
       const path: Point[] = [];
-      for (let p: Point | undefined = at; p; p = previous.get(key(p))) path.push(p);
+      for (let p: Vertex | undefined = at; p; p = previous.get(p)) path.push(p.point);
       return path.reverse();
     }
-    for (const next of adjacent.get(key(at)) ?? []) if (!previous.has(key(next))) {
-      previous.set(key(next), at); queue.push(next);
+    for (const next of at.neighbours) if (!previous.has(next)) {
+      previous.set(next, at); queue.push(next);
     }
   }
   return [];
@@ -105,6 +123,7 @@ export function routeBranch(route: Route, from: Point, to: Point): Point[] {
 
 interface Search { id: number; cost: number; priority: number; previous?: Search }
 const directions = [1, 2, 4, 8]; // east, south, west, north
+const junction = Array.from({ length: 16 }, (_, mask) => directions.filter(d => mask & d).length >= 3);
 const horizontal = 5;
 const vertical = 10;
 
@@ -140,6 +159,32 @@ class Queue {
   }
 }
 
+// A* keeps a separate best cost per incoming direction. Reuse the table
+// across connections and clear only visited states. Zero means unseen.
+class SearchCosts {
+  private readonly costs: Uint32Array;
+  private readonly used: number[] = [];
+
+  constructor(area: number) {
+    this.costs = new Uint32Array(area * 4);
+  }
+
+  get(id: number) {
+    const value = this.costs[id];
+    return value ? value - 1 : undefined;
+  }
+
+  set(id: number, cost: number) {
+    if (!this.costs[id]) this.used.push(id);
+    this.costs[id] = cost + 1;
+  }
+
+  clear() {
+    for (const id of this.used) this.costs[id] = 0;
+    this.used.length = 0;
+  }
+}
+
 interface Reroute { routes: Route[]; order: number[] }
 
 export function routeNets(width: number, height: number, boxes: Box[], nets: Terminal[][], deadline = Infinity, reroute?: Reroute): Route[] {
@@ -153,6 +198,7 @@ export function routeNets(width: number, height: number, boxes: Box[], nets: Ter
   // Large canvases retain sparse lookups.
   const area = stride * (height + 1);
   const grid = area > 0 && area <= 1_000_000 && Number.isInteger(area) ? new Uint8Array(area) : undefined;
+  let costs: SearchCosts | undefined;
   const wire = 15, obstacle = 16, reservedPin = 32;
   const flagsAt = (at: number) => grid?.[at] ?? sparse.get(at) ?? 0;
   const mark = (at: number, flags: number) => {
@@ -210,15 +256,53 @@ export function routeNets(width: number, height: number, boxes: Box[], nets: Ter
       put(to, directions[(direction + 2) % 4]);
     };
     const distance = (a: Point, b: Point) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+    const pinBlocked = (at: number, flags: number) =>
+      (flags & reservedPin) && (reservations.get(at) !== index || !tree.has(at));
+
+    // On an unobstructed straight run toward the target, each forward
+    // step strictly lowers A* priority. No alternative can be popped first.
+    function direct(start: number, direction: number, target: Point) {
+      const { x, y } = point(start);
+      const alongX = direction % 2 === 0;
+      if (alongX ? y !== target.y : x !== target.x) return false;
+      const step = offsets[direction];
+      const length = (alongX ? target.x - x : target.y - y) * Math.sign(step);
+      if (length <= 0 || !Number.isInteger(length) || flagsAt(start) & wire ||
+        x < 1 || x >= width || y < 1 || y >= height ||
+        target.x < 1 || target.x >= width || target.y < 1 || target.y >= height) return false;
+      let at = start, steps = 0;
+      while (steps < length && !tree.has(at)) {
+        checkTime();
+        at += step;
+        steps++;
+        const flags = flagsAt(at);
+        if (flags & (obstacle | wire) || pinBlocked(at, flags)) return false;
+      }
+      if (!tree.has(at)) return false;
+      // Backtrack in the same order as the queue-based search.
+      for (; steps > 0; steps--, at -= step) link(at - step, at, direction);
+      return true;
+    }
+
     function connect(start: number, direction: number, target: Point) {
+      if (direct(start, direction, target)) return true;
       const estimate = (at: Point) => distance(at, target);
       const origin = start * 4 + direction;
       const queue = new Queue();
-      const visited = new Map<number, number>([[origin, 0]]);
+      const canIndex = grid && area <= 131_072 && grid[start] !== undefined && Number.isInteger(stride);
+      if (canIndex) costs?.clear();
+      let visited = canIndex && costs ? costs : new Map<number, number>();
+      visited.set(origin, 0);
       queue.push({ id: origin, cost: 0, priority: estimate(point(start)) });
       for (let next = queue.pop(); next; next = queue.pop()) {
         checkTime();
         if (visited.get(next.id) !== next.cost) continue;
+        // Short searches avoid allocating the dense table (up to 2 MiB).
+        if (canIndex && visited instanceof Map && visited.size >= 1024) {
+          costs = new SearchCosts(area);
+          for (const [id, cost] of visited) costs.set(id, cost);
+          visited = costs;
+        }
         const at = Math.floor(next.id / 4);
         const arrival = next.id % 4;
         const foreign = flagsAt(at) & wire;
@@ -235,8 +319,7 @@ export function routeNets(width: number, height: number, boxes: Box[], nets: Ter
             || (step === 2 && x <= 1) || (step === 3 && y <= 1)) continue;
           const target = at + offsets[step];
           const flags = flagsAt(target);
-          if (flags & obstacle) continue;
-          if ((flags & reservedPin) && (reservations.get(target) !== index || !tree.has(target))) continue;
+          if (flags & obstacle || pinBlocked(target, flags)) continue;
           const mask = flags & wire;
           if (mask && mask !== (step % 2 === 0 ? vertical : horizontal)) continue;
           if (mask && tree.has(target)) continue;
@@ -287,7 +370,7 @@ export function routeNets(width: number, height: number, boxes: Box[], nets: Ter
     const joints: Point[] = [];
     for (const [at, mask] of tree) {
       mark(at, mask);
-      if (directions.filter(direction => mask & direction).length >= 3) joints.push(point(at));
+      if (junction[mask]) joints.push(point(at));
       for (const [direction, group] of [[0, horizontal], [1, vertical]] as const) {
         if (!(mask & directions[direction]) || mask === group) continue;
         let end = at + offsets[direction];
@@ -375,7 +458,8 @@ export function routeChannels(boxes: Box[], groups: Endpoint[][], kinds: string[
       neighbours[end.part].push({ part: source.part, weight });
     }
   }
-  const rowOf: number[] = [];
+  const rowOf = new Float64Array(boxes.length);
+  const score = new Float64Array(boxes.length);
   const updateRows = (parts: number[]) => parts.forEach((id, i) => { rowOf[id] = i - (parts.length - 1) / 2; });
   columns.forEach(updateRows);
   const cost = () => groups.reduce((sum, group) => {
@@ -394,13 +478,13 @@ export function routeChannels(boxes: Box[], groups: Endpoint[][], kinds: string[
     const order = pass % 2 ? [...columns].reverse() : columns;
     for (const parts of order) {
       if (parts.length < 2 || ['input', 'output', 'clock', 'inout'].includes(kinds[parts[0]])) continue;
-      const score = new Map(parts.map(id => {
+      for (const id of parts) {
         let sum = rowOf[id] * .4;
         let total = .4;
         for (const { part, weight } of neighbours[id]) { sum += rowOf[part] * weight; total += weight; }
-        return [id, sum / total];
-      }));
-      parts.sort((a, b) => score.get(a)! - score.get(b)!);
+        score[id] = sum / total;
+      }
+      parts.sort((a, b) => score[a] - score[b]);
       updateRows(parts);
     }
     const length = cost();

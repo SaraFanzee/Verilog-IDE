@@ -172,6 +172,9 @@ await test('radices and four-state vector input', () => {
   assert.deepEqual(parseValue('-2', 4, 'int'), ['0', '1', '1', '1']);
   assert.equal(formatValue(parseValue('0xf', 8, 'hex'), 'uint'), '15');
   assert.equal(formatValue(parseValue('z', 5, 'bin'), 'hex'), 'ZZ');
+  assert.equal(formatValue(parseValue('101_zzzz_10z1_1110', 15, 'bin'), 'hex'), '5ZXE');
+  assert.equal(formatValue(parseValue('zz_zzzx_0000', 10, 'bin'), 'hex'), 'ZX0');
+  assert.equal(formatValue([], 'hex'), '');
   assert.equal(formatValue(parseValue('0x5', 3, 'hex'), 'bin'), '101');
   assert.throws(() => parseValue('0x8', 3, 'hex'));
 });
@@ -351,6 +354,30 @@ await test('$buf forwards each bit of a Yosys RTL buffer', () => {
   assert.deepEqual(evaluate(() => input, {}).Y, input);
 });
 
+await test('wide tri-state and parallel mux selects preserve four-state outputs', () => {
+  const cell = (type: string) => makeCell({ id: type, name: type, type, pins: [
+    { name: 'Y', direction: 'output', bits: [0, 1, 2, 3] },
+  ] });
+  const data: Vector = ['0', '1', 'x', 'z'];
+  const tri = cell('$tribuf');
+  for (const enable of ['0', '1', 'x', 'z'] as const) {
+    let reads = 0;
+    const output = tri(name => {
+      if (name === 'A') return data;
+      assert.equal(name, 'EN');
+      reads++;
+      return [enable];
+    }, {}).Y;
+    assert.equal(reads, 1);
+    assert.equal(output.join(''), enable === '0' ? 'zzzz' : enable === '1' ? '01xz' : 'xxxz');
+  }
+  const pmux = cell('$pmux');
+  const select = (s: Vector) => pmux(name => name === 'S' ? s : name === 'A' ? data : [...data, ...data.toReversed()], {}).Y;
+  assert.deepEqual(select(['0', '0']), data);
+  assert.deepEqual(select(['0', '1']), data.toReversed());
+  for (const bit of ['1', 'x', 'z'] as const) assert.equal(select(['1', bit]).join(''), 'xxxx');
+});
+
 await test('$bmux selects in Yosys bit order and merges X/Z alternatives bit by bit', () => {
   const evaluate = makeCell({ id: 'bmux', name: 'bmux', type: '$bmux', pins: [
     { name: 'A', direction: 'input', bits: [0, 1, 2, 3, 4, 5, 6, 7] },
@@ -418,6 +445,53 @@ await test('orthogonal wiring distinguishes crossings and fanout and never share
   check(channel.routes);
   check(optimizeLayout(channel).routes, false);
   assert.equal(channel.routes[2].joints.length, 1);
+});
+
+await test('straight runs respect reserved pins and never wrap between grid rows', () => {
+  const terminal = (x: number, y: number, side: Terminal['side']): Terminal => ({ point: { x, y }, side });
+  const facing = [terminal(2, 8, 'right'), terminal(30, 8, 'left')];
+  const [straight] = routeNets(40, 20, [], [facing]);
+  assert.deepEqual(routePaths(straight), [facing.map(pin => pin.point)]);
+  const [detour] = routeNets(40, 20, [], [facing, [terminal(16, 7, 'bottom')]]);
+  assert(routeBranch(detour, facing[0].point, facing[1].point).length > 2);
+  for (const [a, b] of detour.segments) assert(a.x > 16 || b.x < 16 || a.y > 8 || b.y < 8);
+  // The linear address difference equals the Manhattan distance, but
+  // these pins face the same way and sit on different rows.
+  const offset = [terminal(9, 11, 'right'), terminal(29, 10, 'right')];
+  const [route] = routeNets(40, 20, [], [offset]);
+  assert(routeBranch(route, offset[0].point, offset[1].point).length > 2);
+  for (const [a, b] of route.segments) assert(a.x === b.x || a.y === b.y);
+});
+
+await test('large detours reuse search costs without leaking them into subsequent nets', () => {
+  const obstacle = { x: 77, y: 5, width: 6, height: 100 };
+  const nets: Terminal[][] = [55, 54, 56].map(y => [
+    { point: { x: 5, y }, side: 'right' }, { point: { x: 155, y }, side: 'left' },
+  ]);
+  // Adding unused columns forces sparse costs while leaving the detours alone.
+  const routes = routeNets(160, 110, [obstacle], nets);
+  assert.deepEqual(routes, routeNets(1600, 110, [obstacle], nets));
+  routes.forEach((route, i) => {
+    const path = routeBranch(route, nets[i][0].point, nets[i][1].point);
+    assert(path.some(p => p.y < obstacle.y || p.y > obstacle.y + obstacle.height));
+  });
+});
+
+await test('route cleanup keeps the first shortest legal dogleg across obstacle tiles', () => {
+  const path = [[4,4],[50,4],[50,17],[24,17],[24,14],[40,14]].map(([x, y]) => ({ x, y }));
+  const { routes } = optimizeLayout({
+    boxes: [{ x: 3, y: 7, width: 3, height: 3 }, { x: 38, y: 7, width: 4, height: 4 }],
+    routes: [
+      { segments: path.slice(1).map((p, i) => [path[i], p]), joints: [] },
+      { segments: [[{ x: 24, y: 22 }, { x: 28, y: 22 }]], joints: [] },
+    ], width: 60, height: 24,
+  });
+  // The second wire marks the original x=24 track after compaction.
+  const track = routes[1].segments[0][0].x;
+  const [result] = routePaths(routes[0]);
+  assert.equal(result.length, 4);
+  assert.equal(result[1].x, track);
+  assert.equal(result[2].x, track);
 });
 
 await test('route cleanup straightens clear corridors, keeps pins fixed on their components and respects obstacles', () => {
@@ -1167,4 +1241,34 @@ await test('idle checkpoints replay independent clocks and step restores at thei
     [0, '000'], [99, '001'], [100, '000'], [128, '010'], [200, '110'],
     [256, '100'], [384, '110'], [400, '010'],
   ]);
+});
+
+await test('cursor samples see settled deltas and cancelled delayed events through rewind', () => {
+  const sim = new Simulation({
+    root: 'top', scopes: [], bitCount: 7, initial: new Map(), constants: [],
+    signals: [{ id: 'd', name: 'd', bits: [0, 1], width: 2, editable: true, signed: false, clock: false }],
+    cells: [
+      { id: 'inv', name: 'inv', type: '$not', pins: [
+        { name: 'A', bits: [0, 1], direction: 'input' }, { name: 'Y', bits: [2, 3], direction: 'output' },
+      ] },
+      { id: 'xor', name: 'xor', type: '$xor', pins: [
+        { name: 'A', bits: [0, 1], direction: 'input' }, { name: 'B', bits: [2, 3], direction: 'input' },
+        { name: 'Y', bits: [4, 5], direction: 'output' },
+      ] },
+      { id: 'out', name: 'out', type: '$reduce_or', pins: [
+        { name: 'A', bits: [4, 5], direction: 'input' }, { name: 'Y', bits: [6], direction: 'output' },
+      ] },
+    ],
+  }, { period: 10, end: 50 });
+  sim.setDelays({ $not: 0, $xor: 0, $reduce_or: 2 });
+  sim.edit('d', 35, ['1', '1'], 'end');
+  sim.advance(50);
+  // XOR is temporarily 00 until the inverter's zero-delay update settles.
+  assert.equal(sim.valuesAt(35).join(''), '1100111');
+  assert.deepEqual(sim.wave([6], 0, 50).map(c => [c.time, c.value[0]]), [[0, 'x'], [2, '1']]);
+  sim.edit('d', 39, ['x', 'z'], 'end');
+  sim.advance(50);
+  assert.equal(sim.valuesAt(40).join(''), 'xzxxxx1');
+  assert.equal(sim.valuesAt(41).join(''), 'xzxxxxx');
+  for (let t = 0; t <= 50; t++) assert.deepEqual(sim.valuesAt(t), sim.value([0, 1, 2, 3, 4, 5, 6], t));
 });

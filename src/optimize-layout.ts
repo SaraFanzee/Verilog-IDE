@@ -2,12 +2,12 @@ import { routeNets, routePaths } from './routing';
 import type { Box, Point, Route, Terminal } from './routing';
 
 type Segment = [Point, Point];
-interface Extent { left: number; right: number; top: number; bottom: number; part?: boolean }
+interface Extent { left: number; right: number; top: number; bottom: number; part?: boolean; hidden?: boolean }
 export interface Layout { boxes: Box[]; routes: Route[]; width: number; height: number }
 interface Branch { path: Point[]; spans: Extent[] }
 
 const bounds = (a: Point, b: Point): Extent => ({
-  left: Math.min(a.x, b.x), right: Math.max(a.x, b.x), top: Math.min(a.y, b.y), bottom: Math.max(a.y, b.y),
+  left: Math.min(a.x, b.x), right: Math.max(a.x, b.x), top: Math.min(a.y, b.y), bottom: Math.max(a.y, b.y), hidden: false,
 });
 const same = (a: Point, b: Point) => a.x === b.x && a.y === b.y;
 const distance = (a: Point, b: Point) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
@@ -31,41 +31,49 @@ function mergeStraight(path: Point[]) {
 }
 
 // Index line spans rather than expanding a long wire into individual grid cells.
+const tileIndex = (coordinate: number) => Math.floor(coordinate / 32);
 class Obstacles {
-  private tiles = new Map<string, Set<Extent>>();
-
-  private *keys(e: Extent) {
-    for (let y = Math.floor(e.top / 32); y <= Math.floor(e.bottom / 32); y++)
-      for (let x = Math.floor(e.left / 32); x <= Math.floor(e.right / 32); x++) yield x + ',' + y;
-  }
+  private rows = new Map<number, Map<number, Extent[]>>();
 
   add(e: Extent) {
-    for (const key of this.keys(e)) {
-      const tile = this.tiles.get(key) ?? new Set<Extent>();
-      if (!this.tiles.has(key)) this.tiles.set(key, tile);
-      tile.add(e);
+    for (let y = tileIndex(e.top); y <= tileIndex(e.bottom); y++) {
+      let row = this.rows.get(y);
+      if (!row) this.rows.set(y, row = new Map());
+      for (let x = tileIndex(e.left); x <= tileIndex(e.right); x++) {
+        let tile = row.get(x);
+        if (!tile) row.set(x, tile = []);
+        tile.push(e);
+      }
     }
   }
 
-  remove(e: Extent) {
-    for (const key of this.keys(e)) this.tiles.get(key)!.delete(e);
-  }
-
-  clear(a: Point, b: Point, start: Point, end: Point) {
-    const span = bounds(a, b);
-    for (const key of this.keys(span)) for (const e of this.tiles.get(key) ?? []) {
-      const x = Math.max(e.left, span.left), y = Math.max(e.top, span.top);
-      const right = Math.min(e.right, span.right), bottom = Math.min(e.bottom, span.bottom);
-      if (x > right || y > bottom) continue;
-      if (x !== right || y !== bottom) return false; // shared track or component interior
-      const p = { x, y };
-      const endpoint = same(p, start) || same(p, end);
-      if (endpoint && (e.part || cornerAt(p, e))) continue;
-      // Both wires must pass straight through an unconnected crossing.
-      if (e.part || cornerAt(p, e) || same(p, a) || same(p, b)) return false;
+  clear(a: Point, b: Point, start: Point, end: Point, span = bounds(a, b)) {
+    for (let ty = tileIndex(span.top); ty <= tileIndex(span.bottom); ty++) {
+      const row = this.rows.get(ty);
+      if (!row) continue;
+      for (let tx = tileIndex(span.left); tx <= tileIndex(span.right); tx++) {
+        const tile = row.get(tx);
+        if (!tile) continue;
+        for (const e of tile) {
+          if (e.hidden || e.left > span.right || e.right < span.left || e.top > span.bottom || e.bottom < span.top) continue;
+          const x = Math.max(e.left, span.left), y = Math.max(e.top, span.top);
+          if (x !== Math.min(e.right, span.right) || y !== Math.min(e.bottom, span.bottom)) return false;
+          const p = { x, y };
+          const endpoint = same(p, start) || same(p, end);
+          if (endpoint && (e.part || cornerAt(p, e))) continue;
+          // Both wires must pass straight through an unconnected crossing.
+          if (e.part || cornerAt(p, e) || same(p, a) || same(p, b)) return false;
+        }
+      }
     }
     return true;
   }
+}
+
+// A trial can ignore its own spans without updating every tile they touch.
+// Superseded spans stay hidden until the next round rebuilds the index.
+function setHidden(spans: Extent[], hidden: boolean) {
+  for (const span of spans) span.hidden = hidden;
 }
 
 // First try a direct connection, then both one-elbow paths, then doglegs
@@ -85,7 +93,8 @@ function* shortcuts(path: Point[], doglegs = true): Generator<Point[]> {
     positions.add(Math.round((a[axis] + b[axis]) / 2));
     for (const p of [a, b]) { positions.add(p[axis] - 1); positions.add(p[axis] + 1); }
     for (const pos of positions) if (pos !== a[axis] && pos !== b[axis])
-      yield [a, { ...a, [axis]: pos }, { ...b, [axis]: pos }, b];
+      yield axis === 'x' ? [a, { x: pos, y: a.y }, { x: pos, y: b.y }, b]
+        : [a, { x: a.x, y: pos }, { x: b.x, y: pos }, b];
   }
 }
 
@@ -100,22 +109,26 @@ function optimizePath(path: Point[], spans: Extent[], obstacles: Obstacles) {
       if (old.length === 3 && start.x !== end.x && start.y !== end.y) continue;
       const length = pathLength(old);
       const removed = spans.slice(first, last);
-      removed.forEach(s => obstacles.remove(s));
+      setHidden(removed, true);
       let replacement: Point[] | undefined;
       // A two-bend path at Manhattan distance cannot improve with two bends.
-      const doglegs = old.length > 4 || length > distance(start, end);
-      const candidates = Array.from(shortcuts(old, doglegs), points => ({ points, length: pathLength(points) }))
-        .filter(c => c.length <= length && (c.points.length < old.length || c.length < length))
-        .sort((a, b) => a.points.length - b.points.length || a.length - b.length);
-      for (const { points: candidate } of candidates) {
+      const minimum = distance(start, end);
+      const doglegs = old.length > 4 || length > minimum;
+      // One-elbow paths come first. All remaining doglegs have two bends,
+      // so keep the first shortest legal one and stop at Manhattan distance.
+      let bestLength = Infinity;
+      for (const candidate of shortcuts(old, doglegs)) {
+        const cost = pathLength(candidate);
+        if (cost > length || cost >= bestLength || (cost === length && candidate.length >= old.length)) continue;
         if (candidate.every((p, i) => !i || obstacles.clear(candidate[i - 1], p, start, end))) {
           replacement = candidate;
-          break;
+          bestLength = cost;
+          if (cost === minimum) break;
         }
       }
-      if (!replacement) { removed.forEach(s => obstacles.add(s)); continue; }
+      if (!replacement) { setHidden(removed, false); continue; }
       path.splice(first, old.length, ...replacement);
-      const inserted = replacement.slice(1).map((p, i) => bounds(replacement[i], p));
+      const inserted = spansFor(replacement);
       spans.splice(first, removed.length, ...inserted);
       inserted.forEach(s => obstacles.add(s));
       changes++;
@@ -123,6 +136,38 @@ function optimizePath(path: Point[], spans: Extent[], obstacles: Obstacles) {
     }
   }
   return changes;
+}
+
+interface Choice { points: Point[]; spans: Extent[]; length: number }
+
+function branchChoices(path: Point[], cut: number, next: Point, obstacles: Obstacles): Choice[] {
+  if (same(next, path[cut])) return [];
+  const first = path[1];
+  const guide = [next, ...path.slice(1, cut + 1)];
+  const prefixes: Point[][] = [];
+  // Reuse the old track only if the moved junction still lines up with it.
+  if (same(next, first)) prefixes.push(guide.slice(1));
+  else if (next.x === first.x || next.y === first.y) prefixes.push(guide);
+  prefixes.push(...shortcuts(guide));
+  const distinct: Choice[] = [];
+  const tail = path.slice(cut + 1);
+  prefix: for (const prefix of prefixes) {
+    const points = mergeStraight([...prefix, ...tail]);
+    if (distinct.some(choice => choice.points.length === points.length &&
+      points.every((p, i) => same(p, choice.points[i])))) continue;
+    const end = points.at(-1)!;
+    const spans: Extent[] = [];
+    for (let i = 0; i < points.length - 1; i++) {
+      const a = points[i], b = points[i + 1];
+      const span = bounds(a, b);
+      if (same(a, b) || !obstacles.clear(a, b, end, end, span)) continue prefix;
+      for (let j = 0; j < i; j++)
+        if (!onlyMeetsAt(span, spans[j], j === i - 1 ? a : undefined)) continue prefix;
+      spans.push(span);
+    }
+    distinct.push({ points, spans, length: pathLength(points) });
+  }
+  return distinct.sort((a, b) => a.points.length - b.points.length || a.length - b.length);
 }
 
 function moveJunction(joint: Point, branches: Branch[], obstacles: Obstacles): Point {
@@ -142,40 +187,25 @@ function moveJunction(joint: Point, branches: Branch[], obstacles: Obstacles): P
     for (const { path: other, cut } of spokes) for (const p of other.slice(1, cut + 1)) {
       const ratio = (p[axis] - joint[axis]) / length;
       if (ratio <= 0 || ratio > 1 || (ratio === 1 && path.length === 2)) continue;
-      const candidate = { ...joint, [axis]: p[axis] };
+      const candidate = axis === 'x' ? { x: p.x, y: joint.y } : { x: joint.x, y: p.y };
       candidates.set(pointKey(candidate), candidate);
     }
   }
   if (!candidates.size) return joint;
 
   const removed = branches.flatMap(branch => branch.spans);
-  removed.forEach(span => obstacles.remove(span));
+  setHidden(removed, true);
   let best = { joint, corners: spokes.reduce((n, s) => n + s.path.length - 2, 0),
     length: spokes.reduce((n, s) => n + pathLength(s.path), 0), paths: [] as Point[][] };
-  for (const next of candidates.values()) {
-    const choices = spokes.map(({ path, cut }) => {
-      const anchor = path[cut];
-      if (same(next, anchor)) return [];
-      const first = path[1];
-      const guide = [next, ...path.slice(1, cut + 1)];
-      const prefixes: Point[][] = [];
-      // Reuse the old track only if the moved junction still lines up with it.
-      if (same(next, first)) prefixes.push(guide.slice(1));
-      else if (next.x === first.x || next.y === first.y) prefixes.push(guide);
-      prefixes.push(...shortcuts(guide));
-      const distinct = new Map<string, { points: Point[]; spans: Extent[]; length: number }>();
-      for (const prefix of prefixes) {
-        const points = mergeStraight([...prefix, ...path.slice(cut + 1)]);
-        distinct.set(points.map(pointKey).join('/'), { points, spans: spansFor(points), length: pathLength(points) });
-      }
-      return [...distinct.values()].filter(({ points, spans }) => {
-        const end = points.at(-1)!;
-        return spans.every((span, i) => !same(points[i], points[i + 1])
-          && obstacles.clear(points[i], points[i + 1], end, end)
-          && spans.slice(0, i).every((previous, j) => onlyMeetsAt(span, previous, j === i - 1 ? points[i] : undefined)));
-      }).sort((a, b) => a.points.length - b.points.length || a.length - b.length);
-    });
-    const selected: typeof choices[number] = [];
+  candidate: for (const next of candidates.values()) {
+    const choices: Choice[][] = [];
+    for (const { path, cut } of spokes) {
+      const options = branchChoices(path, cut, next, obstacles);
+      // Every branch must reconnect to the new junction.
+      if (!options.length) continue candidate;
+      choices.push(options);
+    }
+    const selected: Choice[] = [];
     function select(index: number, corners: number, length: number) {
       if (corners > best.corners) return;
       if (index === choices.length) {
@@ -195,7 +225,7 @@ function moveJunction(joint: Point, branches: Branch[], obstacles: Obstacles): P
     select(0, 0, 0);
   }
   if (!best.paths.length) {
-    removed.forEach(span => obstacles.add(span));
+    setHidden(removed, false);
     return joint;
   }
   spokes.forEach(({ branch, reverse }, i) => {

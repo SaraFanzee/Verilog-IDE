@@ -115,6 +115,7 @@ let synthesisBusy = false;
 let synthesisQueued = false;
 let logMode: 'lint' | 'synth' = 'lint';
 let design: Design | undefined;
+const signalsById = new Map<string, Signal>();
 let scopes: string[] = [];
 let watched = new Set<string>();
 const probes = new Map<string, Signal>();
@@ -158,7 +159,7 @@ let playing = false;
 let playTimer: ReturnType<typeof setInterval> | undefined;
 let buildRevision = -1;
 let builtMode: BuildOptions['mode'] | undefined;
-const watchedSignals = () => [...watched].flatMap(id => probes.get(id) ?? design?.signals.find(signal => signal.id === id) ?? []);
+const watchedSignals = () => [...watched].flatMap(id => probes.get(id) ?? signalsById.get(id) ?? []);
 const radixFor = (signal: Signal): Radix => displayRadices.get(signal.id) ?? (signal.width === 1 ? 'bin' : 'hex');
 const viewEnd = () => Math.min(end, viewStart + viewSpan);
 const schematic = new Schematic(el('schematic'), handlePart,
@@ -183,7 +184,7 @@ function openRadixMenu(signal: Signal, x: number, y: number) { signalMenu(signal
 
 function setWatched(signal: Signal, watch: boolean) {
   if (watch) {
-    if (!design?.signals.some(item => item.id === signal.id)) probes.set(signal.id, signal);
+    if (!signalsById.has(signal.id)) probes.set(signal.id, signal);
     watched.add(signal.id);
   } else watched.delete(signal.id);
   draw();
@@ -537,7 +538,7 @@ async function synthesize(images?: BuildOptions['images']) {
     buildRevision = revision;
     builtMode = currentOptions.mode;
     scopes = [design.root];
-    if (sameTop) watched = new Set([...watched].filter(id => nextDesign.signals.some(signal => signal.id === id && signal.bits)));
+    if (sameTop) watched = new Set([...watched].filter(id => signalsById.get(id)?.bits));
     else {
       watched = new Set(design.signals.filter(signal => signal.direction && (signal.editable || !signal.name.includes('.'))).slice(0, 16).map(signal => signal.id));
       cursor = viewStart = 0; viewSpan = end;
@@ -623,22 +624,20 @@ let lastFilter = '';
 
 function resetSignalTree(next: Design) {
   signalValues.clear();
+  signalsById.clear();
+  for (const signal of next.signals) signalsById.set(signal.id, signal);
   el('signals').replaceChildren();
   // IDs encode path segments, including instance names that contain dots.
   const groups = new Map<string, SignalGroup>();
   for (const scope of next.scopes) {
     const path: string[] = JSON.parse(scope.id);
     const group: SignalGroup = {
-      path: scope.label, name: path.pop()!, signals: [], children: [], expanded: scope.id === next.root,
+      path: scope.label, name: path.pop()!, children: [], expanded: scope.id === next.root,
+      // Scope IDs also include declarations optimized out of the diagram.
+      signals: scope.signalIds.map(id => signalsById.get(id)!),
     };
     groups.set(scope.id, group);
     groups.get(JSON.stringify(path))?.children.push(group);
-  }
-  // Include declared signals that were optimized away and have no diagram net.
-  for (const signal of next.signals) {
-    const path: string[] = JSON.parse(signal.id);
-    path.pop();
-    groups.get(JSON.stringify(path))!.signals.push(signal);
   }
   signalRoot = groups.get(next.root);
   searchRoot = undefined;
@@ -831,8 +830,7 @@ function showScope() {
   path.scrollLeft = path.scrollWidth;
   const scope = design.scopes.find(item => item.id === scopes.at(-1))!;
   el('scope-name').textContent = el('scope-name').title = scope.label;
-  const ids = new Set(scope.signalIds);
-  void schematic.show(scope, design.signals.filter(signal => ids.has(signal.id)), design.scopes);
+  schematic.show(scope, scope.signalIds.map(id => signalsById.get(id)!), design.scopes);
   refreshCriticalPath();
 }
 
@@ -841,16 +839,22 @@ function formatDelay(ticks: number) {
   return ps >= 1000 ? ps / 1000 + ' ns' : ps + ' ps';
 }
 
+// Only scope, netlist and cell delay changes require a new timing graph.
+let analysis: ReturnType<typeof criticalPath> | undefined;
 function refreshCriticalPath() {
+  const scope = design?.scopes.find(item => item.id === scopes.at(-1));
+  analysis = design && scope ? criticalPath(design, scope, cellDelays) : undefined;
+  if (analysis) schematic.setArrivals(analysis.arrivals, formatDelay);
+  renderCriticalPath();
+}
+
+function renderCriticalPath() {
   const toggle = button('critical-path');
   const label = el('critical-delay');
   toggle.disabled = !design;
   label.hidden = !design || toggle.getAttribute('aria-pressed') !== 'true';
-  const scope = design?.scopes.find(item => item.id === scopes.at(-1));
-  if (!design || !scope) { schematic.setCriticalPath(); return; }
-  const result = criticalPath(design, scope, cellDelays);
-  schematic.setArrivals(result.arrivals, formatDelay);
-  if (label.hidden) { schematic.setCriticalPath(); return; }
+  const result = analysis;
+  if (!result || label.hidden) { schematic.setCriticalPath(); return; }
   if ('path' in result) {
     const { ticks, steps } = result.path;
     label.textContent = t('criticalPath') + ' · ' + formatDelay(ticks);
@@ -1039,7 +1043,7 @@ function handlePart(part: Part, alternate: boolean) {
     return;
   }
   if (part.child) { scopes.push(part.child); showScope(); return; }
-  const signal = design?.signals.find(item => item.id === part.signal);
+  const signal = part.signal ? signalsById.get(part.signal) : undefined;
   if (!signal?.editable || simulationError) return;
   if (signal.clock) { showClock(signal); return; }
   const time = cursor;
@@ -1240,7 +1244,7 @@ function bindToggle(id: string, changed: () => void) {
     changed();
   };
 }
-bindToggle('critical-path', refreshCriticalPath);
+bindToggle('critical-path', renderCriticalPath);
 on('wave-in', 'click', () => zoomWave(.5));
 on('wave-out', 'click', () => zoomWave(2));
 on('wave-fit', 'click', () => setView(0, end));
@@ -1289,7 +1293,8 @@ function applyTiming() {
   stop();
   const resetInputs = stepPs !== step;
   stepPs = step; period = nextPeriod; end = nextEnd;
-  refreshCriticalPath();
+  if (resetInputs && analysis) schematic.setArrivals(analysis.arrivals, formatDelay);
+  renderCriticalPath();
   if (resetInputs) { memory.resetEvents(); cursor = 0; clockOverrides.clear(); }
   cursor = Math.min(cursor, end);
   viewStart = 0; viewSpan = end;
@@ -1335,7 +1340,7 @@ function renderLanguage() {
   el('signal-menu').hidden = true;
   renderTabs();
   renderInspector();
-  refreshCriticalPath();
+  renderCriticalPath();
   schematic.refreshLanguage();
   waveform.refreshLanguage();
   draw();
