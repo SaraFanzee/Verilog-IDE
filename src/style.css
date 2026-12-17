@@ -468,7 +468,7 @@ main { display: flex; flex: 1; min-height: 0; border-top: 1px solid var(--line);
 .overview :is(.schematic-wire, .symbol-pin):not(.bus-wire) { opacity: .62; }
 .overview :is(.schematic-node, .gate-detail) { vector-effect: non-scaling-stroke; stroke-width: .6px; }
 .overview .wire-label { visibility: hidden; }
-.net-route:hover .schematic-wire { filter: brightness(1.65); }
+.net-route:is(:hover, .pinned) .schematic-wire { filter: brightness(1.65); }
 .wire-label { fill: #e5edf9; stroke: #121820; stroke-width: 3px; paint-order: stroke; stroke-linejoin: round; font: 11px var(--mono); pointer-events: none; }
 :is(.schematic-node, .gate-detail) { stroke-width: 1.3; stroke: var(--other-stroke); }
 .schematic-node { fill: var(--other-fill); }

@@ -170,6 +170,7 @@ export class Schematic {
   private palette = defaultPalette;
   private radixFor: (signal: Signal) => Radix = signal => signal.width === 1 ? 'bin' : 'hex';
   private highlights = '';
+  private pinnedNet?: string;
   private wireDelay: (bits: Bit[]) => string = () => '—';
   private critical?: CriticalPath;
   private traces = new Map<number, Trace[]>();
@@ -233,7 +234,13 @@ export class Schematic {
     host.addEventListener('pointercancel', stopDrag);
     host.addEventListener('lostpointercapture', stopDrag);
     host.addEventListener('click', event => {
-      if (suppressClick) { suppressClick = false; event.stopPropagation(); }
+      if (suppressClick) { suppressClick = false; event.stopPropagation(); return; }
+      if (event.button !== 0 || !this.drawing) return;
+      const route = event.target instanceof Element ? event.target.closest<SVGGElement>('.net-route') : null;
+      if (route?.dataset.net === this.pinnedNet) return;
+      this.drawing.querySelector('.net-route.pinned')?.classList.remove('pinned');
+      this.pinnedNet = route?.dataset.net;
+      route?.classList.add('pinned');
     }, true);
   }
 
@@ -264,6 +271,7 @@ export class Schematic {
     this.layoutError = undefined;
     placeholder.textContent = t('layoutRunning');
     if (!keepDrawing) {
+      this.pinnedNet = undefined;
       this.layer.replaceChildren();
       this.host.replaceChildren(placeholder);
       this.drawing = undefined;
@@ -358,6 +366,7 @@ export class Schematic {
     const paths = routePaths(route);
     const data = paths.map(path => path.map((p, i) => `${i ? 'L' : 'M'} ${px(p.x)} ${px(p.y)}`).join(' ')).join(' ');
     const group = svg('g', { class: 'net-route', 'data-net': net.signal.id });
+    if (net.signal.id === this.pinnedNet) group.classList.add('pinned');
     const wire = svg('path', { class: bits.length > 1 ? 'schematic-wire bus-wire' : 'schematic-wire', d: data });
     const hit = svg('path', { class: 'wire-hit', d: data });
     const title = svg('title');

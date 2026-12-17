@@ -1158,6 +1158,26 @@ app.whenReady().then(async () => {
   assert.match(await listedValue('data_in'), /^[01]{4}$/);
   assert(await evaluate("getComputedStyle(document.querySelector('.watch-name')).cursor === 'default' && getComputedStyle(document.querySelector('#wave')).cursor === 'crosshair'"));
   assert(await evaluate("[...document.querySelectorAll('circle.inversion')].every(c => getComputedStyle(c).fill === 'none')"));
+  // Click a real segment. The center of a branched path's bounding box may be empty.
+  const wirePoint = await evaluate(`(() => {
+    for (const path of document.querySelectorAll('#schematic .wire-hit')) {
+      const length = path.getTotalLength();
+      for (let d = 5; d < length; d += 10) {
+        const p = path.getPointAtLength(d).matrixTransform(path.getScreenCTM());
+        const x = Math.round(p.x), y = Math.round(p.y);
+        if (document.elementFromPoint(x, y) === path) return { x, y };
+      }
+    }
+  })()`);
+  assert(wirePoint);
+  webContents.sendInputEvent({ type: 'mouseMove', ...wirePoint });
+  const wireLit = selector => `[...document.querySelectorAll('${selector} .schematic-wire')].some(w => getComputedStyle(w).filter !== 'none')`;
+  await wait(wireLit('.net-route:hover'), 'wire brightens on hover');
+  for (const type of ['mouseDown', 'mouseUp']) webContents.sendInputEvent({ type, ...wirePoint, button: 'left', clickCount: 1 });
+  webContents.sendInputEvent({ type: 'mouseMove', x: 15, y: 120 });
+  await wait(wireLit('.net-route.pinned:not(:hover)'), 'wire stays bright after leaving it');
+  const pinned = "document.querySelector('.net-route.pinned')?.dataset.net";
+  const pinnedId = await evaluate(pinned);
   const viewport = "document.querySelector('#schematic svg').getAttribute('viewBox')";
   const position = "document.querySelector('#schematic svg').getScreenCTM()";
   const fitted = await evaluate(`[${position}.e, ${position}.f]`);
@@ -1170,6 +1190,7 @@ app.whenReady().then(async () => {
   const atPosition = (x, y) => `Math.abs(${position}.e - ${x}) < .01 && Math.abs(${position}.f - ${y}) < .01`;
   await dragHandle('schematic', 40, 30, async () => {
     await wait(atPosition(x + 40, y + 30), 'pan moves the visible diagram before button release');
+    assert(await evaluate(wireLit('.net-route.pinned')), 'wire stays bright while panning');
     assert.equal(await evaluate(viewport), pan, 'dragging avoids changing the SVG viewport');
   });
   await wait("!document.getElementById('schematic').classList.contains('panning')", 'finish panning');
@@ -1182,6 +1203,18 @@ app.whenReady().then(async () => {
     'zoom after panning stays anchored under the cursor');
   await click('diagram-fit');
   assert(await evaluate(atPosition(...fitted)), 'fit clears the pan offset');
+  assert.equal(await evaluate(pinned), pinnedId, 'pan, zoom and fit preserve the pinned net');
+  const clickShape = selector => evaluate(`document.querySelector('${selector}').dispatchEvent(new MouseEvent('click', { bubbles: true }))`);
+  await clickShape('.net-route:not(.pinned) .wire-hit');
+  assert.notEqual(await evaluate(pinned), pinnedId);
+  assert.equal(await evaluate("document.querySelectorAll('.net-route.pinned').length"), 1);
+  await clickShape('.part:not(.action) .schematic-node');
+  assert.equal(await evaluate(pinned), undefined);
+  await clickShape('.net-route .wire-hit');
+  assert(await evaluate(pinned));
+  await clickShape('#schematic svg');
+  assert.equal(await evaluate(pinned), undefined);
+  console.log('OK wire hover, pin, pan, switch and click-away');
   console.log('OK schematic header and footer, relative zoom, mouse wheel, panning, fit and palette');
   await mkdir('.test-output', { recursive: true });
   await writeFile('.test-output/workbench.png', (await webContents.capturePage()).toPNG());
