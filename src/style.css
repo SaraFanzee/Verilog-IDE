@@ -444,10 +444,14 @@ main { display: flex; flex: 1; min-height: 0; border-top: 1px solid var(--line);
   .diagnostic-bar button { padding-inline: 2px; font-size: 11px; }
   #diagnostics button { gap: 5px; padding: 6px; }
 }
-#schematic { flex: 1; min-height: 0; position: relative; overflow: hidden; touch-action: none; cursor: grab; background-color: var(--diagram-background); background-image: radial-gradient(color-mix(in srgb, var(--diagram-background) 75%, #8a9ebf) 1px, transparent 1px); background-size: 16px 16px; }
-#schematic.panning, #schematic.panning * { cursor: grabbing; }
+#schematic { flex: 1; min-height: 0; position: relative; overflow: hidden; cursor: grab; background-color: var(--diagram-background); background-image: radial-gradient(color-mix(in srgb, var(--diagram-background) 75%, #8a9ebf) 1px, transparent 1px); background-size: 16px 16px; }
+/* Restrict touch hit regions to devices with a touch pointer. */
+@media (any-pointer: coarse) { #schematic { touch-action: none; } }
+#schematic.panning::before { content: ""; position: absolute; inset: 0; z-index: 1; cursor: grabbing; }
 #schematic[aria-busy="true"] > * { visibility: hidden; }
 #schematic[aria-busy="true"]::after { content: "正在综合…"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); cursor: progress; }
+/* Keep the moving layer composited. Clip only at the host so panning reveals offscreen wires. */
+.diagram-layer { position: absolute; width: 100%; height: 100%; contain: layout; will-change: transform; }
 #schematic svg { position: absolute; inset: 0 auto auto 0; display: block; overflow: visible; user-select: none; }
 .empty { min-height: 100%; display: grid; place-items: center; color: var(--muted); text-align: center; padding: 18px; }
 .schematic-wire, .symbol-pin { fill: none; vector-effect: non-scaling-stroke; stroke-width: var(--wire-width, 1.4px); }

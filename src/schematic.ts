@@ -55,7 +55,17 @@ function pinCaption({ pin, net }: Pick<Slot, 'pin' | 'net'>) {
   return pin.name + constant;
 }
 interface LayoutNode { box: Box; ports: Slot[]; kind: string; part: Part; barX?: number }
-interface WireShape { delay: string; shapes: SVGElement[]; bits: Bit[]; title: SVGTitleElement; signal?: Signal; aliases?: Signal[] }
+interface WireShape {
+  bits: Bit[];
+  signal?: Signal;
+  delay: string;
+  strokes: SVGElement[];
+  dots: SVGCircleElement[];
+  titles: SVGTitleElement[];
+  aliases?: { signals: Signal[]; title: SVGTitleElement };
+  color?: string;
+  tooltip?: string;
+}
 type WireMenu = (signal: Signal, x: number, y: number, aliases?: Signal[]) => void;
 function exactAliases(net: WireNet) {
   return net.aliases.map(a => a.signal).filter(signal => {
@@ -148,12 +158,14 @@ function layoutNodes(parts: Part[], nets: WireNet[], portWidths: Map<string, num
 export class Schematic {
   private layoutError?: Message | string;
   private drawing?: SVGSVGElement;
+  private readonly layer = document.createElement('div');
   private view = { width: 1, height: 1 };
   private layout?: Worker;
   private zoom = 1;
   private fittedZoom = 1;
   private manualView = false;
   private shift = { x: 0, y: 0 };
+  private viewBoxShift = { x: 0, y: 0 };
   private lastValues: Logic[] = [];
   private palette = defaultPalette;
   private radixFor: (signal: Signal) => Radix = signal => signal.width === 1 ? 'bin' : 'hex';
@@ -164,7 +176,7 @@ export class Schematic {
   private feedthroughs: ReturnType<typeof diagramFeedthroughs> = new Map();
   private overlay?: SVGGElement;
   private wires: WireShape[] = [];
-  private labels: { shape: SVGTextElement; signal: Signal; title: SVGTitleElement }[] = [];
+  private labels: { shape: SVGTextElement; signal: Signal; title: SVGTitleElement; color?: string }[] = [];
   private current?: { scope: Scope; signals: Signal[]; scopes: Scope[] };
   private portWidths = new Map<string, number>();
   private portRadices = new Map<string, Radix>();
@@ -176,34 +188,47 @@ export class Schematic {
     private onWire: WireMenu,
     private onZoom: (ratio?: number) => void,
   ) {
+    this.layer.className = 'diagram-layer';
     new ResizeObserver(() => this.resize()).observe(host);
+    // The workbench has no scrolling ancestor. A blocking listener makes
+    // Chromium rebuild wheel hit regions for the whole SVG on each pan.
     host.addEventListener('wheel', event => {
       if (!this.drawing || event.deltaY === 0) return;
-      event.preventDefault();
       const { left, top } = host.getBoundingClientRect();
       this.scale(event.deltaY < 0 ? 1.15 : 1 / 1.15, { x: event.clientX - left, y: event.clientY - top });
-    }, { passive: false });
-    let drag: { first: Point; shift: Point; id: number; active: boolean } | undefined;
+    }, { passive: true });
+    let drag: { last: Point; id: number; active: boolean } | undefined;
     let suppressClick = false;
     host.addEventListener('pointerdown', event => {
       if (event.button !== 0 || !this.drawing) return;
       suppressClick = false;
-      drag = { first: { x: event.clientX, y: event.clientY }, shift: { ...this.shift }, id: event.pointerId, active: false };
+      drag = { last: { x: event.clientX, y: event.clientY }, id: event.pointerId, active: false };
     });
     host.addEventListener('pointermove', event => {
-      if (!drag || event.pointerId !== drag.id || !(event.buttons & 1)) return;
-      const dx = event.clientX - drag.first.x;
-      const dy = event.clientY - drag.first.y;
-      if (!drag.active && Math.hypot(dx, dy) < 4) return;
-      if (!drag.active) host.setPointerCapture(event.pointerId);
-      drag.active = true;
-      this.manualView = true;
-      suppressClick = true;
-      host.classList.add('panning');
-      this.shift = { x: drag.shift.x + dx, y: drag.shift.y + dy };
-      this.resize();
+      if (!drag || event.pointerId !== drag.id || !(event.buttons & 1) || !this.drawing) return;
+      const dx = event.clientX - drag.last.x;
+      const dy = event.clientY - drag.last.y;
+      if (!drag.active) {
+        if (Math.hypot(dx, dy) < 4) return;
+        host.setPointerCapture(event.pointerId);
+        drag.active = true;
+        this.manualView = true;
+        suppressClick = true;
+        host.classList.add('panning');
+      }
+      drag.last = { x: event.clientX, y: event.clientY };
+      this.shift.x += dx;
+      this.shift.y += dy;
+      // Move only the fixed-size layer. Changing the SVG viewport or its
+      // transform makes Chromium recompute stroke and text layout on hit tests.
+      this.layer.style.left = this.shift.x - this.viewBoxShift.x + 'px';
+      this.layer.style.top = this.shift.y - this.viewBoxShift.y + 'px';
     });
-    const stopDrag = () => { drag = undefined; host.classList.remove('panning'); };
+    const stopDrag = (event: PointerEvent) => {
+      if (!drag || drag.id !== event.pointerId) return;
+      if (drag.active) host.classList.remove('panning');
+      drag = undefined;
+    };
     host.addEventListener('pointerup', stopDrag);
     host.addEventListener('pointercancel', stopDrag);
     host.addEventListener('lostpointercapture', stopDrag);
@@ -239,6 +264,7 @@ export class Schematic {
     this.layoutError = undefined;
     placeholder.textContent = t('layoutRunning');
     if (!keepDrawing) {
+      this.layer.replaceChildren();
       this.host.replaceChildren(placeholder);
       this.drawing = undefined;
       this.onZoom();
@@ -255,6 +281,7 @@ export class Schematic {
       done();
       this.layoutError = error;
       this.drawing = undefined;
+      this.layer.replaceChildren();
       this.onZoom();
       this.host.replaceChildren(placeholder);
       this.refreshLanguage();
@@ -272,8 +299,7 @@ export class Schematic {
       this.view = { width: px(data.width), height: px(data.height) };
       const drawing = svg('svg', { 'aria-label': scope.label });
       const labels = svg('g', { class: 'net-labels' });
-      data.routes.forEach((route, index) => {
-        this.drawWire(drawing, labels, route, nets[index]);
+      const routed = data.routes.map((route, index) => {
         const contacts = ends[index].map(({ part, port, at }) => ({
           part: nodes[part].part, slot: nodes[part].ports[port],
           point: { x: data.boxes[part].x + at.point.x, y: data.boxes[part].y + at.point.y },
@@ -283,13 +309,13 @@ export class Schematic {
           const list = this.traces.get(bit) ?? [];
           list.push(trace); this.traces.set(bit, list);
         }
+        return this.drawWire(drawing, labels, route, nets[index]);
       });
       this.overlay = svg('g', { class: 'critical-wires', 'aria-hidden': 'true' });
       const pinLabels = svg('g', { class: 'pin-labels' });
-      nodes.forEach((node, index) => this.drawPart(drawing, pinLabels, { ...node, box: data.boxes[index] }, signalById, nets));
+      nodes.forEach((node, index) => this.drawPart(drawing, pinLabels, { ...node, box: data.boxes[index] }, signalById, nets, routed));
       drawing.append(this.overlay, pinLabels, labels);
       this.drawing = drawing;
-      this.host.replaceChildren(drawing);
       const newPort = oldPosition ? nodes.findIndex(n => n.part.id === resizedPort) : -1;
       if (oldPosition && newPort >= 0) {
         this.shift.x += (oldPosition.e - px(data.boxes[newPort].x)) * this.zoom;
@@ -297,7 +323,9 @@ export class Schematic {
         this.resize();
       } else this.fit();
       this.update(this.lastValues, this.palette, this.radixFor, this.highlights);
-      this.setCriticalPath(this.critical);
+      if (this.critical) this.setCriticalPath(this.critical);
+      this.layer.replaceChildren(drawing);
+      this.host.replaceChildren(this.layer);
     };
     layout.postMessage({ boxes: nodes.map(node => node.box), kinds: nodes.map(node => node.kind), nodes: elkNodes, edges, groups: ends, labelLengths } satisfies LayoutRequest);
   }
@@ -317,6 +345,12 @@ export class Schematic {
     }
   }
 
+  private trackWire(bits: Bit[], signal?: Signal): WireShape {
+    const wire: WireShape = { bits, signal, delay: this.wireDelay(bits), strokes: [], dots: [], titles: [] };
+    this.wires.push(wire);
+    return wire;
+  }
+
   private drawWire(drawing: SVGSVGElement, labels: SVGGElement, route: Route, net: WireNet) {
     if (!route.segments.length || !net.signal.bits) return;
     const bits = net.signal.bits;
@@ -328,12 +362,15 @@ export class Schematic {
     const hit = svg('path', { class: 'wire-hit', d: data });
     const title = svg('title');
     hit.append(title);
-    const shapes: SVGElement[] = [wire];
+    const paint = this.trackWire(bits, net.signal);
+    paint.strokes.push(wire);
+    if (aliases.length > 1) paint.aliases = { signals: aliases, title };
+    else paint.titles.push(title);
     if (bits.length > 1) group.append(svg('path', { class: 'bus-outline', d: data }));
     group.append(wire, hit);
     for (const joint of route.joints) {
       const dot = svg('circle', { class: bits.length > 1 ? 'junction bus-junction' : 'junction', cx: px(joint.x), cy: px(joint.y), r: bits.length > 1 ? 3.7 : 2.9 });
-      shapes.push(dot);
+      paint.dots.push(dot);
       group.append(dot);
     }
     const context = (event: MouseEvent) => {
@@ -347,15 +384,16 @@ export class Schematic {
       const [a, b] = segments.reduce((best, next) => length(next) > length(best) ? next : best);
       labels.append(wireLabel(net, { x: px(a.x), y: px(a.y) }, { x: px(b.x), y: px(b.y) }));
     }
-    this.wires.push({ shapes, bits, delay: this.wireDelay(bits), title, signal: net.signal, aliases });
     drawing.append(group);
+    return paint;
   }
 
-  private drawPart(drawing: SVGSVGElement, pinLabels: SVGGElement, node: LayoutNode, signals: Map<string, Signal>, nets: WireNet[]) {
+  private drawPart(drawing: SVGSVGElement, pinLabels: SVGGElement, node: LayoutNode, signals: Map<string, Signal>, nets: WireNet[], routed: (WireShape | undefined)[]) {
     const { box, kind, part, ports } = node;
     const width = px(box.width);
     const height = px(box.height);
     const group = svg('g', { class: 'part', 'data-name': part.name, transform: `translate(${px(box.x)},${px(box.y)})` });
+    if (part.type === this.highlights) group.classList.add('highlight');
     if (isAdapter(part)) group.classList.add('bus-adapter');
     const signal = part.signal ? signals.get(part.signal) : undefined;
     const active = part.child || signal?.editable;
@@ -437,7 +475,10 @@ export class Schematic {
       if (clock) group.append(svg('path', { d: `M 8 ${y - 5} L 16 ${y} L 8 ${y + 5}`, class: 'symbol-detail' }));
       const pinTitle = svg('title');
       stub.append(pinTitle);
-      this.wires.push({ shapes: [stub], bits, delay: this.wireDelay(bits), title: pinTitle, signal: available?.signal });
+      // A routed net and its pin stubs share the value, color and arrival time.
+      const paint = (net === undefined ? undefined : routed[net]) ?? this.trackWire(bits, available?.signal);
+      paint.strokes.push(stub);
+      paint.titles.push(pinTitle);
       if (available && (edge !== x || edgeY !== y)) {
         stub.addEventListener('contextmenu', event => { event.preventDefault(); event.stopPropagation(); this.onWire(available.signal, event.clientX, event.clientY); });
       }
@@ -502,6 +543,9 @@ export class Schematic {
   }
 
   update(values: Logic[], palette: Palette, radixFor: (signal: Signal) => Radix, highlight: string) {
+    if (highlight !== this.highlights) {
+      for (const { shape, part } of this.groups) shape.classList.toggle('highlight', part.type === highlight);
+    }
     this.lastValues = values; this.palette = palette; this.radixFor = radixFor; this.highlights = highlight;
     const resized = this.current?.signals.find(s => {
       if (!s.direction) return false;
@@ -516,27 +560,41 @@ export class Schematic {
       this.show(this.current.scope, this.current.signals, this.current.scopes, resized.id);
     }
     const read = (bits: Bit[]) => bits.map(bit => typeof bit === 'number' ? values[bit] ?? 'x' : bit);
-    for (const { shapes, bits, title, signal, aliases, delay } of this.wires) {
+    const arrival = '\n' + t('arrivalDelay') + ' · ';
+    for (const wire of this.wires) {
+      const { bits, signal, aliases, delay } = wire;
       const value = read(bits);
       const color = palette[logicState(value)];
-      for (const shape of shapes) {
-        if (shape.classList.contains('junction')) shape.setAttribute('fill', color);
-        else shape.setAttribute('stroke', color);
+      if (wire.color !== color) {
+        for (const shape of wire.strokes) shape.setAttribute('stroke', color);
+        for (const dot of wire.dots) dot.setAttribute('fill', color);
+        wire.color = color;
       }
       const radix = signal ? radixFor(signal) : bits.length > 1 ? 'hex' : 'bin';
-      let info = (signal ? signal.name + ' · ' : '') + bits.length + ' bit · ' + valueTitle(value, radix);
-      if (aliases && aliases.length > 1) {
-        info = aliases.map(s => s.name + ' · ' + bits.length + ' bit · ' + valueTitle(value, radixFor(s))).join('\n');
+      const info = (signal ? signal.name + ' · ' : '') + bits.length + ' bit · ' + valueTitle(value, radix) + arrival + delay;
+      if (wire.tooltip !== info) {
+        for (const title of wire.titles) title.textContent = info;
+        wire.tooltip = info;
       }
-      title.textContent = info + '\n' + t('arrivalDelay') + ' · ' + delay;
+      if (aliases) {
+        const text = aliases.signals.map(s => s.name + ' · ' + bits.length + ' bit · ' + valueTitle(value, radixFor(s))).join('\n') + arrival + delay;
+        if (aliases.title.textContent !== text) aliases.title.textContent = text;
+      }
     }
-    for (const { shape, signal, title } of this.labels) {
+    for (const label of this.labels) {
+      const { shape, signal, title } = label;
       const value = read(signal.bits ?? []);
-      shape.style.fill = palette[logicState(value)];
-      shape.textContent = formatValue(value, radixFor(signal));
-      title.textContent = signal.name + ' · ' + signal.width + ' bit · ' + valueTitle(value, radixFor(signal));
+      const color = palette[logicState(value)];
+      if (label.color !== color) {
+        shape.style.fill = color;
+        label.color = color;
+      }
+      const radix = radixFor(signal);
+      const text = formatValue(value, radix);
+      if (shape.textContent !== text) shape.textContent = text;
+      const info = signal.name + ' · ' + signal.width + ' bit · ' + valueTitle(value, radix);
+      if (title.textContent !== info) title.textContent = info;
     }
-    for (const { shape, part } of this.groups) shape.classList.toggle('highlight', part.type === highlight);
   }
 
   setArrivals(arrivals: (number | undefined)[], format: (ticks: number) => string) {
@@ -641,6 +699,8 @@ export class Schematic {
     if (!this.drawing) return;
     const width = this.host.clientWidth;
     const height = this.host.clientHeight;
+    this.viewBoxShift = { ...this.shift };
+    this.layer.style.left = this.layer.style.top = '0px';
     this.drawing.setAttribute('width', String(width));
     this.drawing.setAttribute('height', String(height));
     this.drawing.setAttribute('viewBox', `${-this.shift.x / this.zoom} ${-this.shift.y / this.zoom} ${width / this.zoom} ${height / this.zoom}`);

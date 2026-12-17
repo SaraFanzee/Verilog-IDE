@@ -548,7 +548,7 @@ app.whenReady().then(async () => {
   assert.equal(await value('simulation-label'), '已暂停');
   assert.equal(await value('simulation-time'), await value('time-readout'));
   assert(await evaluate("!document.querySelector('#tabs [aria-selected=true]').hasAttribute('data-dirty')"));
-  const dragHandle = async (id, dx, dy = 0) => {
+  const dragHandle = async (id, dx, dy = 0, duringDrag) => {
     const point = await evaluate(`(() => {
       const rect = document.getElementById('${id}').getBoundingClientRect();
       const fraction = '${id}' === 'editor-split' ? 0.25 : 0.5;
@@ -557,6 +557,7 @@ app.whenReady().then(async () => {
     const target = { x: point.x + dx, y: point.y + dy };
     webContents.sendInputEvent({ type: 'mouseDown', ...point, button: 'left', clickCount: 1 });
     webContents.sendInputEvent({ type: 'mouseMove', ...target, modifiers: ['leftButtonDown'] });
+    if (duringDrag) await duringDrag();
     webContents.sendInputEvent({ type: 'mouseUp', ...target, button: 'left', clickCount: 1 });
   };
   const waveHeight = await evaluate("document.querySelector('.wave-panel').clientHeight");
@@ -889,6 +890,16 @@ app.whenReady().then(async () => {
       return matches(defaults) && matches(['#137ac9', '#29de64', '#ea7588', '#ccad95']);
     } finally { delete ctx.stroke; apply(defaults); }
   })()`), 'waveform strokes, current value, wires and legend follow the default and edited logic colors');
+  assert.equal(await evaluate(`(() => {
+    const observer = new MutationObserver(() => {});
+    observer.observe(document.querySelector('#schematic svg'), {
+      subtree: true, attributes: true, childList: true, characterData: true,
+    });
+    document.querySelector('#logic-colors input').dispatchEvent(new Event('input'));
+    const count = observer.takeRecords().length;
+    observer.disconnect();
+    return count;
+  })()`), 0, 'redrawing identical values and colors leaves the schematic untouched');
   console.log('OK synchronized waveform, current value, wire and legend colors');
   await evaluate("document.querySelector('[aria-controls=part-colors]').click()");
   assert(await evaluate(`(() => {
@@ -1148,14 +1159,29 @@ app.whenReady().then(async () => {
   assert(await evaluate("getComputedStyle(document.querySelector('.watch-name')).cursor === 'default' && getComputedStyle(document.querySelector('#wave')).cursor === 'crosshair'"));
   assert(await evaluate("[...document.querySelectorAll('circle.inversion')].every(c => getComputedStyle(c).fill === 'none')"));
   const viewport = "document.querySelector('#schematic svg').getAttribute('viewBox')";
+  const position = "document.querySelector('#schematic svg').getScreenCTM()";
+  const fitted = await evaluate(`[${position}.e, ${position}.f]`);
   const width = Number((await evaluate(viewport)).split(' ')[2]);
   await evaluate("document.getElementById('schematic').dispatchEvent(new WheelEvent('wheel',{deltaY:-100,clientX:500,clientY:400,cancelable:true}))");
   assert(Number((await evaluate(viewport)).split(' ')[2]) < width);
   assert.equal(await value('diagram-scale'), '115%');
   const pan = await evaluate(viewport);
-  await dragHandle('schematic', 40, 30);
-  await wait(`${viewport} !== ${JSON.stringify(pan)}`, 'left-button panning');
+  const [x, y] = await evaluate(`[${position}.e, ${position}.f]`);
+  const atPosition = (x, y) => `Math.abs(${position}.e - ${x}) < .01 && Math.abs(${position}.f - ${y}) < .01`;
+  await dragHandle('schematic', 40, 30, async () => {
+    await wait(atPosition(x + 40, y + 30), 'pan moves the visible diagram before button release');
+    assert.equal(await evaluate(viewport), pan, 'dragging avoids changing the SVG viewport');
+  });
+  await wait("!document.getElementById('schematic').classList.contains('panning')", 'finish panning');
+  assert(await evaluate(atPosition(x + 40, y + 30)), 'release preserves the translated position');
+  await dragHandle('schematic', -12, -8);
+  await wait(atPosition(x + 28, y + 22), 'successive pans accumulate');
   assert.equal(await value('diagram-scale'), '115%');
+  await evaluate("document.getElementById('schematic').dispatchEvent(new WheelEvent('wheel',{deltaY:100,clientX:500,clientY:400,cancelable:true}))");
+  assert(await evaluate(atPosition(500 + (x + 28 - 500) / 1.15, 400 + (y + 22 - 400) / 1.15)),
+    'zoom after panning stays anchored under the cursor');
+  await click('diagram-fit');
+  assert(await evaluate(atPosition(...fitted)), 'fit clears the pan offset');
   console.log('OK schematic header and footer, relative zoom, mouse wheel, panning, fit and palette');
   await mkdir('.test-output', { recursive: true });
   await writeFile('.test-output/workbench.png', (await webContents.capturePage()).toPNG());
