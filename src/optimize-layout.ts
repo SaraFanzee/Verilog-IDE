@@ -156,8 +156,13 @@ function moveJunction(joint: Point, branches: Branch[], obstacles: Obstacles): P
     const choices = spokes.map(({ path, cut }) => {
       const anchor = path[cut];
       if (same(next, anchor)) return [];
-      const prefixes = [[next, ...path.slice(1, cut + 1).filter(p => !same(p, next))],
-        ...shortcuts([next, ...path.slice(1, cut + 1)]) ];
+      const first = path[1];
+      const guide = [next, ...path.slice(1, cut + 1)];
+      const prefixes: Point[][] = [];
+      // Reuse the old track only if the moved junction still lines up with it.
+      if (same(next, first)) prefixes.push(guide.slice(1));
+      else if (next.x === first.x || next.y === first.y) prefixes.push(guide);
+      prefixes.push(...shortcuts(guide));
       const distinct = new Map<string, { points: Point[]; spans: Extent[]; length: number }>();
       for (const prefix of prefixes) {
         const points = mergeStraight([...prefix, ...path.slice(cut + 1)]);

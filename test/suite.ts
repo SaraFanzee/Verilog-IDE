@@ -474,6 +474,29 @@ await test('a junction slides along a trunk but stays clear of another net cross
   assert.equal(crossing.joints.length, 0);
 });
 
+await test('sliding a junction keeps the branch to the opposite elbow orthogonal', () => {
+  const joint = { x: 12, y: 12 };
+  const route: Route = { joints: [joint], segments: [
+    [{ x: 4, y: 4 }, { x: 12, y: 4 }], [{ x: 12, y: 4 }, joint],
+    [joint, { x: 20, y: 12 }],
+    [joint, { x: 12, y: 20 }], [{ x: 12, y: 20 }, { x: 14, y: 20 }], [{ x: 14, y: 20 }, { x: 14, y: 24 }],
+  ] };
+  const boxes = [
+    { x: 0, y: 1, width: 4, height: 6 }, { x: 20, y: 9, width: 4, height: 6 },
+    { x: 10, y: 24, width: 8, height: 6 },
+  ];
+  const result = optimizeLayout({ boxes, routes: [route], width: 32, height: 32 });
+  const [net] = result.routes;
+  const [left, right, bottom] = result.boxes;
+  assert.deepEqual(net.joints, [{ x: bottom.x + 4, y: right.y + 3 }]);
+  for (const [a, b] of net.segments) {
+    assert.notEqual(a.x === b.x, a.y === b.y, 'each branch segment must change exactly one coordinate');
+  }
+  assert.deepEqual(routeBranch(net, { x: left.x + 4, y: left.y + 3 }, net.joints[0]), [
+    { x: left.x + 4, y: left.y + 3 }, { x: bottom.x + 4, y: left.y + 3 }, net.joints[0],
+  ]);
+});
+
 await test('placing a junction on an existing elbow removes the separate bend', () => {
   const joint = { x: 12, y: 12 }, elbow = { x: 22, y: 12 };
   const route: Route = { joints: [joint], segments: [
