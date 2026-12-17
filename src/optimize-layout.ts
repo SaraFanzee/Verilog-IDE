@@ -165,9 +165,7 @@ function moveJunction(joint: Point, branches: Branch[], obstacles: Obstacles): P
       }
       return [...distinct.values()].filter(({ points, spans }) => {
         const end = points.at(-1)!;
-        // A moved junction may no longer line up with the original branch's first elbow.
         return spans.every((span, i) => !same(points[i], points[i + 1])
-          && (span.left === span.right || span.top === span.bottom)
           && obstacles.clear(points[i], points[i + 1], end, end)
           && spans.slice(0, i).every((previous, j) => onlyMeetsAt(span, previous, j === i - 1 ? points[i] : undefined)));
       }).sort((a, b) => a.points.length - b.points.length || a.length - b.length);
