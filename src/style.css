@@ -456,9 +456,6 @@ main { display: flex; flex: 1; min-height: 0; border-top: 1px solid var(--line);
 .empty { min-height: 100%; display: grid; place-items: center; color: var(--muted); text-align: center; padding: 18px; }
 .schematic-wire, .symbol-pin { fill: none; vector-effect: non-scaling-stroke; stroke-width: var(--wire-width, 1.4px); }
 .schematic-wire { pointer-events: none; stroke-linejoin: miter; }
-/* Overlap each join once. The pin outline is painted after the route, so its
-   core must reach back over the join while the outer border extends underneath. */
-.schematic-wire:not(.bus-wire), .net-route .bus-outline, .symbol-pin.bus-wire { stroke-linecap: square; }
 .junction { pointer-events: none; }
 .bus-wire { vector-effect: non-scaling-stroke; stroke-width: var(--bus-width, 3px); }
 .bus-outline { fill: none; stroke: var(--bus-outline); stroke-width: var(--bus-outer-width, 5.2px); vector-effect: non-scaling-stroke; stroke-linejoin: miter; pointer-events: none; }
@@ -806,9 +803,8 @@ dialog input[role="switch"]:checked::before { margin-left: auto; background: #11
 .synth-actions #settings { flex: 0 0 24px; width: 24px; border-radius: 0 5px 5px 0; border-left: 1px solid #40766d; padding-inline: 0; }
 .synth-actions #settings svg { width: 14px; height: 14px; }
 .feedback-detail { display: block; max-height: 5em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
-.critical-wires, .critical-pin { pointer-events: none; }
-.critical-wires path { fill: none; stroke-linecap: square; stroke-linejoin: round; }
-.critical-wires path, .part .critical-pin { stroke: var(--critical-color); stroke-width: 2.6px; vector-effect: non-scaling-stroke; }
+.critical-wires { pointer-events: none; }
+.critical-wires path { fill: none; stroke-linejoin: round; stroke: var(--critical-color); stroke-width: 2.6px; vector-effect: non-scaling-stroke; }
 .part.critical-part :is(.schematic-node, .gate-detail) { stroke: var(--critical-color); stroke-width: 2px; vector-effect: non-scaling-stroke; }
 .part .bus-bar, .part.critical-part .bus-bar { stroke-width: 5; vector-effect: none; }
 .overview .part .bus-bar { stroke-width: .9px; vector-effect: non-scaling-stroke; }

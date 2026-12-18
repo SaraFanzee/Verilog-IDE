@@ -44,8 +44,33 @@ app.whenReady().then(async () => {
     document.querySelector(${JSON.stringify(`#language-options:popover-open button[value="${locale}"]`)}).click();
   `);
   const value = id => evaluate(`document.getElementById(${JSON.stringify(id)}).textContent`);
+  // Collect both ends of each uninterrupted stroke, then work in symbol-local coordinates.
+  const symbolPins = `
+    const wireEnds = [];
+    for (const wire of document.querySelectorAll('#schematic .schematic-wire')) {
+      for (const path of wire.getAttribute('d').split('M ').slice(1)) {
+        const points = path.trim().split(' L ').map(pair => pair.split(' ').map(Number));
+        wireEnds.push([points[0], points[1], wire], [points.at(-1), points.at(-2), wire]);
+      }
+    }
+    function symbolPins(part) {
+      const { e, f } = part.transform.baseVal.getItem(0).matrix;
+      const box = part.getBBox();
+      const pins = [...part.querySelectorAll('.symbol-pin')].map(line => ({
+        x: line.x2.baseVal.value, y: line.y2.baseVal.value,
+        outerX: line.x1.baseVal.value, outerY: line.y1.baseVal.value, routed: false,
+      }));
+      for (const [[x, y], [outerX, outerY]] of wireEnds) {
+        if (x - e < box.x - .01 || x - e > box.x + box.width + .01 ||
+            y - f < box.y - .01 || y - f > box.y + box.height + .01) continue;
+        pins.push({ x: x - e, y: y - f, outerX: outerX - e, outerY: outerY - f, routed: true });
+      }
+      return pins;
+    }
+  `;
   const checkWires = async name => {
     const metrics = await evaluate(`(() => {
+      ${symbolPins}
       const svg = document.querySelector('#schematic svg');
       const tracks = new Map();
       const pins = new Set();
@@ -60,7 +85,17 @@ app.whenReady().then(async () => {
           dimensions.set(type, size);
         }
         const m = group.transform.baseVal.getItem(0).matrix;
-        for (const pin of group.querySelectorAll('.symbol-pin')) pins.add([m.e + pin.x1.baseVal.value, m.f + pin.y1.baseVal.value].join(','));
+        const outlines = [...group.querySelectorAll('.schematic-node, .gate-detail')];
+        const contacts = symbolPins(group);
+        for (const pin of contacts) {
+          if (!pin.routed) continue;
+          const point = new DOMPoint(pin.x, pin.y);
+          if (!outlines.some(shape => shape.isPointInStroke(point.matrixTransform(
+              shape.transform.baseVal.consolidate()?.matrix.inverse() ?? new DOMMatrix())))) continue;
+          if (contacts.some(other => !other.routed && Math.hypot(other.x - pin.x, other.y - pin.y) < .01 &&
+              Math.sign(other.outerX - pin.x) === Math.sign(pin.outerX - pin.x))) throw Error('pin painted twice');
+          pins.add([m.e + pin.x, m.f + pin.y].join(','));
+        }
       }
       let bends = 0, length = 0;
       for (const wire of svg.querySelectorAll('.schematic-wire')) {
@@ -68,7 +103,7 @@ app.whenReady().then(async () => {
         const ends = new Map();
         const connected = new Map();
         const strokes = new Set();
-        for (const [,command,x,y] of wire.getAttribute('d').matchAll(/([ML]) (\\d+) (\\d+)/g)) {
+        for (const [,command,x,y] of wire.getAttribute('d').matchAll(/([ML]) (-?[0-9.]+) (-?[0-9.]+)/g)) {
           const point = [+x, +y];
           if (command === 'M') {
             if (prior) strokes.add(prior.join(','));
@@ -1010,19 +1045,24 @@ app.whenReady().then(async () => {
   assert(await evaluate("[...document.querySelectorAll('.wire-label')].some(label => label.textContent.includes('next_count'))"));
   assert(await evaluate("document.querySelector('#schematic svg').lastElementChild.matches('.net-labels')"),
     'wire labels paint above components and pin stubs');
+  await checkWires('counter');
   const wireLabelKinds = await evaluate(`[...document.querySelectorAll('.net-labels .wire-label')].map(label => {
     const route = document.querySelector('.net-route[data-net="' + CSS.escape(label.dataset.net) + '"] .schematic-wire');
     const x = Number(label.getAttribute('x'));
     const y = Number(label.getAttribute('y'));
     const vertical = label.hasAttribute('transform');
     const commands = [...route.getAttribute('d').matchAll(/([ML]) (-?[0-9.]+) (-?[0-9.]+)/g)];
-    const centered = commands.some(([_, command, toX, toY], index) => {
+    const aligned = commands.some(([_, command, toX, toY], index) => {
       if (command !== 'L') return false;
       const [, , fromX, fromY] = commands[index - 1];
-      return x === (+fromX + +toX) / 2 && y === (+fromY + +toY) / 2
-        && (vertical ? fromX === toX : fromY === toY);
+      // Only terminal segments extend past the free span used for centering.
+      const terminal = commands[index - 1][1] === 'M' || commands[index + 1]?.[1] !== 'L';
+      const centered = (p, a, b) => p === (+a + +b) / 2 ||
+        (terminal && p % 4 === 0 && p > Math.min(a, b) && p < Math.max(a, b));
+      return vertical ? x === +fromX && x === +toX && centered(y, fromY, toY)
+                      : y === +fromY && y === +toY && centered(x, fromX, toX);
     });
-    if (!centered || label.getAttribute('text-anchor') !== 'middle' || label.getAttribute('dominant-baseline') !== 'central'
+    if (!aligned || label.getAttribute('text-anchor') !== 'middle' || label.getAttribute('dominant-baseline') !== 'central'
         || (vertical && label.getAttribute('transform') !== 'rotate(90 ' + x + ' ' + y + ')')) {
       return 'misaligned: ' + label.textContent;
     }
@@ -1055,7 +1095,7 @@ app.whenReady().then(async () => {
     const total = rows.reduce((sum, row) => sum + Number(row.querySelector('.part-quantity').textContent), 0);
     return total > 0 && Number(document.getElementById('inspector-count').textContent) === total;
   })()`), 'component count is the sum of instances');
-  const pinPaint = `[...document.querySelectorAll('#schematic .symbol-pin')].map(pin => {
+  const pinPaint = `[...document.querySelectorAll('#schematic .schematic-wire, #schematic .symbol-pin')].map(pin => {
     const { stroke, strokeWidth, opacity, vectorEffect } = getComputedStyle(pin);
     return [stroke, strokeWidth, opacity, vectorEffect];
   })`;
@@ -1073,10 +1113,18 @@ app.whenReady().then(async () => {
   assert(await evaluate("document.querySelectorAll('.critical-wires path').length >= 2 && document.querySelectorAll('.critical-part').length >= 2"));
   const criticalStrokes = `(() => {
     const diagram = document.querySelector('#schematic svg');
-    const highlights = [...diagram.querySelectorAll('.critical-wires path, .critical-pin')];
+    const highlights = [...diagram.querySelectorAll('.critical-wires path')];
+    ${symbolPins}
+    const ends = new Set(wireEnds.map(([p]) => p.join(' ')));
+    const busEnds = new Set(wireEnds.filter(([, , wire]) => wire.matches('.bus-wire')).map(([p]) => p.join(' ')));
+    const contacts = highlights.flatMap(path => {
+      const points = path.getAttribute('d').slice(2).split(' L ');
+      return [points[0], points.at(-1)];
+    });
+    if (!contacts.every(p => ends.has(p))) throw Error('highlight ends short of symbol');
     return {
       busWidth: parseFloat(getComputedStyle(diagram).getPropertyValue('--bus-width')),
-      busPins: diagram.querySelectorAll('.critical-pin.bus-wire').length,
+      busPins: contacts.filter(p => busEnds.has(p)).length,
       strokes: [...new Set(highlights.map(node => {
         const { strokeWidth, vectorEffect } = getComputedStyle(node);
         return strokeWidth + ' ' + vectorEffect;
@@ -1084,21 +1132,19 @@ app.whenReady().then(async () => {
     };
   })()`;
   assert.deepEqual(await evaluate(pinPaint), normalPins, 'highlight preserves signal paint on every pin');
-  assert(await evaluate(`[...document.querySelectorAll('.critical-pin')].every(line =>
-    line.previousElementSibling.matches('.symbol-pin') && getComputedStyle(line).pointerEvents === 'none')`),
-    'highlight leaves pin tooltips and context menus accessible');
-  const alignedPins = `['.bus-wire', ':not(.bus-wire)'].every(kind => {
-    const pin = getComputedStyle(document.querySelector('.symbol-pin' + kind));
-    const wire = getComputedStyle(document.querySelector('.schematic-wire' + kind));
-    return pin.strokeWidth === wire.strokeWidth && pin.vectorEffect === wire.vectorEffect
-      && pin.opacity === wire.opacity && [pin.strokeLinecap, wire.strokeLinecap].includes('square');
+  assert(await evaluate(`[...document.querySelectorAll('.critical-wires path')].every(path =>
+    getComputedStyle(path).pointerEvents === 'none')`), 'highlight leaves tooltips and context menus accessible');
+  const alignedPins = `[...document.querySelectorAll('.schematic-wire')].every(wire => {
+    const d = wire.getAttribute('d');
+    return getComputedStyle(wire).strokeLinecap === 'butt' && wire.nextElementSibling.getAttribute('d') === d
+      && (!wire.matches('.bus-wire') || wire.previousElementSibling.getAttribute('d') === d);
   })`;
-  assert(await evaluate(alignedPins), 'bus and single-wire contacts overlap with matching stroke widths');
+  assert(await evaluate(alignedPins), 'single wires and buses share their path with hit areas and outlines');
   const fittedStrokes = await evaluate(criticalStrokes);
   assert(fittedStrokes.busPins > 0, 'fixture includes critical bus pins');
   assert.deepEqual(fittedStrokes.strokes, ['2.6px non-scaling-stroke']);
   for (let step = 0; step < 10; step++) await click('diagram-out');
-  assert(await evaluate(alignedPins), 'pin widths still match in overview');
+  assert(await evaluate(alignedPins), 'contacts remain continuous in overview');
   const reducedStrokes = await evaluate(criticalStrokes);
   assert(reducedStrokes.busWidth < 1 && reducedStrokes.busWidth < fittedStrokes.busWidth);
   assert.equal(reducedStrokes.busPins, fittedStrokes.busPins);
@@ -1114,7 +1160,7 @@ app.whenReady().then(async () => {
     const oldPath = path.value, oldCanvas = canvas.value;
     try {
       set(path, '#28d7ad'); set(canvas, '#354456');
-      return ['.critical-wires path','.critical-part .schematic-node','.critical-pin'].every(selector =>
+      return ['.critical-wires path','.critical-part .schematic-node'].every(selector =>
         [...document.querySelectorAll(selector)].length && [...document.querySelectorAll(selector)].every(node => getComputedStyle(node).stroke === 'rgb(40, 215, 173)'))
         && getComputedStyle(document.querySelector('#critical-delay')).color === 'rgb(40, 215, 173)'
         && getComputedStyle(document.querySelector('#schematic')).backgroundColor === 'rgb(53, 68, 86)'
@@ -1277,21 +1323,28 @@ app.whenReady().then(async () => {
     await evaluate("document.getElementById('top').value='ALU'; document.getElementById('settings-save').click()");
     await buildMode('rtl');
     await wait("document.querySelector('#schematic svg[aria-label=ALU] .bus-adapter')", 'ALU adapters');
-    assert.equal(await evaluate("document.querySelectorAll('.part[data-name=src1] .symbol-pin').length"), 1);
-    assert.equal(await evaluate("document.querySelectorAll('.part[data-name=\"$8\"] .symbol-pin').length"), 3);
+    assert.deepEqual(await evaluate(`(() => {
+      ${symbolPins}
+      return ['src1', '$8'].map(name => symbolPins(document.querySelector('.part[data-name="' + name + '"]')).length);
+    })()`), [1, 3]);
     await checkWires('Lab6 ALU');
     const adapterGeometry = await evaluate(`(() => {
+      ${symbolPins}
       const labels = [];
       for (const group of document.querySelectorAll('.bus-adapter')) {
         const bar = group.querySelector('line.bus-bar');
         if (!bar || group.querySelector('rect, .schematic-text') || bar.x1.baseVal.value !== bar.x2.baseVal.value) return 'unexpected bar shape';
         const x = bar.x1.baseVal.value;
-        const pins = [...group.querySelectorAll('.symbol-pin')];
+        const pins = symbolPins(group);
         const texts = [...group.querySelectorAll('.schematic-label')];
-        if (pins.length !== texts.length || !pins.every(pin => pin.x2.baseVal.value === x)) return 'disconnected bar pin';
-        for (const [i, text] of texts.entries()) {
+        if (pins.length !== texts.length) return 'unexpected bar pin count';
+        for (const text of texts) {
           const bounds = text.getBBox();
-          const outer = pins[i].x1.baseVal.value;
+          const right = text.getAttribute('text-anchor') === 'start';
+          const pin = pins.find(p => p.x === x && p.y === Number(text.getAttribute('y')) + 3 &&
+            p.outerY === p.y && (p.outerX > x) === right);
+          if (!pin) return 'disconnected bar pin';
+          const outer = pin.outerX;
           if (bounds.x < Math.min(outer, x) || bounds.x + bounds.width > Math.max(outer, x)) return 'label outside pin: ' + JSON.stringify({label: text.firstChild.textContent, x, outer, bounds: [bounds.x, bounds.width], count: text.getNumberOfChars(), anchor:text.getAttribute('text-anchor'), font:getComputedStyle(text).font});
           labels.push(text.firstChild.textContent);
         }
@@ -1303,19 +1356,22 @@ app.whenReady().then(async () => {
     assert(adapterGeometry.includes('$8.B[31:0]'), 'qualified XNOR input: ' + adapterGeometry.join(', '));
     assert(adapterGeometry.includes("31'b0"), 'zero padding: ' + adapterGeometry.join(', '));
     const curves = await evaluate(`(() => {
+      ${symbolPins}
       const kinds = new Set();
       for (const body of document.querySelectorAll('.schematic-node.xor, .schematic-node.xnor')) {
         const group = body.parentNode;
         const arc = group.querySelector('path.symbol-detail');
         kinds.add(body.classList[1]);
-        for (const pin of group.querySelectorAll('line.symbol-pin[x1="0"]')) {
+        const inputs = symbolPins(group).filter(pin => pin.outerX < pin.x);
+        if (!inputs.length) return [];
+        for (const pin of inputs) {
           let low = 0, high = arc.getTotalLength();
           for (let i = 0; i < 24; i++) {
             const mid = (low + high) / 2;
-            if (arc.getPointAtLength(mid).y < pin.y2.baseVal.value) low = mid; else high = mid;
+            if (arc.getPointAtLength(mid).y < pin.y) low = mid; else high = mid;
           }
           const point = arc.getPointAtLength((low + high) / 2).matrixTransform(arc.transform.baseVal.consolidate().matrix);
-          if (Math.abs(point.x - pin.x2.baseVal.value) > 0.05) return [];
+          if (pin.outerY !== pin.y || Math.abs(point.x - pin.x) > 0.05) return [];
         }
       }
       return [...kinds].sort();
@@ -1469,18 +1525,27 @@ app.whenReady().then(async () => {
   console.log('OK component badge sums all instances, including three identical TBUFs');
   assert(await evaluate("[...document.querySelectorAll('.schematic-node.tribuf')].every(body => body.parentNode.querySelector('title').textContent.includes('$_TBUF_'))"));
   await checkSymbolBounds('tribuf');
-  const topControl = `[...document.querySelectorAll('#schematic .part')].filter(p => p.querySelector('.schematic-node.mux, .schematic-node.tribuf')).every(part => {
-    const controls = [...part.querySelectorAll('.control-caption')];
-    return controls.length && controls.every(control => [...part.querySelectorAll('.symbol-pin')].some(pin =>
-      pin.y1.baseVal.value === 0 && pin.y2.baseVal.value > 0 && pin.x1.baseVal.value === pin.x2.baseVal.value
-      && pin.x1.baseVal.value + 4 === Number(control.getAttribute('x'))));
-  })`;
+  const topControl = `(() => {
+    ${symbolPins}
+    return [...document.querySelectorAll('.schematic-node.mux, .schematic-node.tribuf')].every(body => {
+      const controls = [...body.parentNode.querySelectorAll('.control-caption')];
+      const pins = symbolPins(body.parentNode);
+      const inverse = body.transform.baseVal.consolidate().matrix.inverse();
+      return controls.length && controls.every(control => pins.some(pin =>
+        pin.outerY <= 0 && pin.y > 0 && pin.outerX === pin.x && pin.x + 4 === Number(control.getAttribute('x'))
+        && body.isPointInStroke(new DOMPoint(pin.x, pin.y).matrixTransform(inverse))));
+    });
+  })()`;
   assert(await evaluate(topControl));
+  await checkWires('tri-state');
+  assert.equal(await evaluate("document.querySelectorAll('.part:has(.schematic-node.tribuf) .symbol-pin title').length"), 2,
+    'only the two constant inputs retain individual pin strokes and tooltips');
   console.log('OK tri-state symbols preserve their size and route their controls from above');
   await click('settings');
   await evaluate("document.getElementById('top').value='gate_outlines'; document.getElementById('optimize').checked=false; document.getElementById('settings-save').click()");
   await buildMode('rtl');
   await wait("document.querySelector('#schematic svg[aria-label=gate_outlines] .schematic-node.xnor')", 'NOT, XOR and XNOR in one path');
+  await checkWires('gate outlines');
   assert(await evaluate(`(() => {
     const [xor, xnor] = ['xor', 'xnor'].map(kind => document.querySelector('.schematic-node.' + kind));
     const bubble = xnor.parentNode.querySelector('circle.inversion');
@@ -1544,6 +1609,7 @@ app.whenReady().then(async () => {
   await evaluate("document.getElementById('top').value='bus_fanout'; document.getElementById('optimize').checked=true; document.getElementById('settings-save').click()");
   await buildMode('rtl');
   await wait("document.querySelector('#schematic svg[aria-label=bus_fanout] .bus-direction')", 'direction markers on bus adapters');
+  await checkWires('bus fanout');
   const busFanout = await evaluate(`(() => {
     const parts = [...document.querySelectorAll('#schematic .bus-adapter')];
     const marker = part => {
@@ -1649,11 +1715,9 @@ app.whenReady().then(async () => {
       const part = document.querySelector('.part[data-name="' + partName + '"]');
       const label = [...part.querySelectorAll('.schematic-label')].find(node => node.textContent === pinName);
       const right = label.getAttribute('text-anchor') === 'end';
-      const pin = [...part.querySelectorAll('.critical-pin')].find(pin =>
-        (pin.x1.baseVal.value > 0) === right && pin.y1.baseVal.value + 4 === Number(label.getAttribute('y')));
-      if (!pin) return;
+      const body = part.querySelector('.schematic-node').getBBox();
       const group = part.transform.baseVal.getItem(0).matrix;
-      return { x: group.e + pin.x1.baseVal.value, y: group.f + pin.y1.baseVal.value };
+      return { x: group.e + body.x + (right ? body.width : 0), y: group.f + Number(label.getAttribute('y')) - 4 };
     };
     const matches = (point, contact) => Math.abs(point.x - contact.x) < .01 && Math.abs(point.y - contact.y) < .01;
     const painted = (from, to) => !!from && !!to && [...document.querySelectorAll('#schematic .critical-wires path')].some(path => {

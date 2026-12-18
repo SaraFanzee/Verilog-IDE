@@ -191,6 +191,20 @@ await test('gate details keep the base gate geometry', () => {
   assert.equal(symbolShape('xor', 48, 48).extra, symbolShape('xnor', 48, 48).extra);
 });
 
+await test('pin positions follow curved gate inputs and sloping port edges', () => {
+  for (const kind of ['or', 'nor', 'ornot', 'xor', 'xnor']) {
+    const { inputAt } = symbolShape(kind, 48, 48);
+    const x = kind.startsWith('x') ? 5 : 10;
+    assert.equal(inputAt(24), x + 8.5);
+    assert.equal(inputAt(14), x + 6.375);
+    assert.equal(inputAt(34), inputAt(14));
+  }
+  const port = symbolShape('inout', 56, 48);
+  assert.equal(port.inputAt(24), 0);
+  assert.equal(port.inputAt(10), 8);
+  assert.equal(port.inputAt(38), 8);
+});
+
 await test('bus adapters retain pin order, fanout, repeated bits and literal lanes', () => {
   const scope: Scope = { id: '["top"]', label: 'top', signalIds: [], parts: [
     { id: 'src', name: 'src', signal: 'src', type: 'input', pins: [{ name: 'src', direction: 'output', bits: [0, 1, 2, 3] }] },
