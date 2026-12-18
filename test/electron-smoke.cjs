@@ -39,6 +39,7 @@ app.whenReady().then(async () => {
   await webContents.debugger.sendCommand('Log.enable');
   if (webContents.isLoading()) await new Promise(resolve => webContents.once('did-finish-load', resolve));
   const evaluate = expression => webContents.executeJavaScript(expression);
+  const nextFrame = () => evaluate('new Promise(requestAnimationFrame)');
   const language = locale => evaluate(`
     document.getElementById('interface-language').click();
     document.querySelector(${JSON.stringify(`#language-options:popover-open button[value="${locale}"]`)}).click();
@@ -1144,6 +1145,7 @@ app.whenReady().then(async () => {
   assert(fittedStrokes.busPins > 0, 'fixture includes critical bus pins');
   assert.deepEqual(fittedStrokes.strokes, ['2.6px non-scaling-stroke']);
   for (let step = 0; step < 10; step++) await click('diagram-out');
+  await nextFrame();
   assert(await evaluate(alignedPins), 'contacts remain continuous in overview');
   const reducedStrokes = await evaluate(criticalStrokes);
   assert(reducedStrokes.busWidth < 1 && reducedStrokes.busWidth < fittedStrokes.busWidth);
@@ -1226,7 +1228,12 @@ app.whenReady().then(async () => {
   })()`);
   assert(wirePoint);
   webContents.sendInputEvent({ type: 'mouseMove', ...wirePoint });
-  const wireLit = selector => `[...document.querySelectorAll('${selector} .schematic-wire')].some(w => getComputedStyle(w).filter !== 'none')`;
+  const wireLit = selector => `[...document.querySelectorAll('${selector} .schematic-wire')].some(w => {
+    const base = document.createElement('span');
+    base.style.color = w.getAttribute('stroke');
+    const { stroke, filter } = getComputedStyle(w);
+    return filter === 'none' && stroke !== 'none' && stroke !== base.style.color;
+  })`;
   await wait(wireLit('.net-route:hover'), 'wire brightens on hover');
   for (const type of ['mouseDown', 'mouseUp']) webContents.sendInputEvent({ type, ...wirePoint, button: 'left', clickCount: 1 });
   webContents.sendInputEvent({ type: 'mouseMove', x: 15, y: 120 });
@@ -1236,8 +1243,44 @@ app.whenReady().then(async () => {
   const viewport = "document.querySelector('#schematic svg').getAttribute('viewBox')";
   const position = "document.querySelector('#schematic svg').getScreenCTM()";
   const fitted = await evaluate(`[${position}.e, ${position}.f]`);
+  // Sixteen wheel ticks reach 936% on a large diagram. Small fixtures can hit
+  // the absolute zoom limit first. The layer must stay unscaled throughout.
+  await evaluate(`(async () => {
+    const host = document.getElementById('schematic');
+    const svg = host.querySelector('svg');
+    const layer = svg.parentElement;
+    const { left, top, width, height } = host.getBoundingClientRect();
+    let { a, e, f } = svg.getScreenCTM();
+    let writes = 0;
+    const observer = new MutationObserver(changes => writes += changes.length);
+    observer.observe(svg, { attributes: true, attributeFilter: ['viewBox'] });
+    for (let i = 0; i < 16; i++) {
+      const clientX = Math.round(left + width / 2) + i;
+      const clientY = Math.round(top + height / 2) - i;
+      const next = Math.min(6, a * 1.15);
+      e = clientX + (e - clientX) * next / a;
+      f = clientY + (f - clientY) * next / a;
+      a = next;
+      host.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, clientX, clientY }));
+      if (getComputedStyle(layer).transform !== 'none') throw Error('scaled the overflowing schematic layer');
+    }
+    await new Promise(requestAnimationFrame);
+    observer.disconnect();
+    const actual = svg.getScreenCTM();
+    if (writes !== 1) throw Error('expected one viewport update, got ' + writes);
+    if (Math.abs(actual.a - a) > .001 || Math.hypot(actual.e - e, actual.f - f) > .01)
+      throw Error('wheel burst lost a zoom step or anchor');
+    if (getComputedStyle(layer).transform !== 'none' || layer.getBoundingClientRect().width !== width)
+      throw Error('zoom left an oversized layer');
+    host.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, clientX: 500, clientY: 400 }));
+    document.getElementById('diagram-fit').click();
+  })()`);
+  await nextFrame();
+  assert.deepEqual(await evaluate(`[${position}.e, ${position}.f]`), fitted, 'fit overrides a queued zoom');
+  assert.equal(await value('diagram-scale'), '100%');
   const width = Number((await evaluate(viewport)).split(' ')[2]);
   await evaluate("document.getElementById('schematic').dispatchEvent(new WheelEvent('wheel',{deltaY:-100,clientX:500,clientY:400,cancelable:true}))");
+  await nextFrame();
   assert(Number((await evaluate(viewport)).split(' ')[2]) < width);
   assert.equal(await value('diagram-scale'), '115%');
   const pan = await evaluate(viewport);
@@ -1254,6 +1297,7 @@ app.whenReady().then(async () => {
   await wait(atPosition(x + 28, y + 22), 'successive pans accumulate');
   assert.equal(await value('diagram-scale'), '115%');
   await evaluate("document.getElementById('schematic').dispatchEvent(new WheelEvent('wheel',{deltaY:100,clientX:500,clientY:400,cancelable:true}))");
+  await nextFrame();
   assert(await evaluate(atPosition(500 + (x + 28 - 500) / 1.15, 400 + (y + 22 - 400) / 1.15)),
     'zoom after panning stays anchored under the cursor');
   await click('diagram-fit');

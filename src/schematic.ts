@@ -182,6 +182,7 @@ export class Schematic {
   private manualView = false;
   private shift = { x: 0, y: 0 };
   private viewBoxShift = { x: 0, y: 0 };
+  private zoomFrame?: number;
   private lastValues: Logic[] = [];
   private palette = { ...defaultPalette };
   private locale = getLocale();
@@ -237,6 +238,8 @@ export class Schematic {
       drag.last = { x: event.clientX, y: event.clientY };
       this.shift.x += dx;
       this.shift.y += dy;
+      // A queued viewport update will include this drag at the new scale.
+      if (this.zoomFrame !== undefined) return;
       // Move only the fixed-size layer. Changing the SVG viewport or its
       // transform makes Chromium recompute stroke and text layout on hit tests.
       this.layer.style.left = this.shift.x - this.viewBoxShift.x + 'px';
@@ -715,16 +718,23 @@ export class Schematic {
 
   scale(multiplier: number, anchor = { x: this.host.clientWidth / 2, y: this.host.clientHeight / 2 }) {
     if (!this.drawing) return;
-    this.manualView = true;
     const next = Math.min(6, Math.max(0.005, this.zoom * multiplier));
+    if (next === this.zoom) return;
+    this.manualView = true;
     const ratio = next / this.zoom;
     this.shift = { x: anchor.x - (anchor.x - this.shift.x) * ratio, y: anchor.y - (anchor.y - this.shift.y) * ratio };
     this.zoom = next;
     this.onZoom(next / this.fittedZoom);
-    this.resize();
+    // Apply every anchor in order but paint only the final SVG viewport for
+    // this frame. Scaling the overflowing layer can exhaust compositor tiles.
+    this.zoomFrame ??= requestAnimationFrame(() => this.resize());
   }
 
   private resize() {
+    if (this.zoomFrame !== undefined) {
+      cancelAnimationFrame(this.zoomFrame);
+      this.zoomFrame = undefined;
+    }
     if (!this.drawing) return;
     const width = this.host.clientWidth;
     const height = this.host.clientHeight;
