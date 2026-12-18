@@ -451,7 +451,7 @@ main { display: flex; flex: 1; min-height: 0; border-top: 1px solid var(--line);
 #schematic[aria-busy="true"] > * { visibility: hidden; }
 #schematic[aria-busy="true"]::after { content: "正在综合…"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); cursor: progress; }
 /* Keep the moving layer composited. Clip only at the host so panning reveals offscreen wires. */
-.diagram-layer { position: absolute; width: 100%; height: 100%; contain: layout; will-change: transform; }
+.diagram-layer { position: absolute; width: 100%; height: 100%; contain: layout; transform-origin: 0 0; will-change: transform; }
 #schematic svg { position: absolute; inset: 0 auto auto 0; display: block; overflow: visible; user-select: none; }
 .empty { min-height: 100%; display: grid; place-items: center; color: var(--muted); text-align: center; padding: 18px; }
 .schematic-wire, .symbol-pin { fill: none; vector-effect: non-scaling-stroke; stroke-width: var(--wire-width, 1.4px); }
@@ -460,8 +460,9 @@ main { display: flex; flex: 1; min-height: 0; border-top: 1px solid var(--line);
 .bus-wire { vector-effect: non-scaling-stroke; stroke-width: var(--bus-width, 3px); }
 .bus-outline { fill: none; stroke: var(--bus-outline); stroke-width: var(--bus-outer-width, 5.2px); vector-effect: non-scaling-stroke; stroke-linejoin: miter; pointer-events: none; }
 .bus-junction { stroke: var(--bus-outline); stroke-width: 1; }
-.bus-wire + .wire-hit { stroke-width: max(8px, var(--bus-outer-width)); }
+.scale-wires :is(.schematic-wire, .symbol-pin, .bus-outline) { vector-effect: none; }
 .wire-hit { fill: none; stroke: transparent; stroke-width: 8; vector-effect: non-scaling-stroke; pointer-events: stroke; cursor: context-menu; }
+.scale-bus-hit .bus-wire + .wire-hit { vector-effect: none; stroke-width: var(--bus-outer-width); }
 .overview :is(.schematic-wire, .symbol-pin):not(.bus-wire) { opacity: .62; }
 .overview :is(.schematic-node, .gate-detail) { vector-effect: non-scaling-stroke; stroke-width: .6px; }
 .overview .wire-label { visibility: hidden; }
