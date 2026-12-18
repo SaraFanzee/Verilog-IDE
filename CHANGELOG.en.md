@@ -2,6 +2,13 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## v1.2.4
+
+- Click a schematic wire to keep it highlighted as you pan, zoom or fit the diagram to the window. Click another wire to switch the highlight or click empty space to clear it.
+- Panning and rapid wheel zooming now redraw the schematic less often for smoother navigation. Layout, routing searches and simulation run more efficiently, and the display skips updates for unchanged signal values.
+- Wires now extend to symbol edges in a single stroke. When moving junctions, automatic layout uses horizontal and vertical branches to reduce diagonal segments.
+- Live lint diagnostics and editor markers remain visible alongside synthesis results. The **Synthesis and lint settings** dialog keeps the same size across tabs.
+
 ## v1.2.3
 
 - Live lint now defaults to full hierarchy elaboration and the Strict preset. It adds 56 checks to slang’s 113 defaults, covering widths, signedness, unsigned arithmetic shifts, implicit nets, port connections, undriven signals and inferred latches.
