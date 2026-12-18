@@ -96,6 +96,8 @@ npm run package -- --platform linux --toolchain-archive runtime/oss-cad-suite-li
 
 ## Automated releases
 
+When upgrading from hotfix `1.2.4a`, specify the next version explicitly, for example `npm version 1.2.5 --no-git-tag-version`. npm cannot increment the letter suffix automatically.
+
 1. Start from current `main`. Run `npm version patch --no-git-tag-version` (or use `minor` or `major`), update both changelogs, run `node scripts/publish.mjs --check`, `npm run typecheck` and `npm test`, then commit.
 2. Run these commands on the release commit. Pushing a stable version tag triggers public release. Branch pushes alone do not publish.
 

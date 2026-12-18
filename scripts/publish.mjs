@@ -8,8 +8,8 @@ import { pathToFileURL } from 'node:url';
 import { readReleaseNotes } from './release-notes.mjs';
 
 export function checkVersion(version, lock, tag) {
-  if (!/^\d+\.\d+\.\d+$/.test(version) || tag !== 'v' + version)
-    throw new Error(`Expected a stable vX.Y.Z tag matching package.json (${version}), got ${tag}.`);
+  if ((version !== '1.2.4a' && !/^\d+\.\d+\.\d+$/.test(version)) || tag !== 'v' + version)
+    throw new Error(`Expected a stable vX.Y.Z or v1.2.4a tag matching package.json (${version}), got ${tag}.`);
   if (lock.version !== version || lock.packages[''].version !== version)
     throw new Error('Synchronize package-lock.json with package.json before releasing.');
 }

@@ -2,6 +2,11 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## v1.2.4a
+
+- Fixed missing parts of large schematics and display glitches elsewhere in the workbench at high zoom levels. Painting stays within the schematic panel, and wheel events in the same frame share one viewport update.
+- Fixed flicker elsewhere in the diagram when moving the pointer over wires. Hovered and pinned wires now change color directly to reduce redraw work.
+
 ## v1.2.4
 
 - Click a schematic wire to keep it highlighted as you pan, zoom or fit the diagram to the window. Click another wire to switch the highlight or click empty space to clear it.

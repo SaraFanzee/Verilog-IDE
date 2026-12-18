@@ -111,6 +111,8 @@ npm run package -- --platform linux --toolchain-archive runtime/oss-cad-suite-li
 
 ## 自动发行
 
+从修复版 `1.2.4a` 升级时，npm 无法自动递增字母后缀。请显式指定下一个版本，例如 `npm version 1.2.5 --no-git-tag-version`。
+
 1. 在最新的 `main` 上用 `npm version patch --no-git-tag-version` 同步版本和锁文件。需要次版本或主版本时，将 `patch` 换成 `minor` 或 `major`。补齐两份更新日志，运行 `node scripts/publish.mjs --check`、`npm run typecheck` 和 `npm test` 后提交。
 2. 在要发行的提交上执行以下命令。推送正式标签会触发公开发行，普通分支推送不会。
 

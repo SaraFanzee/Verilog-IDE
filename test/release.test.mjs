@@ -36,6 +36,15 @@ function fixture() {
   return { client, uploads };
 }
 
+test('the v1.2.4a hotfix still requires a matching tag and lockfile', () => {
+  const version = '1.2.4a';
+  const lock = { version, packages: { '': { version } } };
+  checkVersion(version, lock, 'v1.2.4a');
+  assert.throws(() => checkVersion(version, lock, 'v1.2.4'), /tag/);
+  assert.throws(() => checkVersion(version, { ...lock, version: '1.2.4' }, 'v1.2.4a'), /lock/);
+  assert.throws(() => checkVersion('1.2.4b', lock, 'v1.2.4b'), /stable/);
+});
+
 test('the stable tag, lockfile and both changelogs must match the release', () => {
   const lock = { version: '2.0.0', packages: { '': { version: '2.0.0' } } };
   checkVersion('2.0.0', lock, tag);
