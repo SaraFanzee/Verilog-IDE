@@ -182,8 +182,6 @@ export class Schematic {
   private manualView = false;
   private shift = { x: 0, y: 0 };
   private viewBoxShift = { x: 0, y: 0 };
-  private viewBoxZoom = 1;
-  private zoomTimer?: ReturnType<typeof setTimeout>;
   private lastValues: Logic[] = [];
   private palette = { ...defaultPalette };
   private locale = getLocale();
@@ -239,7 +237,10 @@ export class Schematic {
       drag.last = { x: event.clientX, y: event.clientY };
       this.shift.x += dx;
       this.shift.y += dy;
-      this.moveLayer();
+      // Move only the fixed-size layer. Changing the SVG viewport or its
+      // transform makes Chromium recompute stroke and text layout on hit tests.
+      this.layer.style.left = this.shift.x - this.viewBoxShift.x + 'px';
+      this.layer.style.top = this.shift.y - this.viewBoxShift.y + 'px';
     });
     const stopDrag = (event: PointerEvent) => {
       if (!drag || drag.id !== event.pointerId) return;
@@ -287,7 +288,6 @@ export class Schematic {
     this.layoutError = undefined;
     placeholder.textContent = t('layoutRunning');
     if (!keepDrawing) {
-      clearTimeout(this.zoomTimer);
       this.pinnedNet = undefined;
       this.layer.replaceChildren();
       this.host.replaceChildren(placeholder);
@@ -304,7 +304,6 @@ export class Schematic {
     const done = () => { layout.terminate(); this.layout = undefined; };
     const fail = (error: Message | string) => {
       done();
-      clearTimeout(this.zoomTimer);
       this.layoutError = error;
       this.drawing = undefined;
       this.layer.replaceChildren();
@@ -716,51 +715,28 @@ export class Schematic {
 
   scale(multiplier: number, anchor = { x: this.host.clientWidth / 2, y: this.host.clientHeight / 2 }) {
     if (!this.drawing) return;
-    const next = Math.min(6, Math.max(0.005, this.zoom * multiplier));
-    if (next === this.zoom) return;
     this.manualView = true;
+    const next = Math.min(6, Math.max(0.005, this.zoom * multiplier));
     const ratio = next / this.zoom;
     this.shift = { x: anchor.x - (anchor.x - this.shift.x) * ratio, y: anchor.y - (anchor.y - this.shift.y) * ratio };
     this.zoom = next;
     this.onZoom(next / this.fittedZoom);
-    this.moveLayer();
-  }
-
-  private moveLayer() {
-    // The SVG already maps each point to viewBoxShift + point * viewBoxZoom.
-    // Compose the remaining pan and zoom on the HTML layer, even if the
-    // pointer moves between wheel events or a drag starts mid-zoom.
-    const ratio = this.zoom / this.viewBoxZoom;
-    const x = this.shift.x - this.viewBoxShift.x * ratio;
-    const y = this.shift.y - this.viewBoxShift.y * ratio;
-    this.layer.style.transform = `translate(${x}px, ${y}px) scale(${ratio})`;
-    // Recompute SVG text, stroke widths and hit areas once after a burst.
-    clearTimeout(this.zoomTimer);
-    if (ratio !== 1) this.zoomTimer = setTimeout(() => this.resize(), 150);
+    this.resize();
   }
 
   private resize() {
     if (!this.drawing) return;
-    clearTimeout(this.zoomTimer);
     const width = this.host.clientWidth;
     const height = this.host.clientHeight;
     this.viewBoxShift = { ...this.shift };
-    this.viewBoxZoom = this.zoom;
-    this.layer.style.transform = '';
+    this.layer.style.left = this.layer.style.top = '0px';
     this.drawing.setAttribute('width', String(width));
     this.drawing.setAttribute('height', String(height));
     this.drawing.setAttribute('viewBox', `${-this.shift.x / this.zoom} ${-this.shift.y / this.zoom} ${width / this.zoom} ${height / this.zoom}`);
     this.drawing.classList.toggle('overview', this.zoom < .15);
-    // The bus border is the last stroke to clear its pixel minimum. Above
-    // that point SVG can scale all wires without restyling the whole tree.
-    const scaleWires = 1.1 * this.zoom >= .3;
-    const z = scaleWires ? 1 : this.zoom;
-    const core = Math.max(0.65, 3 * z);
-    const outer = core + 2 * Math.max(.3, 1.1 * z);
-    this.drawing.classList.toggle('scale-wires', scaleWires);
-    this.drawing.classList.toggle('scale-bus-hit', scaleWires && outer * this.zoom > 8);
-    this.drawing.style.setProperty('--wire-width', Math.max(0.27, 1.4 * z) + 'px');
+    this.drawing.style.setProperty('--wire-width', Math.max(0.27, 1.4 * this.zoom) + 'px');
+    const core = Math.max(0.65, 3 * this.zoom);
     this.drawing.style.setProperty('--bus-width', core + 'px');
-    this.drawing.style.setProperty('--bus-outer-width', outer + 'px');
+    this.drawing.style.setProperty('--bus-outer-width', core + 2 * Math.max(.3, 1.1 * this.zoom) + 'px');
   }
 }
