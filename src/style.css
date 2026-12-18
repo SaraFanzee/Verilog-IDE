@@ -450,8 +450,10 @@ main { display: flex; flex: 1; min-height: 0; border-top: 1px solid var(--line);
 #schematic.panning::before { content: ""; position: absolute; inset: 0; z-index: 1; cursor: grabbing; }
 #schematic[aria-busy="true"] > * { visibility: hidden; }
 #schematic[aria-busy="true"]::after { content: "正在综合…"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); cursor: progress; }
-/* Clip at the host. A separate composited layer here can span the entire zoomed circuit. */
-.diagram-layer { position: absolute; width: 100%; height: 100%; contain: layout; }
+/* Keep the clip and transform origin stable so starting a preview does not
+   invalidate the entire SVG. Only request a compositor layer while zooming. */
+.diagram-layer { position: absolute; contain: paint; overflow: clip; transform: translate(0, 0); }
+.diagram-layer.zooming { will-change: transform; }
 #schematic svg { position: absolute; inset: 0 auto auto 0; display: block; overflow: visible; user-select: none; }
 .empty { min-height: 100%; display: grid; place-items: center; color: var(--muted); text-align: center; padding: 18px; }
 .schematic-wire, .symbol-pin { fill: none; vector-effect: non-scaling-stroke; stroke-width: var(--wire-width, 1.4px); }
@@ -462,7 +464,7 @@ main { display: flex; flex: 1; min-height: 0; border-top: 1px solid var(--line);
 .bus-junction { stroke: var(--bus-outline); stroke-width: 1; }
 .bus-wire + .wire-hit { stroke-width: max(8px, var(--bus-outer-width)); }
 .wire-hit { fill: none; stroke: transparent; stroke-width: 8; vector-effect: non-scaling-stroke; pointer-events: stroke; cursor: context-menu; }
-.overview :is(.schematic-wire, .symbol-pin):not(.bus-wire) { opacity: .62; }
+.overview :is(.schematic-wire, .symbol-pin):not(.bus-wire) { stroke-opacity: .62; }
 .overview :is(.schematic-node, .gate-detail) { vector-effect: non-scaling-stroke; stroke-width: .6px; }
 .overview .wire-label { visibility: hidden; }
 /* Brighten the stroke directly, avoiding a filter surface as large as the routed net. */

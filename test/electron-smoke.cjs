@@ -1146,7 +1146,14 @@ app.whenReady().then(async () => {
   assert.deepEqual(fittedStrokes.strokes, ['2.6px non-scaling-stroke']);
   for (let step = 0; step < 10; step++) await click('diagram-out');
   await nextFrame();
+  const settled = "document.querySelector('.diagram-layer:not(.zooming)')?.style.transform === ''";
+  await wait(settled, 'zoomed-out SVG committed');
   assert(await evaluate(alignedPins), 'contacts remain continuous in overview');
+  assert(await evaluate(`(() => {
+    const wire = document.querySelector('.overview .schematic-wire:not(.bus-wire)');
+    const { opacity, strokeOpacity } = getComputedStyle(wire);
+    return opacity === '1' && strokeOpacity === '0.62' && getComputedStyle(wire.nextElementSibling).strokeWidth === '8px';
+  })()`), 'overview fades only the stroke and preserves the wire hit area');
   const reducedStrokes = await evaluate(criticalStrokes);
   assert(reducedStrokes.busWidth < 1 && reducedStrokes.busWidth < fittedStrokes.busWidth);
   assert.equal(reducedStrokes.busPins, fittedStrokes.busPins);
@@ -1244,7 +1251,7 @@ app.whenReady().then(async () => {
   const position = "document.querySelector('#schematic svg').getScreenCTM()";
   const fitted = await evaluate(`[${position}.e, ${position}.f]`);
   // Sixteen wheel ticks reach 936% on a large diagram. Small fixtures can hit
-  // the absolute zoom limit first. The layer must stay unscaled throughout.
+  // the absolute zoom limit first. Large jumps must skip the preview.
   await evaluate(`(async () => {
     const host = document.getElementById('schematic');
     const svg = host.querySelector('svg');
@@ -1262,7 +1269,7 @@ app.whenReady().then(async () => {
       f = clientY + (f - clientY) * next / a;
       a = next;
       host.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, clientX, clientY }));
-      if (getComputedStyle(layer).transform !== 'none') throw Error('scaled the overflowing schematic layer');
+      if (layer.style.transform) throw Error('scaled the layer before the frame');
     }
     await new Promise(requestAnimationFrame);
     observer.disconnect();
@@ -1270,7 +1277,9 @@ app.whenReady().then(async () => {
     if (writes !== 1) throw Error('expected one viewport update, got ' + writes);
     if (Math.abs(actual.a - a) > .001 || Math.hypot(actual.e - e, actual.f - f) > .01)
       throw Error('wheel burst lost a zoom step or anchor');
-    if (getComputedStyle(layer).transform !== 'none' || layer.getBoundingClientRect().width !== width)
+    const margin = -parseFloat(layer.style.left);
+    if (layer.style.transform || getComputedStyle(layer).willChange !== 'auto' ||
+        margin > 576 / devicePixelRatio + 2 || layer.getBoundingClientRect().width > width + 2 * margin + .01)
       throw Error('zoom left an oversized layer');
     host.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, clientX: 500, clientY: 400 }));
     document.getElementById('diagram-fit').click();
@@ -1278,13 +1287,60 @@ app.whenReady().then(async () => {
   await nextFrame();
   assert.deepEqual(await evaluate(`[${position}.e, ${position}.f]`), fitted, 'fit overrides a queued zoom');
   assert.equal(await value('diagram-scale'), '100%');
-  const width = Number((await evaluate(viewport)).split(' ')[2]);
-  await evaluate("document.getElementById('schematic').dispatchEvent(new WheelEvent('wheel',{deltaY:-100,clientX:500,clientY:400,cancelable:true}))");
-  await nextFrame();
-  assert(Number((await evaluate(viewport)).split(' ')[2]) < width);
+  // A zoom-out must reveal content beyond the old SVG viewport before the
+  // deferred redraw. Test hit detection as well as the transform matrix.
+  await evaluate(`(async () => {
+    const host = document.getElementById('schematic'), svg = host.querySelector('svg');
+    const box = host.getBoundingClientRect();
+    const clientX = Math.round(box.left + box.width / 2), clientY = Math.round(box.top + box.height / 2);
+    const point = new DOMPoint(box.right + 8, clientY).matrixTransform(svg.getScreenCTM().inverse());
+    const mark = document.createElementNS(svg.namespaceURI, 'circle');
+    mark.setAttribute('cx', point.x);
+    mark.setAttribute('cy', point.y);
+    mark.setAttribute('r', 5 / svg.getScreenCTM().a);
+    svg.append(mark);
+    host.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, clientX, clientY }));
+    await new Promise(requestAnimationFrame);
+    const x = clientX + (box.right + 8 - clientX) / 1.15;
+    if (!svg.parentElement.classList.contains('zooming') || document.elementFromPoint(x, clientY) !== mark)
+      throw Error('zoom-out clipped offscreen content');
+    mark.remove();
+    document.getElementById('diagram-fit').click();
+  })()`);
+  assert(await evaluate(settled), 'fit clears the zoom-out preview');
+  // Reverse direction over several frames, with a different cursor anchor on
+  // each tick. Even when the ratio returns to one, the translation can change.
+  const expected = await evaluate(`(async () => {
+    const host = document.getElementById('schematic');
+    const svg = host.querySelector('svg'), layer = svg.parentElement;
+    const view = svg.getAttribute('viewBox');
+    const { left, top, width, height } = host.getBoundingClientRect();
+    let { a, e, f } = svg.getScreenCTM();
+    for (const [deltaY, offset] of [[-100, 12], [100, -8], [-100, 0]]) {
+      const clientX = Math.round(left + width / 2) + offset;
+      const clientY = Math.round(top + height / 2) - offset;
+      const ratio = deltaY < 0 ? 1.15 : 1 / 1.15;
+      e = clientX + (e - clientX) * ratio;
+      f = clientY + (f - clientY) * ratio;
+      a *= ratio;
+      host.dispatchEvent(new WheelEvent('wheel', { deltaY, clientX, clientY }));
+      await new Promise(requestAnimationFrame);
+      const style = getComputedStyle(layer);
+      if (style.overflow !== 'clip' || style.willChange !== 'transform' || svg.getAttribute('viewBox') !== view)
+        throw Error('expected a clipped preview with the original viewport');
+      const m = svg.getScreenCTM();
+      if (Math.abs(m.a - a) > .001 || Math.hypot(m.e - e, m.f - f) > .01)
+        throw Error('preview moved away from the cursor');
+    }
+    return [a, e, f];
+  })()`);
+  await wait(settled, 'wheel preview released');
+  const [scale, x, y] = await evaluate(`[${position}.a, ${position}.e, ${position}.f]`);
+  assert(Math.abs(scale - expected[0]) < .001 && Math.hypot(x - expected[1], y - expected[2]) < .01,
+    'final SVG agrees with the preview');
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('.diagram-layer')).willChange"), 'auto');
   assert.equal(await value('diagram-scale'), '115%');
   const pan = await evaluate(viewport);
-  const [x, y] = await evaluate(`[${position}.e, ${position}.f]`);
   const atPosition = (x, y) => `Math.abs(${position}.e - ${x}) < .01 && Math.abs(${position}.f - ${y}) < .01`;
   await dragHandle('schematic', 40, 30, async () => {
     await wait(atPosition(x + 40, y + 30), 'pan moves the visible diagram before button release');
@@ -1301,6 +1357,7 @@ app.whenReady().then(async () => {
   assert(await evaluate(atPosition(500 + (x + 28 - 500) / 1.15, 400 + (y + 22 - 400) / 1.15)),
     'zoom after panning stays anchored under the cursor');
   await click('diagram-fit');
+  assert(await evaluate(settled), 'fit cancels an active preview');
   assert(await evaluate(atPosition(...fitted)), 'fit clears the pan offset');
   assert.equal(await evaluate(pinned), pinnedId, 'pan, zoom and fit preserve the pinned net');
   const clickShape = selector => evaluate(`document.querySelector('${selector}').dispatchEvent(new MouseEvent('click', { bubbles: true }))`);

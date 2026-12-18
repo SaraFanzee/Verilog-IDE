@@ -182,7 +182,10 @@ export class Schematic {
   private manualView = false;
   private shift = { x: 0, y: 0 };
   private viewBoxShift = { x: 0, y: 0 };
+  private viewBoxZoom = 1;
+  private previewMargin = 0;
   private zoomFrame?: number;
+  private zoomTimer?: number;
   private lastValues: Logic[] = [];
   private palette = { ...defaultPalette };
   private locale = getLocale();
@@ -231,6 +234,7 @@ export class Schematic {
         if (Math.hypot(dx, dy) < 4) return;
         host.setPointerCapture(event.pointerId);
         drag.active = true;
+        if (this.zoomTimer !== undefined) this.resize();
         this.manualView = true;
         suppressClick = true;
         host.classList.add('panning');
@@ -240,10 +244,10 @@ export class Schematic {
       this.shift.y += dy;
       // A queued viewport update will include this drag at the new scale.
       if (this.zoomFrame !== undefined) return;
-      // Move only the fixed-size layer. Changing the SVG viewport or its
-      // transform makes Chromium recompute stroke and text layout on hit tests.
-      this.layer.style.left = this.shift.x - this.viewBoxShift.x + 'px';
-      this.layer.style.top = this.shift.y - this.viewBoxShift.y + 'px';
+      // Pan the overflowing SVG inside the stationary preview clip without
+      // recalculating its viewBox, strokes or text.
+      this.drawing.style.left = this.previewMargin + this.shift.x - this.viewBoxShift.x + 'px';
+      this.drawing.style.top = this.previewMargin + this.shift.y - this.viewBoxShift.y + 'px';
     });
     const stopDrag = (event: PointerEvent) => {
       if (!drag || drag.id !== event.pointerId) return;
@@ -294,6 +298,7 @@ export class Schematic {
       this.pinnedNet = undefined;
       this.layer.replaceChildren();
       this.host.replaceChildren(placeholder);
+      this.cancelZoom();
       this.drawing = undefined;
       this.onZoom();
       this.wires = []; this.labels = []; this.groups = [];
@@ -308,6 +313,7 @@ export class Schematic {
     const fail = (error: Message | string) => {
       done();
       this.layoutError = error;
+      this.cancelZoom();
       this.drawing = undefined;
       this.layer.replaceChildren();
       this.onZoom();
@@ -725,21 +731,58 @@ export class Schematic {
     this.shift = { x: anchor.x - (anchor.x - this.shift.x) * ratio, y: anchor.y - (anchor.y - this.shift.y) * ratio };
     this.zoom = next;
     this.onZoom(next / this.fittedZoom);
-    // Apply every anchor in order but paint only the final SVG viewport for
-    // this frame. Scaling the overflowing layer can exhaust compositor tiles.
-    this.zoomFrame ??= requestAnimationFrame(() => this.resize());
+    // Accumulate the exact anchors even when several ticks share one frame.
+    clearTimeout(this.zoomTimer);
+    this.zoomFrame ??= requestAnimationFrame(() => this.previewZoom());
+  }
+
+  private previewZoom() {
+    this.zoomFrame = undefined;
+    if (!this.drawing) return;
+    const ratio = this.zoom / this.viewBoxZoom;
+    const x = this.shift.x - this.viewBoxShift.x * ratio;
+    const y = this.shift.y - this.viewBoxShift.y * ratio;
+    const { clientWidth: width, clientHeight: height } = this.host;
+    // A bounded border lets a zoom-out reveal nearby wires. Never transform
+    // the full overflowing SVG or expose a clipped edge after a pan.
+    // Leave one CSS pixel for fractional panel sizes rounded by clientWidth.
+    const extra = (this.previewMargin - 1) * ratio;
+    if (ratio > 2 || ratio < .5 || x > extra || y > extra ||
+        x + width * ratio + extra < width || y + height * ratio + extra < height ||
+        this.host.classList.contains('panning')) {
+      this.resize();
+      return;
+    }
+    if (this.zoomTimer === undefined) {
+      this.drawing.style.left = this.drawing.style.top = this.previewMargin + 'px';
+      this.layer.classList.add('zooming');
+    }
+    this.layer.style.transform = `translate(${x}px, ${y}px) scale(${ratio})`;
+    this.zoomTimer = window.setTimeout(() => this.resize(), 150);
+  }
+
+  private cancelZoom() {
+    if (this.zoomFrame !== undefined) cancelAnimationFrame(this.zoomFrame);
+    this.zoomFrame = undefined;
+    clearTimeout(this.zoomTimer);
+    this.zoomTimer = undefined;
+    this.layer.classList.remove('zooming');
+    this.layer.style.transform = '';
   }
 
   private resize() {
-    if (this.zoomFrame !== undefined) {
-      cancelAnimationFrame(this.zoomFrame);
-      this.zoomFrame = undefined;
-    }
+    this.cancelZoom();
     if (!this.drawing) return;
     const width = this.host.clientWidth;
     const height = this.host.clientHeight;
     this.viewBoxShift = { ...this.shift };
-    this.layer.style.left = this.layer.style.top = '0px';
+    this.viewBoxZoom = this.zoom;
+    // Reserve up to one 15% step at the edge of a 4K panel. A real margin
+    // keeps newly exposed wires clickable, unlike overflow-clip-margin.
+    this.previewMargin = Math.ceil(Math.min(Math.max(width, height), 3840 / devicePixelRatio) * .15) + 1;
+    this.layer.style.inset = -this.previewMargin + 'px';
+    this.layer.style.transformOrigin = this.previewMargin + 'px ' + this.previewMargin + 'px';
+    this.drawing.style.left = this.drawing.style.top = this.previewMargin + 'px';
     this.drawing.setAttribute('width', String(width));
     this.drawing.setAttribute('height', String(height));
     this.drawing.setAttribute('viewBox', `${-this.shift.x / this.zoom} ${-this.shift.y / this.zoom} ${width / this.zoom} ${height / this.zoom}`);

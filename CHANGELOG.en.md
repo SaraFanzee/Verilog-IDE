@@ -2,6 +2,11 @@
 
 [简体中文](CHANGELOG.md) · English
 
+## v1.2.5
+
+- Zoom large schematics more smoothly. A preview follows the pointer while you scroll, then the diagram redraws at full detail. Large zoom jumps and zooming out after a pan trigger an immediate redraw if the preview cannot cover the panel.
+- Reduced overlapping layers in densely wired diagrams by applying overview transparency to wire and pin strokes. Wire hit areas, tooltips and click-to-pin highlighting are preserved.
+
 ## v1.2.4a
 
 - Fixed missing parts of large schematics and display glitches elsewhere in the workbench at high zoom levels. Painting stays within the schematic panel, and wheel events in the same frame share one viewport update.
