@@ -1,5 +1,6 @@
 import { lintArgs } from './lint-config';
 import { applyImages } from './memory';
+import { scriptStages, synthesisScript } from './synthesis-script';
 import { errorMessage, LocalizedError, message } from './i18n';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -49,7 +50,7 @@ function quote(value: string) {
 }
 
 function buildScript(options: BuildOptions, files: string[], includes: string[], lint: boolean) {
-  const { standard, top, mode, hierarchy, optimize, abc, observe, defines, parameters } = options;
+  const { standard, top, hierarchy, defines, parameters } = options;
   if (!['1364-2005', '1800-2017', '1800-2023'].includes(standard)) throw new LocalizedError(message('invalidStandard'));
   if (top && !/^[\w$]+$/.test(top)) throw new LocalizedError(message('invalidTop'));
   const read = ['--std', standard];
@@ -61,25 +62,14 @@ function buildScript(options: BuildOptions, files: string[], includes: string[],
   if (elaborate) for (const parameter of parameters) read.push('-G', quote(parameter));
   read.push(...files.map(quote));
   const args = read.join('\n');
-  const commands = ['read_slang -F inputs.f'];
-  if (lint) return { args, script: commands[0] };
-  commands.push('hierarchy -check -auto-top', 'proc', 'write_json source.json');
-  const prepare = commands.join('\n');
-  if (options.images?.length) commands.splice(0, commands.length, 'read_json source.json');
-  if (observe) commands.push('setattr -set keep 1 w:*');
-  if (mode === 'gate') {
-    // Relative ABC scratch paths work with spaces and '#' in user profiles.
-    // The parent job directory owns cleanup of all scratch files.
-    if (abc) commands.push('scratchpad -set abc.nocleanup 1');
-    // Preserve source-encoded state registers when source observation is enabled.
-    commands.push(`synth${abc ? '' : ' -noabc'}${observe ? ' -nofsm' : ''}`);
+  if (lint) return { args, script: '' };
+  const script = options.script ?? synthesisScript(options);
+  const stages = scriptStages(script);
+  if (typeof stages === 'string') {
+    throw new LocalizedError(message(stages === 'source' ? 'scriptSourceRequired' : 'scriptDesignRequired'));
   }
-  else {
-    commands.push('memory_map');
-    if (optimize) commands.push('opt -keepdc');
-  }
-  commands.push(...(options.extraCommands ?? []), 'write_json design.json');
-  return { args, prepare, script: commands.join('\n') };
+  if (options.images?.length) return { args, prepare: stages.prepare, script: stages.resume };
+  return { args, script };
 }
 
 function overlayPath(path: string) {

@@ -36,8 +36,10 @@ const languageControl = button('interface-language');
 const languageMenu = el('language-options');
 const languageChoices = languageMenu.querySelectorAll('button');
 let selectedMode: BuildOptions['mode'] = 'rtl';
-const settings = bindSynthesisSettings(inputsChanged, queueLint);
-const options = (): BuildOptions => ({ ...settings.options, mode: selectedMode });
+const settings = bindSynthesisSettings(() => selectedMode, mode => {
+  setModeTab(mode);
+  inputsChanged();
+}, queueLint);
 
 const sample = `module counter (
     input  logic       clk,
@@ -416,7 +418,7 @@ async function lint() {
   const generation = lintGeneration;
   lintStatus(message('lintRunning'));
   try {
-    const result = await window.desktop.hdl(snapshot(), { ...options(), lint: settings.lint }, true);
+    const result = await window.desktop.hdl(snapshot(), { ...settings.options, lint: settings.lint }, true);
     if (generation !== lintGeneration) return;
     lintDiagnostics = result.diagnostics;
     refreshDiagnostics();
@@ -506,7 +508,7 @@ async function synthesize(images?: BuildOptions['images']) {
     return;
   }
   if (synthesisBusy) { synthesisQueued = true; return; }
-  const currentOptions = options();
+  const currentOptions = settings.options;
   if (images) currentOptions.images = images;
   const started = revision;
   synthesisBusy = true;
@@ -566,7 +568,9 @@ async function synthesize(images?: BuildOptions['images']) {
       synthesisQueued = false;
       void synthesize();
     } else {
-      if (builtMode && selectedMode !== builtMode) setModeTab(builtMode);
+      // A saved template can target a different level from the stale diagram.
+      // Keep it selected so the user can fix and rerun a failed custom script.
+      if (builtMode && buildRevision === revision && selectedMode !== builtMode) setModeTab(builtMode);
       button('synthesize').disabled = false;
       el('schematic').setAttribute('aria-busy', 'false');
     }

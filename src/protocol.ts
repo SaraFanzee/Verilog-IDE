@@ -11,6 +11,8 @@ export interface BuildOptions {
   standard: '1364-2005' | '1800-2017' | '1800-2023';
   top: string;
   mode: 'rtl' | 'gate';
+  template?: 'rtl' | 'rtlFull' | 'gate' | 'area' | 'timing' | 'arithmetic';
+  script?: string;
   hierarchy: boolean;
   optimize: boolean;
   abc: boolean;

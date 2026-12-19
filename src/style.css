@@ -692,7 +692,7 @@ dialog {
   width: min(398px, 94vw); padding: 0; color: var(--text); background: #141b25;
   border: 1px solid #384658; border-radius: 10px; box-shadow: 0 20px 85px #0009;
 }
-#settings-dialog { width: min(624px, 94vw); }
+#settings-dialog { width: min(754px, 94vw); }
 dialog::backdrop { background: #0b111bd0; }
 dialog form { display: grid; }
 dialog h2 { font-size: 14px; }
@@ -761,10 +761,10 @@ dialog p { margin: 0; }
 }
 #settings-form {
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto minmax(0, 1fr) auto; height: min(604px, 90vh); line-height: 1.45;
+  grid-template-rows: auto auto minmax(0, 1fr) auto; height: min(728px, 92vh); line-height: 1.45;
 }
 #settings-form :is(h2, [role="tablist"], .dialog-actions) { background: var(--surface); }
-#settings-form :where(h2, .directory-heading, #add-include, .settings-flags label, .command-hint) {
+#settings-form :where(h2, .directory-heading, #add-include, .settings-flags label, .script-heading) {
   display: flex; align-items: center; gap: 8px;
 }
 #settings-form h2 { padding: 15px 16px 9px; }
@@ -776,15 +776,46 @@ dialog p { margin: 0; }
 #settings-form button:not(.primary):hover { background: #253144; }
 #settings-form section { padding: 16px; overflow: auto; }
 #settings-form label { color: #dce4ee; }
-#settings-form .dialog-grid { display: grid; gap: 8px 12px; grid-template-columns: minmax(167px, 1.15fr) minmax(0, 1fr); }
+#settings-form .dialog-grid { display: grid; gap: 8px 12px; grid-template-columns: 1.2fr 1fr .9fr; }
 #settings-form :is(input:not([type="checkbox"]), select, textarea) {
   min-height: 34px; min-width: 0; margin-top: 6px; padding: 6px 8px; border-color: #364358;
 }
 #settings-form textarea { font: 13px/1.6 var(--mono); resize: vertical; }
 #settings-form ::placeholder { color: #8ea1ba; }
-#general-settings { display: grid; grid-template-rows: auto 1fr auto; }
-.settings-flags { display: grid; grid-auto-rows: 1fr; margin-top: 14px; }
-.settings-flags label { justify-content: space-between; min-height: 39px; cursor: pointer; border-top: 1px solid var(--line); }
+#general-settings {
+  display: grid; grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto auto auto auto minmax(135px, 1fr) auto; gap: 9px;
+}
+#general-settings .dialog-grid label { min-width: 0; }
+#synth-template { color: var(--accent); }
+#template-hint, #commands-hint, #option-hint { font-size: 12px; color: var(--muted); }
+#option-hint { font-family: var(--mono); overflow-wrap: anywhere; }
+.settings-flags {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px 20px;
+  padding-block: 6px; border-block: 1px solid var(--line);
+}
+.settings-flags label { justify-content: space-between; min-height: 29px; cursor: pointer; }
+.settings-flags label:has(:disabled) { opacity: .55; cursor: default; }
+.settings-flags input:disabled { cursor: default; }
+.script-heading label { font-weight: 600; }
+#script-edited { font-size: 12px; color: var(--accent); }
+#script-reset { margin-left: auto; font-size: 12px; }
+.script-editor {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
+  background: var(--input); border: 1px solid #364358; border-radius: 5px; overflow: hidden;
+}
+.script-editor:focus-within { border-color: var(--accent); }
+#settings-form #yosys-script, #script-lines {
+  font: 13px/20px var(--mono); padding: 9px 12px; margin: 0; border: none; resize: none; outline: none;
+}
+#script-lines {
+  text-align: right; color: var(--dim); user-select: none; background: var(--panel);
+  overflow: hidden; padding-bottom: 32px; min-width: 42px;
+}
+@media (max-width: 710px) {
+  #settings-form .dialog-grid, .settings-flags { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #settings-form .dialog-grid label:first-child { grid-column: 1 / -1; }
+}
 dialog input[role="switch"] {
   appearance: none; flex: none; width: 30px; height: 17px; margin: 0; padding: 3px; border: 0;
   background: #49576b; border-radius: 12px; cursor: pointer;
@@ -792,10 +823,6 @@ dialog input[role="switch"] {
 dialog input[role="switch"]::before { content: ""; display: block; width: 11px; height: 11px; background: var(--text); border-radius: 50%; }
 dialog input[role="switch"]:checked { background: var(--accent); }
 dialog input[role="switch"]:checked::before { margin-left: auto; background: #112b26; }
-#settings-form .command-hint {
-  align-items: flex-start; margin-top: 10px; padding: 9px 10px; min-height: 54px; background: var(--input);
-  color: var(--muted); font: 12px/1.55 var(--mono); border-radius: 5px; overflow-wrap: anywhere;
-}
 .directory-heading { justify-content: space-between; }
 #settings-form #add-include { gap: 5px; min-height: 32px; background: var(--surface); }
 #input-settings > label { margin-top: 17px; }

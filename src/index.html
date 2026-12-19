@@ -263,20 +263,40 @@
         <button type="button" id="general-tab" role="tab" aria-controls="general-settings" aria-selected="true" data-i18n="generalSettings"></button>
         <button type="button" id="inputs-tab" role="tab" aria-controls="input-settings" aria-selected="false" tabindex="-1" data-i18n="inputSettings"></button>
         <button type="button" id="lint-tab" role="tab" aria-controls="lint-settings" aria-selected="false" tabindex="-1" data-i18n="lintSettings"></button>
-        <button type="button" id="commands-tab" role="tab" aria-controls="command-settings" aria-selected="false" tabindex="-1" data-i18n="commandSettings"></button>
       </div>
       <section id="general-settings" role="tabpanel" aria-labelledby="general-tab">
         <div class="dialog-grid">
+          <label><span data-i18n="synthTemplate"></span>
+            <select id="synth-template" aria-describedby="template-hint">
+              <option value="rtl" data-i18n="templateRtl"></option>
+              <option value="rtlFull" data-i18n="templateRtlFull"></option>
+              <option value="gate" data-i18n="templateGate"></option>
+              <option value="area" data-i18n="templateArea"></option>
+              <option value="timing" data-i18n="templateTiming"></option>
+              <option value="arithmetic" data-i18n="templateArithmetic"></option>
+            </select>
+          </label>
           <label><span data-i18n="languageStandard"></span><select id="standard"><option value="1800-2023">SystemVerilog 2023</option><option value="1800-2017">SystemVerilog 2017</option><option value="1364-2005">Verilog 2005</option></select></label>
           <label><span data-i18n="topModule"></span><input id="top" data-i18n-placeholder="autoTop" pattern="[a-zA-Z0-9_$]+" spellcheck="false"></label>
         </div>
+        <p id="template-hint" aria-live="polite"></p>
         <div class="settings-flags">
-          <label><span data-i18n="preserveHierarchy"></span><input id="hierarchy" type="checkbox" role="switch" checked></label>
-          <label><span data-i18n="preserveProbes"></span><input id="observe" type="checkbox" role="switch" checked></label>
-          <label><span data-i18n="rtlOptimization"></span><input id="optimize" type="checkbox" role="switch" checked></label>
-          <label><span data-i18n="abcMapping"></span><input id="abc" type="checkbox" role="switch"></label>
+          <label data-i18n-title="hierarchyHint"><span data-i18n="preserveHierarchy"></span><input id="hierarchy" type="checkbox" role="switch" checked></label>
+          <label data-i18n-title="observeHint"><span data-i18n="preserveProbes"></span><input id="observe" type="checkbox" role="switch" checked></label>
+          <label data-i18n-title="optimizeHint"><span data-i18n="rtlOptimization"></span><input id="optimize" type="checkbox" role="switch" checked></label>
+          <label data-i18n-title="abcHint"><span data-i18n="abcMapping"></span><input id="abc" type="checkbox" role="switch"></label>
         </div>
-        <aside class="command-hint"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 5 7 7-7 7m9 0h7"/></svg><span id="option-hint" aria-live="polite"></span></aside>
+        <code id="option-hint"></code>
+        <div class="script-heading">
+          <label for="yosys-script" data-i18n="yosysScript"></label>
+          <span id="script-edited" data-i18n="scriptEdited" hidden></span>
+          <button type="button" id="script-reset" data-i18n="scriptReset"></button>
+        </div>
+        <div class="script-editor">
+          <pre id="script-lines" aria-hidden="true"></pre>
+          <textarea id="yosys-script" spellcheck="false" wrap="off" autocapitalize="off" aria-describedby="commands-hint"></textarea>
+        </div>
+        <p id="commands-hint"></p>
       </section>
       <section id="input-settings" role="tabpanel" aria-labelledby="inputs-tab" hidden>
         <div class="directory-heading">
@@ -322,10 +342,6 @@
           <span id="lint-extra-hint" data-i18n="lintExtraHint"></span>
           <button type="button" id="lint-reset" data-i18n="lintReset"></button>
         </div>
-      </section>
-      <section id="command-settings" role="tabpanel" aria-labelledby="commands-tab" hidden>
-        <label><span data-i18n="extraYosys"></span><textarea id="extra-commands" rows="14" spellcheck="false" aria-describedby="commands-hint" data-i18n-placeholder="extraYosysExample"></textarea></label>
-        <aside class="command-hint"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 5 7 7-7 7m9 0h7"/></svg><span id="commands-hint" data-i18n="commandsHint"></span></aside>
       </section>
       <div class="dialog-actions">
         <button type="button" id="settings-cancel" commandfor="settings-dialog" command="close" data-i18n="cancel"></button>

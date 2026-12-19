@@ -11,6 +11,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hdlJob } from '../src/backend';
+import { scriptProblem, synthesisScript } from '../src/synthesis-script';
 import { compile, formatValue, parseValue } from '../src/design';
 import { Simulation } from '../src/simulation';
 import { makeCell } from '../src/cells';
@@ -120,8 +121,11 @@ await test('memory images, deposit precedence, delayed writes, rewind and remova
     assign y=ram[a];assign z=rom[a];endmodule`);
   for (const mode of ['rtl', 'gate'] as const) {
     const images = [{ module:'top', name:'rom', start:0, words: ['aa','bb','cc','dd'].map(v => parseValue(v,8,'hex')) }];
-    const result = await hdlJob([fixture], { ...options, mode, images }, false);
+    const script = synthesisScript({ ...options, mode }).replace('write_json source.json',
+      'log BEFORE_IMAGE\nwrite_json source.json\nlog AFTER_IMAGE');
+    const result = await hdlJob([fixture], { ...options, mode, images, script }, false);
     assert(result.ok && result.netlist && result.top, result.log);
+    assert.match(result.log, /^BEFORE_IMAGE$[\s\S]*^AFTER_IMAGE$/m);
     const design = compile(result.netlist, result.top, result.sourceNetlist);
     const ram = design.memories!.find(m => m.name === 'ram')!;
     const rom = design.memories!.find(m => m.name === 'rom')!;
@@ -950,6 +954,52 @@ await test('real-time lint on an unsaved source with a space in its name', async
   const result = await hdlJob([source('module top;\nwire =;\nendmodule')], options, true);
   assert.equal(result.ok, false, result.log);
   assert(result.diagnostics.some(diagnostic => diagnostic.id === 'test' && diagnostic.line === 2), result.log);
+});
+
+await test('full synthesis scripts replace the default flow and require both netlist outputs in order', async () => {
+  const fixture = source('module top(input a, output y); assign y = a; endmodule');
+  const rtl = synthesisScript(options);
+  const gate = synthesisScript({ ...options, mode: 'gate' });
+  assert.match(rtl, /^opt -keepdc$/m);
+  assert.match(gate, /^synth -noabc -nofsm$/m);
+  assert.equal(scriptProblem(rtl.replace('write_json source.json', '# write_json source.json')), 'source');
+  assert.equal(scriptProblem(rtl + '\nwrite_json source.json'), 'source');
+  assert.equal(scriptProblem('write_json design.json\nwrite_json source.json'), 'design');
+  const invalid = { ...options, script: rtl.replace('write_json design.json', '') };
+  assert.equal((await hdlJob([fixture], invalid, false)).logMessage?.key, 'scriptDesignRequired');
+  assert((await hdlJob([fixture], invalid, true)).ok, 'lint must ignore synthesis scripts');
+  const script = rtl.replace('opt -keepdc', 'log USER_SCRIPT\ncheck');
+  const result = await hdlJob([fixture], { ...options, mode: 'gate', script }, false);
+  assert(result.ok && result.sourceNetlist && result.netlist, result.log);
+  assert.match(result.log, /^USER_SCRIPT$/m);
+  assert.doesNotMatch(result.log, /^(?:synth|opt -keepdc)\b/m);
+});
+
+await test('synthesis templates generate simulatable netlists and balance chained gates', async () => {
+  const chain = Array.from({ length: 16 }, (_, i) => `a[${i}]`).join(' & ');
+  for (const template of ['rtl', 'rtlFull', 'gate', 'area', 'timing', 'arithmetic'] as const) {
+    const rtl = template === 'rtl' || template === 'rtlFull';
+    const config: BuildOptions = { ...options, mode: rtl ? 'rtl' : 'gate', template, abc: !rtl, observe: false };
+    const disabled = synthesisScript({ ...config, abc: false, optimize: false });
+    assert.doesNotMatch(disabled, rtl ? /^opt\b/m : /^abc\b/m);
+    const timing = template === 'timing';
+    const fixture = source(`module top(input [15:0] a, output [${timing ? 0 : 7}:0] y);
+      assign y = ${timing ? chain : 'a[3:0] + a[7:4] + a[11:8] + a[15:12]'}; endmodule`);
+    const result = await hdlJob([fixture], config, false);
+    assert(result.ok && result.netlist && result.top, result.log);
+    assert(result.log.includes(synthesisScript(config)), template);
+    const design = compile(result.netlist, result.top, result.sourceNetlist);
+    const sim = new Simulation(design, { end: 100, period: 10 });
+    const signal = (name: string) => design.signals.find(s => s.name === name)!;
+    sim.edit(signal('a').id, 0, parseValue('FFFF', 16, 'hex'), 'end');
+    sim.advance(100);
+    assert.equal(formatValue(sim.value(signal('y').bits!, 100), 'uint'), timing ? '1' : '60', template);
+    if (timing) {
+      const depths = [...result.log.matchAll(/Longest topological path in top \(length=(\d+)\)/g)].map(m => Number(m[1]));
+      assert.equal(depths.length, 2, result.log);
+      assert(depths[1] < depths[0] && depths[1] <= 4, `unbalanced AND chain: ${depths}`);
+    }
+  }
 });
 
 await test('verbose synthesis preserves the log ends and reports the real tool result', async () => {
