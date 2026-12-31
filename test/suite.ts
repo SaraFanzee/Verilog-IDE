@@ -1,3 +1,4 @@
+import { clockSchedule, restoredSchedule, sampledEnable, sparseSchedule, workerBudget, narrowArithmetic } from './simulation/scheduling';
 import { clockParity, fourStateParity } from './simulation/parity';
 import { feedbackPlacement, foldedPlacement } from './layout/placement';
 import { checkRoutingParity } from './layout/parity';
@@ -41,7 +42,15 @@ async function test(name: string, fn: () => unknown | Promise<unknown>) {
   console.log('OK', name);
 }
 
-if ((process.env.SIMULATION_BACKEND || process.env.ROUTING_BACKEND) !== 'ts') {
+const hasRustSimulation = (process.env.SIMULATION_BACKEND || process.env.ROUTING_BACKEND) !== 'ts';
+await test('worker budgets count active ticks independently of simulated time', workerBudget);
+await test('narrow add and subtract match BigInt across signs, widths and unknowns', narrowArithmetic);
+await test('sparse schedules respect step budgets, word boundaries and late edits', sparseSchedule);
+await test('extending time and rewinding restore due events and inertial cancellation', restoredSchedule);
+await test('adaptive evaluation and fractional clocks preserve sampled edges', () => clockSchedule(hasRustSimulation));
+await test('clocked inputs sample simultaneous data and enable across deposits and rewind', sampledEnable);
+
+if (hasRustSimulation) {
   await test('Rust and TS agree on four-state vectors, signed arithmetic and mixed delta cycles', fourStateParity);
   await test('Rust and TS agree on clock polarities, delayed outputs, deposits and replay', clockParity);
 }

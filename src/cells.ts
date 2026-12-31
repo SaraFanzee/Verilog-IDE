@@ -29,6 +29,18 @@ function toBig(bits: Vector, signed: boolean) {
   const value = BigInt('0b' + (bits.toReversed().join('') || '0'));
   return signed ? BigInt.asIntN(bits.length, value) : value;
 }
+// Narrow sums and differences fit exactly in a JS number. Read every
+// operand bit even when Y is shorter, since any X/Z poisons the whole sum.
+function narrowValue(bits: Vector, signed: boolean) {
+  let value = signed && bits.at(-1) === '1' ? -1 : 0;
+  for (let i = bits.length - 1; i >= 0; i--) {
+    const bit = bits[i];
+    if (bit !== '0' && bit !== '1') return NaN;
+    value = value * 2 + Number(bit === '1');
+  }
+  return value;
+}
+
 function edge(before: Logic, after: Logic, positive: boolean) {
   const start = positive ? '0' : '1';
   const end = positive ? '1' : '0';
@@ -305,6 +317,16 @@ export function makeCell(part: Part): Evaluation {
       const padding = type === '$shiftx' ? 'x' : '0';
       const most = type === '$sshr' && flag('A_SIGNED') ? a.at(-1) ?? '0' : padding;
       return Array.from({ length: w }, (_, i) => i + amount < 0 ? padding : a[i + amount] ?? most);
+    });
+  }
+  if ((type === '$add' || type === '$sub') && w > 0 && Math.max(w, width('A'), width('B')) <= 32) {
+    return y(read => {
+      const a = narrowValue(read('A'), signed), b = narrowValue(read('B'), signed);
+      const result = type === '$add' ? a + b : a - b;
+      if (Number.isNaN(result)) return unknown(w);
+      const bits = new Array<Logic>(w);
+      for (let i = 0; i < w; i++) bits[i] = (result >>> i) & 1 ? '1' : '0';
+      return bits;
     });
   }
   if (['$add', '$sub', '$mul', '$div', '$mod', '$divfloor', '$modfloor', '$neg', '$pow', '$lt', '$le', '$gt', '$ge'].includes(type)) {

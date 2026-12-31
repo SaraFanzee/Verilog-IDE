@@ -66,7 +66,7 @@ function calculate() {
     const deadline = performance.now() + 8;
     while (simulation.computed < goal) {
       const before = simulation.computed;
-      simulation.advance(goal, limit);
+      simulation.advance(goal, Infinity, limit);
       if (simulation.computed === before || postedVersion !== request.version || performance.now() >= deadline) break;
     }
     const cursorReady = simulation.computed >= request.view.cursor;

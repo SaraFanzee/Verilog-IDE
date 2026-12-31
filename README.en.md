@@ -96,7 +96,7 @@ npm start
 
 Run `npm run bench:layout` to measure layout time, peak process memory, wire length, bends, crossings and drawing area. The benchmark runs each case three times in separate processes and writes samples and medians to `output/layout.json`. Use `npm run bench:layout -- 3 --placement` to compare both placement engines with Rust routing, including a Yosys-mapped RAM. See the [TypeScript baseline](test/layout/baseline.json).
 
-Rust evaluates batches of common gates, muxes, tri-state buffers, adders, subtractors and D flip-flops with optional enable. TypeScript handles other models and event scheduling. Run `npm run bench:simulation -- 5` to compare setup, simulation, replay and all bit histories. See the [simulation benchmarks](test/simulation/README.md).
+Rust evaluates batches of common gates, muxes, tri-state buffers, adders, subtractors and D flip-flops with optional enable. TypeScript handles other models, small designs with few expected clock edges and event scheduling. The scheduler skips idle intervals. Run `npm run bench:simulation -- 5` to compare TypeScript and Rust evaluation or `npm run bench:simulation -- 7 --schedule` to compare stage four with the current defaults. See the [simulation benchmarks](test/simulation/README.md).
 
 Run `npm run build` and then `node_modules/.bin/electron test/electron-smoke.cjs` for desktop integration tests covering the editor, live lint, synthesis, simulation controls, language switching, and narrow layouts.
 

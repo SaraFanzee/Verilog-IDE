@@ -22,11 +22,11 @@ const states: Logic[] = ['0', '1', 'x', 'z'];
 function check(design: Design, fallback: number, run: (sim: Simulation) => void) {
   const end = 320;
   const reference = new Simulation(design, { end, period: 10 }, 'ts');
-  const candidate = new Simulation(design, { end, period: 10 });
+  const candidate = new Simulation(design, { end, period: 10 }, 'rust');
   assert.equal(candidate.acceleratedCells, design.cells.length - fallback);
   assert.equal(reference.acceleratedCells, 0);
   // Another Wasm instance must not alias the first one's buffers.
-  const other = new Simulation(design, { end, period: 10 });
+  const other = new Simulation(design, { end, period: 10 }, 'rust');
   const bits = Array.from({ length: design.bitCount }, (_, i) => i);
   for (const sim of [reference, candidate]) run(sim);
   for (const sim of [reference, candidate]) while (sim.computed < end) {

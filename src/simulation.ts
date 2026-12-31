@@ -1,3 +1,4 @@
+import { Activity } from './activity';
 import type { Deposit } from './memory';
 import { LocalizedError, message } from './i18n';
 import { compileBatch } from './rust-simulation';
@@ -10,7 +11,8 @@ import { applyWrite, evaluateBank, memoryBanks, type BankState, type MemoryEvent
 export type Duration = 'step' | 'period' | 'end';
 export interface Timing { end: number; period: number }
 export interface Change<T> { time: number; value: T }
-interface Event { cell: number; values: Record<string, Vector>; token: number }
+// Compiled cells have a single known output. Queue its vector directly.
+interface Event { cell: number; values: Vector | Record<string, Vector>; token: number }
 interface Snapshot {
   // The live snapshot points into Wasm. Checkpoints own independent copies
   // of prior clock levels and requested outputs, including pending Q.
@@ -41,15 +43,15 @@ function driveBit(state: Snapshot, bit: number, driver: number, value: Logic) {
 
 // Cell models replace output vectors. Deposits also copy Q before writing,
 // so snapshots may share the vectors and the corresponding immutable events.
-function copyState(state: Snapshot, packed = state.packed?.slice()): Snapshot {
+function copyState(state: Snapshot, batch: ReturnType<typeof compileBatch>, packed = state.packed?.slice()): Snapshot {
   const pending = new Map<number, Event[]>();
   for (const [time, events] of state.pending) pending.set(time, events.slice());
   return {
     packed, values: state.values.slice(),
     drivers: state.drivers.map(d => typeof d === 'string' ? d : new Map(d)),
-    // All sequential cells have initialized their state by the end of tick 0.
-    // Combinational cells never write to their empty memory objects.
-    memory: state.memory.map(m => m.state ? { ...m } : m),
+    // Compiled FFs replace the entire record on a change or deposit.
+    // Only mutable TypeScript storage needs a private copy per checkpoint.
+    memory: state.memory.map((m, i) => m.state && !batch?.outputs[i] ? { ...m } : m),
     banks: state.banks.map(bank => ({ ...bank, words: new Map(bank.words), outputs: bank.outputs.slice(),
       lastWrites: bank.lastWrites.slice() })),
     storageEvents: new Map([...state.storageEvents].map(([time, events]) => [time, events.slice()])),
@@ -118,6 +120,7 @@ export class Simulation {
   private readonly inputs: Signal[];
   private readonly sharedBits: number[] = [];
   private readonly clocks: number[] = [];
+  private activity?: Activity;
   private inputsAtTime?: Map<number, number[]>;
   private readonly timeline = new Map<string, Change<Vector>[]>();
   private readonly clockPeriods = new Map<string, number>();
@@ -136,7 +139,7 @@ export class Simulation {
   private state: Snapshot;
   computed = -1;
 
-  constructor(readonly design: Design, public timing: Timing, backend: 'auto' | 'ts' = 'auto') {
+  constructor(readonly design: Design, public timing: Timing, backend: 'auto' | 'ts' | 'rust' = 'auto') {
     this.changed = new IndexSet(design.bitCount);
     this.touched = new IndexSet(design.bitCount);
     this.dirty = new IndexSet(design.cells.length);
@@ -156,7 +159,11 @@ export class Simulation {
     for (const m of design.memories ?? []) if (m.native) {
       this.wordTraces.set(this.native.byCell.get(m.native.cell)!, new Map());
     }
-    this.batch = backend === 'ts' ? undefined : compileBatch(design);
+    // A few narrow cells rarely amortize Wasm startup, except with many
+    // clock edges. Choose once at load so edits never change state formats.
+    const edges = this.clocks.length * Math.ceil(2 * timing.end / timing.period);
+    const tiny = design.cells.length <= 8 && design.bitCount <= 128 && edges <= 1024;
+    if (backend === 'rust' || (backend === 'auto' && !tiny)) this.batch = compileBatch(design);
     this.models = design.cells.map((part, i) => this.batch?.outputs[i] || this.native.byCell.has(i) ? undefined : makeCell(part));
     this.dependents = Array.from({ length: design.bitCount }, () => []);
     for (const [index, cell] of design.cells.entries()) {
@@ -168,6 +175,13 @@ export class Simulation {
       if (design.memories?.length) cell.pins.find(p => p.name === 'Q')?.bits.forEach((bit, lane) => {
         if (typeof bit === 'number') this.storage.set(bit, { cell: index, lane });
       });
+      // Simple edge-triggered FFs sample settled D and EN only at clock
+      // edges. Asynchronous controls and latches keep all dependencies.
+      if (this.batch?.outputs[index]?.name === 'Q' || cell.type === '$dff' || cell.type === '$dffe') {
+        const clock = cell.pins.find(p => p.name === (cell.type.startsWith('$_') ? 'C' : 'CLK'))?.bits[0];
+        if (typeof clock === 'number') this.dependents[clock].push(index);
+        continue;
+      }
       const bank = this.native.byCell.get(index);
       const dependent = bank === undefined ? index : this.native.banks[bank].owner;
       // All pins of this cell are visited together. A repeated input bit
@@ -217,6 +231,7 @@ export class Simulation {
   setTiming(timing: Timing, resetInputs: boolean) {
     if (resetInputs) { this.deposits.clear(); this.timeline.clear(); this.inputsAtTime = undefined; this.clockPeriods.clear(); }
     if (resetInputs || timing.period !== this.timing.period) this.invalidate(0);
+    this.activity = undefined;
     this.timing = timing;
   }
 
@@ -246,6 +261,7 @@ export class Simulation {
   }
 
   reuseInputs(previous: Simulation) {
+    this.activity = undefined;
     this.inputsAtTime = undefined;
     const byId = new Map(previous.inputs.map(input => [input.id, input]));
     for (const signal of this.inputs) {
@@ -299,11 +315,12 @@ export class Simulation {
   }
 
   private invalidate(start: number) {
+    this.activity = undefined;
     if (start > this.computed) return;
     let checkpoint = -1;
     for (const time of this.checkpoints.keys()) if (time < start && time > checkpoint) checkpoint = time;
     const saved = this.checkpoints.get(checkpoint);
-    this.state = saved ? copyState(saved, this.batch?.cache) : this.initialState();
+    this.state = saved ? copyState(saved, this.batch, this.batch?.cache) : this.initialState();
     if (saved) this.batch?.reset(saved.values, saved.memory, saved.packed);
     this.unchangedSnapshot = saved;
     for (const time of this.checkpoints.keys()) if (time > checkpoint) this.checkpoints.delete(time);
@@ -311,20 +328,36 @@ export class Simulation {
     for (const words of this.wordTraces.values()) for (const trace of words.values()) {
       trace.length = upperBound(trace, start - 1);
     }
-    for (let time = checkpoint + 1; time < start; time++) this.tick(time, false);
+    for (let time = checkpoint + 1; time < start; time++) {
+      time = this.nextActive(time, Math.ceil(start) - 1);
+      if (time < start) this.tick(time, false);
+    }
     this.computed = start - 1;
   }
 
-  advance(target: number, maxTicks = Infinity) {
+  // maxTicks limits simulated time. The worker separately limits how many
+  // active ticks it will evaluate before yielding to pending UI requests.
+  advance(target: number, maxTicks = Infinity, activeBudget = Infinity) {
     target = Math.min(target, this.timing.end, this.computed + maxTicks);
     const capacity = Math.max(3, Math.min(96, Math.floor(1_000_000 / Math.max(1, this.design.bitCount))));
     const checkpointInterval = Math.max(32, Math.ceil((this.timing.end + 1) / capacity));
-    for (let time = this.computed + 1; time <= target; time++) {
-      this.tick(time);
+    // Keep the original time budget and checkpoint positions even when an
+    // idle interval spans multiple calls to advance().
+    const end = this.computed + Math.floor(target - this.computed);
+    let boundary = Number.isInteger(this.computed)
+      ? this.computed + checkpointInterval - (this.computed + 1) % checkpointInterval : Infinity;
+    for (let time = this.computed + 1; time <= end && activeBudget > 0; time++) {
+      const limit = Math.min(boundary, end);
+      const active = this.nextActive(time, limit);
+      time = Math.min(active, limit);
+      if (active <= limit) {
+        this.tick(time);
+        activeBudget--;
+      }
       this.computed = time;
-      if ((time + 1) % checkpointInterval === 0) {
-        // Several checkpoint boundaries can pass with no circuit activity.
-        this.unchangedSnapshot ??= copyState(this.state);
+      if (time === boundary) {
+        boundary += checkpointInterval;
+        this.unchangedSnapshot ??= copyState(this.state, this.batch);
         this.checkpoints.set(time, this.unchangedSnapshot);
         if (this.checkpoints.size > capacity) this.checkpoints.delete(this.checkpoints.keys().next().value!);
       }
@@ -332,13 +365,23 @@ export class Simulation {
     return this.computed;
   }
 
-  private clockEdgeAt(time: number) {
+  private nextActive(start: number, limit: number) {
+    if (start === 0 || !this.inputsAtTime || this.globalFF.length || !Number.isInteger(start)) return start;
+    let next = Infinity;
     for (const index of this.clocks) {
       const half = (this.clockPeriods.get(this.inputs[index].id) ?? this.timing.period) / 2;
-      // Nonintegral periods use inputAt's original sampled-clock semantics.
-      if (!Number.isSafeInteger(half) || half <= 0 || time % half === 0) return true;
+      // Fractional half-periods require the original sampled clock.
+      if (!Number.isSafeInteger(half) || half <= 0) return start;
+      const phase = start % half;
+      if (phase === 0) return start;
+      next = Math.min(next, start + half - phase);
     }
-    return false;
+    if (!this.activity) {
+      const index = this.activity = new Activity(this.timing.end);
+      for (const events of [this.inputsAtTime, this.deposits, this.state.pending, this.state.storageEvents])
+        for (const time of events.keys()) index.add(time);
+    }
+    return Math.min(next, this.activity.next(start, Math.min(next, limit)));
   }
 
   private tick(time: number, record = true) {
@@ -364,7 +407,6 @@ export class Simulation {
     const due = this.state.pending.get(time);
     const storageDue = this.state.storageEvents.get(time);
     let edits = this.deposits.get(time);
-    if (!refreshInputs && !updates && !due && !storageDue && !edits && !this.globalFF.length && !this.clockEdgeAt(time)) return;
     this.unchangedSnapshot = undefined;
     const state = this.state;
     const { changed, touched, dirty, batch } = this;
@@ -391,6 +433,10 @@ export class Simulation {
     };
     const commit = ({ cell, values, token }: Event) => {
       if (token !== state.tokens[cell]) return;
+      if (Array.isArray(values)) {
+        drive(batch!.outputs[cell]!.bits, values, cell);
+        return;
+      }
       for (const pin of this.design.cells[cell].pins) {
         if (pin.direction === 'output' && values[pin.name]) drive(pin.bits, values[pin.name], cell);
       }
@@ -419,7 +465,10 @@ export class Simulation {
       }
       const events = state.storageEvents.get(time + delay);
       if (events) events.push(event);
-      else state.storageEvents.set(time + delay, [event]);
+      else {
+        state.storageEvents.set(time + delay, [event]);
+        this.activity?.add(time + delay);
+      }
     };
     if (storageDue) {
       state.storageEvents.delete(time);
@@ -474,7 +523,7 @@ export class Simulation {
           memory.words[edit.index]!.forEach((bit, i) => {
             const {cell, lane} = this.storage.get(bit as number)!;
             if (!written.has(cell)) {
-              state.memory[cell].state = state.memory[cell].state!.slice();
+              state.memory[cell] = { ...state.memory[cell], state: state.memory[cell].state!.slice() };
               written.add(cell);
             }
             state.memory[cell].state![lane] = edit.value[i];
@@ -499,14 +548,11 @@ export class Simulation {
         const cell = this.design.cells[index];
         const model = this.models[index];
         const pin = batch?.outputs[index];
-        let values: Record<string, Vector>;
+        let values: Event['values'];
         if (batch && pin) {
           if (!batch.changed[index]) continue;
-          const output = batch.result(index);
-          if (pin.name === 'Q') {
-            state.memory[index].state = output;
-            values = { Q: output };
-          } else values = { Y: output };
+          values = batch.result(index);
+          if (pin.name === 'Q') state.memory[index] = { state: values };
         } else if (model) {
           const read = (name: string) => cell.pins.find(pin => pin.name === name)?.bits.map(readBit) ?? [];
           values = model(read, state.memory[index]);
@@ -527,7 +573,10 @@ export class Simulation {
         else {
           const events = state.pending.get(time + delay);
           if (events) events.push(event);
-          else state.pending.set(time + delay, [event]);
+          else {
+            state.pending.set(time + delay, [event]);
+            this.activity?.add(time + delay);
+          }
         }
       }
       dirty.clear();

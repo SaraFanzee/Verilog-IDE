@@ -20,7 +20,7 @@ function fixture(shape: string): Design {
       { name: type.startsWith('$dff') ? 'Q' : 'Y', bits: output, direction: 'output' },
     ] });
   }
-  if (shape === 'counter') {
+  if (['counter', 'sparse', 'dense'].includes(shape)) {
     const clk = input('clk', 1), d = input('d', 8), q = bits(16), sum = bits(16);
     for (const bit of q) design.initial.set(bit, '0');
     cell('$add', { A: q, B: d }, sum);
@@ -46,14 +46,16 @@ function fixture(shape: string): Design {
 
 const [, , shape, backend, file, ram] = process.argv;
 const design = shape === 'ram' ? compile(JSON.parse(readFileSync(ram, 'utf8')), 'top') : fixture(shape);
-const end = shape === 'counter' ? 4095 : shape === 'wide' ? 127 : shape === 'ram' ? 1023 : 255;
+const end = ({ counter: 4095, sparse: 100_000, dense: 4095, wide: 127, ram: 1023 } as Record<string, number>)[shape] ?? 255;
 // Let all eleven read mux levels settle between successive addresses.
-const period = shape === 'ram' ? 128 : 16;
+const period = shape === 'ram' ? 128 : shape === 'sparse' ? 8192 : shape === 'dense' ? 2 : 16;
 const start = performance.now();
-const sim = new Simulation(design, { period, end }, backend === 'ts' ? 'ts' : 'auto');
+const sim = new Simulation(design, { period, end }, backend === 'ts' || backend === 'rust' ? backend : 'auto');
 const setupMs = performance.now() - start;
 const accelerated = sim.acceleratedCells;
-assert.equal(accelerated > 0, backend === 'rust');
+const tiny = shape === 'counter' || shape === 'sparse';
+assert.equal(accelerated > 0, backend !== 'ts' && !(backend === 'auto' && tiny));
+if (shape === 'dense') sim.setDelays({ $add: 0, $dff: 0 });
 const inputs = design.signals.filter(s => s.editable && !s.clock);
 const data = inputs.find(s => s.name === 'd')!;
 for (let t = 0; t <= end; t += period) {
