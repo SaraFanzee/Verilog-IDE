@@ -96,9 +96,10 @@ function valueTitle(value: Logic[], radix: Radix, text = formatValue(value, radi
   return text + ' (' + radixShort[radix] + (decimalUnknown ? ', ' + t('showingBinary') : '') + ')';
 }
 
-function layoutNodes(parts: Part[], nets: WireNet[], portWidths: Map<string, number>) {
-  const measure = document.createElement('canvas').getContext('2d')!;
-  measure.font = '10px ' + getComputedStyle(document.documentElement).getPropertyValue('--mono').trim();
+export function layoutNodes(parts: Part[], nets: WireNet[], portWidths: Map<string, number>,
+  measure: { font: string; measureText(text: string): { width: number } } = document.createElement('canvas').getContext('2d')!,
+  font = getComputedStyle(document.documentElement).getPropertyValue('--mono').trim()) {
+  measure.font = '10px ' + font;
   const byPin = new Map<string, number[]>();
   nets.forEach((net, i) => net.endpoints.forEach(endpoint => {
     if (!byPin.has(endpoint.key)) byPin.set(endpoint.key, []);
@@ -158,7 +159,7 @@ function layoutNodes(parts: Part[], nets: WireNet[], portWidths: Map<string, num
     }));
     return { box: { x: 0, y: 0, width, height }, ports, kind, part, barX };
   });
-  const elkNodes: ElkNode[] = nodes.map(({ box, ports }, index) => ({
+  const elkNodes: ElkNode[] = __RUST_PLACEMENT__ ? [] : nodes.map(({ box, ports }, index) => ({
     id: 'n' + index, width: box.width, height: box.height, layoutOptions: { 'elk.portConstraints': 'FIXED_POS' },
     ports: ports.map(({ at }, i) => ({ id: `n${index}p${i}`, x: at.point.x, y: at.point.y, width: 0, height: 0,
       layoutOptions: { 'elk.port.side': elkSide[at.side] } })),
@@ -168,13 +169,13 @@ function layoutNodes(parts: Part[], nets: WireNet[], portWidths: Map<string, num
     if (net !== undefined) ends[net].push({ part, port, at, direction: pin.direction });
   }));
   const edges: ElkExtendedEdge[] = [];
-  for (const endpoints of ends) {
+  if (!__RUST_PLACEMENT__) for (const endpoints of ends) {
     const source = endpoints.find(end => end.direction === 'output') ?? endpoints[0];
     for (const target of endpoints) if (source.part !== target.part) {
       edges.push({ id: 'e' + edges.length, sources: [`n${source.part}p${source.port}`], targets: [`n${target.part}p${target.port}`] });
     }
   }
-  measure.font = '11px ' + getComputedStyle(document.documentElement).getPropertyValue('--mono').trim();
+  measure.font = '11px ' + font;
   const labelLengths = nets.map(net => net.aliases.length && net.endpoints.length > 1
     ? Math.ceil((measure.measureText(wireLabelText(net)).width + 12) / grid) : 0);
   return { nodes, elkNodes, edges, ends, labelLengths };

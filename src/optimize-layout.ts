@@ -308,9 +308,30 @@ function optimizeRound(layout: Layout) {
   return { layout: { boxes: layout.boxes.map(b => ({ ...b, ...move(b) })), routes, width: x.size, height: y.size }, stable: false };
 }
 
+// Channel trunks can span thousands of pins. Check one promising segment
+// for an uninterrupted run before constructing a graph of every branch.
+// Only marked junctions split a segment. A negative result is inconclusive.
+function fitsOnTrunk(route: Route, required: number) {
+  const segment = route.segments.find(([a, b]) => distance(a, b) >= required);
+  if (!segment) return false;
+  const [a, b] = segment;
+  const axis = a.x === b.x ? 'y' : 'x';
+  const fixed = axis === 'x' ? 'y' : 'x';
+  const lo = Math.min(a[axis], b[axis]), hi = Math.max(a[axis], b[axis]);
+  const cuts: number[] = [];
+  for (const p of route.joints)
+    if (p[fixed] === a[fixed] && lo < p[axis] && p[axis] < hi) cuts.push(p[axis]);
+  let last = lo;
+  for (const cut of cuts.sort((a, b) => a - b)) {
+    if (cut - last >= required) return true;
+    last = cut;
+  }
+  return hi - last >= required;
+}
+
 // Insert space only between grid columns (or rows) that no component spans.
 // Moving all tracks at a cut together preserves pins, crossings and junctions.
-export function spaceWireLabels(layout: Layout, lengths: number[]): Layout {
+export function spaceWireLabels(layout: Layout, lengths: number[], channelTrunks = false): Layout {
   function axisPlan(axis: 'x' | 'y', size: 'width' | 'height') {
     const cuts = new Int32Array(layout[size] + 1);
     for (const box of layout.boxes) {
@@ -339,7 +360,7 @@ export function spaceWireLabels(layout: Layout, lengths: number[]): Layout {
   const x = axisPlan('x', 'width'), y = axisPlan('y', 'height');
   layout.routes.forEach((route, index) => {
     const required = lengths[index];
-    if (!required) return;
+    if (!required || (channelTrunks && route.joints.length > 32 && fitsOnTrunk(route, required))) return;
     let best: { axis: typeof x; cut: number; start: number; extra: number } | undefined;
     for (const path of routePaths(route)) for (let i = 1; i < path.length; i++) {
       const a = path[i - 1], b = path[i];

@@ -1,14 +1,26 @@
 import { createHash } from 'node:crypto';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { routeLargeGraph, routeNets } from '../../src/routing';
 import { spaceWireLabels, optimizeLayout } from '../../src/optimize-layout';
 import { circuit, detour } from './circuits';
 import { measure } from './metrics';
 import type { LayoutRequest, LayoutResult } from '../../src/layout-worker';
 
+import { compile } from '../../src/design';
+import { diagramConnections } from '../../src/schematic-nets';
+import { layoutNodes } from '../../src/schematic';
+
+function synthesized(file: string): LayoutRequest {
+  const design = compile(JSON.parse(readFileSync(file, 'utf8')), 'top');
+  const { parts, nets } = diagramConnections(design.scopes[0], design.signals);
+  const { nodes, elkNodes, edges, ends, labelLengths } = layoutNodes(parts, nets, new Map(),
+    { font: '', measureText: text => ({ width: text.length * 6 }) }, 'monospace');
+  return { boxes: nodes.map(n => n.box), kinds: nodes.map(n => n.kind), nodes: elkNodes, edges, groups: ends, labelLengths };
+}
+
 async function run() {
   const [, , shape, size, mode, output] = process.argv;
-  const data = shape === 'detour' ? detour() : circuit(shape, Number(size));
+  const data = shape === 'ram' ? synthesized(process.argv[6]) : shape === 'detour' ? detour() : circuit(shape, Number(size));
   // Load the Node adapter before defining self, otherwise ELK assumes a browser.
   const { Worker } = require('elkjs/lib/elk-worker.min.js');
   let result: LayoutResult | undefined;

@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 mod channels;
 mod optimize;
+mod placement;
 mod search;
 thread_local! {
     static INPUT: RefCell<Vec<i32>> = const { RefCell::new(Vec::new()) };
@@ -25,7 +26,7 @@ pub fn execute(op: u32) -> *const i32 {
             out.push(0);
             let mut input = Reader(data);
             match op {
-                0 => channels::route(&mut input, out),
+                0 | 3 => channels::route(&mut input, out, op == 3),
                 1 => optimize::round(&mut input, out),
                 2 => search::search(&mut input, out),
                 _ => unreachable!(),

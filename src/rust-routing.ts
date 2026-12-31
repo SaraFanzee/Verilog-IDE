@@ -47,19 +47,19 @@ class Reader {
 }
 
 const side = { right: 0, bottom: 1, left: 2, top: 3 };
-export function rustChannels(boxes: Box[], groups: RoutedEndpoint[][], kinds: string[], columns: number[][]): Layout | undefined {
+export function rustChannels(boxes: Box[], groups: RoutedEndpoint[][], kinds: string[], columns?: number[][]): Layout | undefined {
   if (!kernel) return;
-  const size = 3 + 4 * boxes.length + columns.length + groups.reduce((s, g) => s + 2 + 4 * g.length, 0);
-  const reader = call(0, size, words => {
+  const size = 3 + 3 * boxes.length + (columns ? boxes.length + columns.length : 0) + groups.reduce((s, g) => s + 2 + 4 * g.length, 0);
+  const reader = call(columns ? 0 : 3, size, words => {
     let i = 0;
     words[i++] = boxes.length;
     for (let j = 0; j < boxes.length; j++) {
       words[i++] = boxes[j].width;
       words[i++] = boxes[j].height;
-      words[i++] = Number(['input', 'output', 'clock', 'inout'].includes(kinds[j]));
+      words[i++] = kinds[j] === 'output' ? 2 : Number(['input', 'clock', 'inout'].includes(kinds[j]));
     }
-    words[i++] = columns.length;
-    for (const col of columns) {
+    words[i++] = columns?.length ?? 0;
+    for (const col of columns ?? []) {
       words[i++] = col.length;
       words.set(col, i);
       i += col.length;

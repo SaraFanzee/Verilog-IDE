@@ -3,15 +3,16 @@ import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 
 // Inline the portable module so the file:// worker needs no fetch, filesystem
 // access or native Node addon. A reference build can omit Rust entirely.
-export function routingDefines(backend = process.env.ROUTING_BACKEND || 'rust') {
-  if (backend === 'ts') return { __ROUTING_WASM__: '""' };
+export function routingDefines(backend = process.env.ROUTING_BACKEND || 'rust', placement = process.env.PLACEMENT_BACKEND || 'rust') {
+  if (!['rust', 'legacy'].includes(placement)) throw new Error('PLACEMENT_BACKEND must be rust or legacy');
+  if (backend === 'ts') return { __RUST_PLACEMENT__: 'false', __ROUTING_WASM__: '""' };
   if (backend !== 'rust') throw new Error('ROUTING_BACKEND must be rust or ts');
   mkdirSync('.test-output', { recursive: true });
   const wasm = '.test-output/router-' + process.pid + '.wasm';
   try {
     execFileSync('rustc', ['--edition', '2021', '--crate-type', 'cdylib', '--target', 'wasm32-unknown-unknown',
       '-O', '-C', 'strip=symbols', 'rust/lib.rs', '-o', wasm], { stdio: 'inherit' });
-    return { __ROUTING_WASM__: JSON.stringify(readFileSync(wasm).toString('base64')) };
+    return { __RUST_PLACEMENT__: String(placement === 'rust'), __ROUTING_WASM__: JSON.stringify(readFileSync(wasm).toString('base64')) };
   } catch (error) {
     if (error.code === 'ENOENT') throw new Error('Install Rust with wasm32-unknown-unknown or set ROUTING_BACKEND=ts.');
     throw error;

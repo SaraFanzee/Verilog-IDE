@@ -1,3 +1,4 @@
+import { feedbackPlacement, foldedPlacement } from './layout/placement';
 import { checkRoutingParity } from './layout/parity';
 import { measure } from './layout/metrics';
 import { defaultLint, extraLintArgs, levelFor, lintArgs, validConfig } from '../src/lint-config';
@@ -39,7 +40,11 @@ async function test(name: string, fn: () => unknown | Promise<unknown>) {
   console.log('OK', name);
 }
 
-if (process.env.ROUTING_BACKEND !== 'ts') await test('Rust and TypeScript agree on routing, rerouting and optimization', checkRoutingParity);
+if (process.env.ROUTING_BACKEND !== 'ts') {
+  await test('Rust and TypeScript agree on routing, rerouting and optimization', checkRoutingParity);
+  await test('folded ranks keep drivers to the left and shorten shared-control nets', foldedPlacement);
+  await test('Rust placement handles deep feedback, self loops, disconnected components and isolated ports', feedbackPlacement);
+}
 
 await test('source breadcrumbs skip comments, strings and definitions and keep unsaved modules', () => {
   const text = [
@@ -714,6 +719,19 @@ await test('crossing nets can swap adjacent components while leaving unrelated w
   assert.equal(routePaths(result.routes[0])[0].length, 2);
   assert.equal(routePaths(result.routes[1])[0].length, 2);
   assert.equal(result.routes[2], routes[2]);
+});
+
+await test('high-fanout label spacing respects every junction along a trunk', () => {
+  const joints = Array.from({ length: 40 }, (_, i) => ({ x: 8, y: 6 + 2 * i }));
+  const route: Route = {
+    joints, segments: [[{ x: 8, y: 86 }, { x: 8, y: 4 }],
+      ...joints.map((p): Route['segments'][number] => [p, { x: 10, y: p.y }])],
+  };
+  const layout = { boxes: [], width: 18, height: 90, routes: [route] };
+  const expanded = spaceWireLabels(layout, [6], true);
+  assert.notDeepEqual(expanded, layout);
+  assert.deepEqual(expanded, spaceWireLabels(layout, [6]));
+  assert.equal(spaceWireLabels(layout, [2], true), layout);
 });
 
 await test('short labeled wires share clearance without moving pins off their components', () => {

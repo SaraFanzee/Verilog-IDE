@@ -10,7 +10,7 @@ struct Part {
     y: i32,
     row: usize,
     col: usize,
-    external: bool,
+    kind: i32,
     neighbours: Vec<(usize, f64)>,
     left: Vec<(i32, usize)>,
     right: Vec<(i32, usize)>,
@@ -69,6 +69,12 @@ fn lanes(ids: &mut [usize], spans: &mut [Span]) -> i32 {
 }
 
 fn order(parts: &mut [Part], nets: &[Vec<End>], mut columns: Vec<Vec<usize>>) -> Vec<Vec<usize>> {
+    if columns
+        .iter()
+        .all(|col| col.len() <= 1 || parts[col[0]].kind != 0)
+    {
+        return columns;
+    }
     let mut rows = vec![0.; parts.len()];
     let mut score = rows.clone();
     let update = |col: &[usize], rows: &mut [f64]| {
@@ -99,7 +105,7 @@ fn order(parts: &mut [Part], nets: &[Vec<End>], mut columns: Vec<Vec<usize>>) ->
         let n = columns.len();
         for i in 0..n {
             let col = &mut columns[if pass % 2 == 0 { i } else { n - 1 - i }];
-            if col.len() < 2 || parts[col[0]].external {
+            if col.len() < 2 || parts[col[0]].kind != 0 {
                 continue;
             }
             for &p in col.iter() {
@@ -122,14 +128,19 @@ fn order(parts: &mut [Part], nets: &[Vec<End>], mut columns: Vec<Vec<usize>>) ->
     best
 }
 
-pub(super) fn route(input: &mut Reader, out: &mut Vec<i32>) {
+pub(super) fn route(input: &mut Reader, out: &mut Vec<i32>, place: bool) {
     let mut parts = input.list(|r| Part {
         w: r.int(),
         h: r.int(),
-        external: r.int() != 0,
+        kind: r.int(),
         ..Part::default()
     });
     let columns = input.list(|r| r.list(|r| r.index()));
+    let mut incoming = if place {
+        vec![vec![]; parts.len()]
+    } else {
+        vec![]
+    };
     let nets = input.list(|r| {
         let source = r.index();
         let group = r.list(|r| End {
@@ -143,6 +154,9 @@ pub(super) fn route(input: &mut Reader, out: &mut Vec<i32>) {
             let w = 1. / ((group.len() - 1) as f64).sqrt();
             for e in &group {
                 if source != e.part {
+                    if place {
+                        incoming[e.part].push((source, (1024. * w).ceil() as i64));
+                    }
                     parts[source].neighbours.push((e.part, w));
                     parts[e.part].neighbours.push((source, w));
                 }
@@ -150,6 +164,12 @@ pub(super) fn route(input: &mut Reader, out: &mut Vec<i32>) {
         }
         group
     });
+    let columns = if place {
+        super::placement::columns(&parts.iter().map(|p| p.kind).collect::<Vec<_>>(), &incoming)
+    } else {
+        columns
+    };
+    drop(incoming);
     let columns = order(&mut parts, &nets, columns);
     let rows = columns.iter().map(Vec::len).max().unwrap_or(0);
     for (c, col) in columns.iter().enumerate() {
@@ -255,19 +275,27 @@ pub(super) fn route(input: &mut Reader, out: &mut Vec<i32>) {
     }
     let mut height = 4;
     let mut gutter = vec![0; rows];
+    // Top/bottom stubs turn only into the gap to their right. Distinct
+    // columns have disjoint x ranges and can occupy the same gutter track.
+    let mut used = vec![0; columns.len()];
+    let mut assign_exits = |exits: &[(usize, usize)], base: i32| {
+        let mut depth = 0;
+        for &(g, e) in exits {
+            let end = &mut nets[g][e];
+            let c = if place { parts[end.part].col } else { 0 };
+            used[c] = used[c].max(base) + 1;
+            end.exit = Some(used[c] - 1);
+            depth = depth.max(used[c] - base);
+        }
+        depth
+    };
     for r in 0..rows {
         // Direction ids are east, south, west, north.
-        for &(g, e) in &exits[r][1] {
-            nets[g][e].exit = Some(height);
-            height += 1;
-        }
+        height += assign_exits(&exits[r][1], height);
         let h = heights[r];
         heights[r] = height;
         height += h + 2;
-        for &(g, e) in &exits[r][0] {
-            nets[g][e].exit = Some(height);
-            height += 1;
-        }
+        height += assign_exits(&exits[r][0], height);
         gutter[r] = height;
         height += lanes(&mut bridges[r], &mut spans) + 3;
     }
