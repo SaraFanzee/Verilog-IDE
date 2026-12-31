@@ -84,7 +84,7 @@ Windows and Linux packages bundle the synthesis and lint tools. Linux requires a
 
 For development, use Node.js 22 or later and an [OSS CAD Suite](https://github.com/YosysHQ/oss-cad-suite-build/releases) build with Yosys and `read_slang`, standalone slang, and ABC. Add the tools to `PATH` or set `VERILOG_IDE_TOOLCHAIN` to the suite directory.
 
-The layout worker bundles a WebAssembly module compiled from Rust. For development, install [Rust](https://rustup.rs/) and add the target below. Packaged applications need no Rust installation. Set `PLACEMENT_BACKEND=legacy` to build the previous ELK and large-graph placement paths with Rust routing. Set `ROUTING_BACKEND=ts` to restore both legacy placement and TypeScript routing.
+The layout and simulation workers each bundle a WebAssembly module compiled from Rust. For development, install [Rust](https://rustup.rs/) and add the target below. Packaged applications need no Rust installation. Set `PLACEMENT_BACKEND=legacy` to build the previous ELK and large-graph placement paths with Rust routing. Set `SIMULATION_BACKEND=ts` to switch only the simulator to TypeScript. Set `ROUTING_BACKEND=ts` to restore legacy placement and TypeScript routing and simulation. An explicit `SIMULATION_BACKEND=rust` overrides that simulation default.
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -95,6 +95,8 @@ npm start
 ```
 
 Run `npm run bench:layout` to measure layout time, peak process memory, wire length, bends, crossings and drawing area. The benchmark runs each case three times in separate processes and writes samples and medians to `output/layout.json`. Use `npm run bench:layout -- 3 --placement` to compare both placement engines with Rust routing, including a Yosys-mapped RAM. See the [TypeScript baseline](test/layout/baseline.json).
+
+Rust evaluates batches of common gates, muxes, tri-state buffers, adders, subtractors and D flip-flops with optional enable. TypeScript handles other models and event scheduling. Run `npm run bench:simulation -- 5` to compare setup, simulation, replay and all bit histories. See the [simulation benchmarks](test/simulation/README.md).
 
 Run `npm run build` and then `node_modules/.bin/electron test/electron-smoke.cjs` for desktop integration tests covering the editor, live lint, synthesis, simulation controls, language switching, and narrow layouts.
 

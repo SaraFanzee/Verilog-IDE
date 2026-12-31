@@ -75,3 +75,29 @@ Run the standalone rank tests from the project root after building.
 rustc --edition 2021 --test rust/placement.rs -o .test-output/placement-tests
 .test-output/placement-tests
 ```
+
+## Four-state simulation kernel
+
+`simulation.rs` is a separate crate embedded in the simulation worker.
+`src/rust-simulation.ts` compiles the pin mapping once per design. Each
+simulation has an independent Wasm instance. The two buffers are allocated
+before creating any JS views and do not grow during evaluation.
+
+- The word buffer starts with a table of program offsets indexed by cell ID.
+  Offset zero delegates to TypeScript. Each entry contains the opcode, width,
+  cache offset, control index, enable index and one pair of operand indices
+  per output lane. The final region holds the current batch of dirty IDs.
+- The byte buffer contains settled signals, constants 0/1/X/Z encoded as
+  0/1/2/3, change flags by cell ID and a cache. Each cache entry holds the
+  previous control level followed by the most recently requested output.
+  A control level of 4 marks the first evaluation, even for an initialized Q.
+- Each batch reads the same settled inputs. TypeScript processes the results
+  and remaining models in the original order, including inertial delay
+  cancellation, multi-driver resolution and the 128-delta limit. Checkpoints
+  copy the cache. Rewind restores both cache and settled inputs. Deposits
+  update the cached Q and invalidate earlier events through the same tokens.
+
+Select `SIMULATION_BACKEND=ts` at build time to omit this module. The default
+test suite compares both implementations in the same process. See the
+[simulation fixtures](../test/simulation/README.md) for separate-process
+benchmarks that include instantiation and waveform checks.

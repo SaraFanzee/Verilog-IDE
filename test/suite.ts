@@ -1,3 +1,4 @@
+import { clockParity, fourStateParity } from './simulation/parity';
 import { feedbackPlacement, foldedPlacement } from './layout/placement';
 import { checkRoutingParity } from './layout/parity';
 import { measure } from './layout/metrics';
@@ -38,6 +39,11 @@ function source(text: string): Source { return { id: 'test', name: 'test design.
 async function test(name: string, fn: () => unknown | Promise<unknown>) {
   await fn();
   console.log('OK', name);
+}
+
+if ((process.env.SIMULATION_BACKEND || process.env.ROUTING_BACKEND) !== 'ts') {
+  await test('Rust and TS agree on four-state vectors, signed arithmetic and mixed delta cycles', fourStateParity);
+  await test('Rust and TS agree on clock polarities, delayed outputs, deposits and replay', clockParity);
 }
 
 if (process.env.ROUTING_BACKEND !== 'ts') {

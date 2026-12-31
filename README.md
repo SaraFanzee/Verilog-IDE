@@ -105,7 +105,7 @@
 
 开发环境使用 Node.js 22 或更新版本。安装与目标系统匹配的 [OSS CAD Suite](https://github.com/YosysHQ/oss-cad-suite-build/releases)，确保包含带 `read_slang` 的 Yosys、独立的 slang 和 ABC。可将工具添加到 `PATH`，或设置 `VERILOG_IDE_TOOLCHAIN` 指向套件根目录。
 
-布局 Worker 默认使用 Rust 编译的 WebAssembly。开发时安装 [Rust](https://rustup.rs/) 并添加下列编译目标，发行包用户无需安装 Rust。构建时将 `PLACEMENT_BACKEND` 设为 `legacy` 可恢复原来的 ELK 和大图分层流程，同时保留 Rust 布线。将 `ROUTING_BACKEND` 设为 `ts` 可同时恢复原有布局和 TypeScript 布线。
+布局和仿真 Worker 默认使用 Rust 编译的 WebAssembly。开发时安装 [Rust](https://rustup.rs/) 并添加下列编译目标，发行包用户无需安装 Rust。构建时将 `PLACEMENT_BACKEND` 设为 `legacy` 可恢复原来的 ELK 和大图分层流程，同时保留 Rust 布线。将 `SIMULATION_BACKEND` 设为 `ts` 可单独恢复 TypeScript 仿真。将 `ROUTING_BACKEND` 设为 `ts` 可恢复原有布局和 TypeScript 布线，此时仿真也默认使用 TypeScript，可用 `SIMULATION_BACKEND=rust` 单独启用 Rust 仿真。
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -116,6 +116,8 @@ npm start
 ```
 
 运行 `npm run bench:layout` 可测量布局布线耗时、进程峰值内存、线长、折点、交叉和图纸面积。每组默认独立运行三次，原始数据和中位数写入 `output/layout.json`。运行 `npm run bench:layout -- 3 --placement` 可在同一套 Rust 布线算法下比较新旧布局，包含 Yosys 综合的 RAM。详见[测试方法和基准结果](test/layout/README.md)。
+
+仿真器用 Rust 批量计算常用逻辑门、多路选择器、三态缓冲器、加减器及普通和带使能触发器，其他模型和事件调度仍使用 TypeScript。运行 `npm run bench:simulation -- 5` 可比较两种配置的初始化、推进、回放耗时和逐位波形。详见[仿真基准与验证结果](test/simulation/README.md)。
 
 打包命令会校验 Electron 下载文件，在 `release/` 创建带工具链的压缩包。Windows 需要系统自带的 `tar.exe`。Linux 构建需要 `unzip`、`tar` 和 `curl`（若 Electron ZIP 未缓存）。在 Linux 上制作 Windows 包还需要 `zip` 和 Windows x64 工具链。也可在 Windows 上用原生 Linux 工具链 tarball 交叉打包。
 

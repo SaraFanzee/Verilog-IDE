@@ -1,5 +1,6 @@
 import type { Deposit } from './memory';
 import { LocalizedError, message } from './i18n';
+import { compileBatch } from './rust-simulation';
 import { makeCell } from './cells';
 import type { CellMemory } from './cells';
 import type { Design, Logic, Signal, Vector } from './design';
@@ -11,6 +12,9 @@ export interface Timing { end: number; period: number }
 export interface Change<T> { time: number; value: T }
 interface Event { cell: number; values: Record<string, Vector>; token: number }
 interface Snapshot {
+  // The live snapshot points into Wasm. Checkpoints own independent copies
+  // of prior clock levels and requested outputs, including pending Q.
+  packed?: Uint8Array;
   values: Logic[];
   drivers: (Logic | Map<number, Logic>)[];
   memory: CellMemory[];
@@ -37,11 +41,11 @@ function driveBit(state: Snapshot, bit: number, driver: number, value: Logic) {
 
 // Cell models replace output vectors. Deposits also copy Q before writing,
 // so snapshots may share the vectors and the corresponding immutable events.
-function copyState(state: Snapshot): Snapshot {
+function copyState(state: Snapshot, packed = state.packed?.slice()): Snapshot {
   const pending = new Map<number, Event[]>();
   for (const [time, events] of state.pending) pending.set(time, events.slice());
   return {
-    values: state.values.slice(),
+    packed, values: state.values.slice(),
     drivers: state.drivers.map(d => typeof d === 'string' ? d : new Map(d)),
     // All sequential cells have initialized their state by the end of tick 0.
     // Combinational cells never write to their empty memory objects.
@@ -122,6 +126,7 @@ export class Simulation {
   private readonly checkpoints = new Map<number, Snapshot>();
   private unchangedSnapshot?: Snapshot;
   private readonly dependents: number[][];
+  private readonly batch: ReturnType<typeof compileBatch>;
   private readonly models: (ReturnType<typeof makeCell> | undefined)[];
   private readonly native: ReturnType<typeof memoryBanks>;
   // Keep word histories sparse. A large, unmapped RAM need not allocate
@@ -131,7 +136,7 @@ export class Simulation {
   private state: Snapshot;
   computed = -1;
 
-  constructor(readonly design: Design, public timing: Timing) {
+  constructor(readonly design: Design, public timing: Timing, backend: 'auto' | 'ts' = 'auto') {
     this.changed = new IndexSet(design.bitCount);
     this.touched = new IndexSet(design.bitCount);
     this.dirty = new IndexSet(design.cells.length);
@@ -151,7 +156,8 @@ export class Simulation {
     for (const m of design.memories ?? []) if (m.native) {
       this.wordTraces.set(this.native.byCell.get(m.native.cell)!, new Map());
     }
-    this.models = design.cells.map((part, i) => this.native.byCell.has(i) ? undefined : makeCell(part));
+    this.batch = backend === 'ts' ? undefined : compileBatch(design);
+    this.models = design.cells.map((part, i) => this.batch?.outputs[i] || this.native.byCell.has(i) ? undefined : makeCell(part));
     this.dependents = Array.from({ length: design.bitCount }, () => []);
     for (const [index, cell] of design.cells.entries()) {
       for (const pin of cell.pins) if (pin.direction === 'output') pin.bits.forEach(countDriver);
@@ -162,12 +168,23 @@ export class Simulation {
       if (design.memories?.length) cell.pins.find(p => p.name === 'Q')?.bits.forEach((bit, lane) => {
         if (typeof bit === 'number') this.storage.set(bit, { cell: index, lane });
       });
-      const bits = new Set(cell.pins.filter(pin => pin.direction !== 'output').flatMap(pin => pin.bits));
       const bank = this.native.byCell.get(index);
       const dependent = bank === undefined ? index : this.native.banks[bank].owner;
-      for (const bit of bits) if (typeof bit === 'number') this.dependents[bit].push(dependent);
+      // All pins of this cell are visited together. A repeated input bit
+      // already ends in this dependent, even across different ports.
+      for (const pin of cell.pins) {
+        if (pin.direction === 'output') continue;
+        for (const bit of pin.bits) if (typeof bit === 'number') {
+          const list = this.dependents[bit];
+          if (!list.length || list[list.length - 1] !== dependent) list.push(dependent);
+        }
+      }
     }
     this.state = this.initialState();
+  }
+
+  get acceleratedCells() {
+    return this.batch?.outputs.filter(Boolean).length ?? 0;
   }
 
   private initialState(): Snapshot {
@@ -192,6 +209,8 @@ export class Simulation {
       pin.bits.forEach((bit, i) => seed(bit, index, pin.name === 'Q' ? state.memory[index].state?.[i] ?? 'x' : 'x'));
     }
     state.values = state.drivers.map(resolveDrivers);
+    this.batch?.reset(state.values, state.memory);
+    state.packed = this.batch?.cache;
     return state;
   }
 
@@ -284,7 +303,8 @@ export class Simulation {
     let checkpoint = -1;
     for (const time of this.checkpoints.keys()) if (time < start && time > checkpoint) checkpoint = time;
     const saved = this.checkpoints.get(checkpoint);
-    this.state = saved ? copyState(saved) : this.initialState();
+    this.state = saved ? copyState(saved, this.batch?.cache) : this.initialState();
+    if (saved) this.batch?.reset(saved.values, saved.memory, saved.packed);
     this.unchangedSnapshot = saved;
     for (const time of this.checkpoints.keys()) if (time > checkpoint) this.checkpoints.delete(time);
     for (const trace of this.traces) trace.length = upperBound(trace, start - 1);
@@ -347,7 +367,7 @@ export class Simulation {
     if (!refreshInputs && !updates && !due && !storageDue && !edits && !this.globalFF.length && !this.clockEdgeAt(time)) return;
     this.unchangedSnapshot = undefined;
     const state = this.state;
-    const { changed, touched, dirty } = this;
+    const { changed, touched, dirty, batch } = this;
     changed.clear();
     touched.clear();
     dirty.clear();
@@ -363,6 +383,7 @@ export class Simulation {
         const value = resolveDrivers(state.drivers[bit]);
         if (value === state.values[bit]) continue;
         state.values[bit] = value;
+        batch?.settle(bit, value);
         changed.add(bit);
         for (const dependent of this.dependents[bit]) dirty.add(dependent);
       }
@@ -461,7 +482,8 @@ export class Simulation {
         }
         for (const cell of written) {
           const q = state.memory[cell].state!;
-          state.requested[cell] = q.join('');
+          if (batch?.outputs[cell]) batch.writeQ(cell, q);
+          else state.requested[cell] = q.join('');
           state.tokens[cell]++;
           drive(this.design.cells[cell].pins.find(p => p.name === 'Q')!.bits, q, cell);
         }
@@ -472,10 +494,26 @@ export class Simulation {
       if (delta >= 128) throw new LocalizedError(message('unstableFeedback', { time }));
       // Even zero-delay commits only touch drivers. New dirty cells are
       // collected by settle() after the entire batch has read its inputs.
+      batch?.evaluate(dirty.items);
       for (const index of dirty.items) {
         const cell = this.design.cells[index];
         const model = this.models[index];
-        if (!model) {
+        const pin = batch?.outputs[index];
+        let values: Record<string, Vector>;
+        if (batch && pin) {
+          if (!batch.changed[index]) continue;
+          const output = batch.result(index);
+          if (pin.name === 'Q') {
+            state.memory[index].state = output;
+            values = { Q: output };
+          } else values = { Y: output };
+        } else if (model) {
+          const read = (name: string) => cell.pins.find(pin => pin.name === name)?.bits.map(readBit) ?? [];
+          values = model(read, state.memory[index]);
+          const encoded = encodeOutputs(values);
+          if (state.requested[index] === encoded) continue;
+          state.requested[index] = encoded;
+        } else {
           const bank = this.native.byCell.get(index)!;
           const layout = this.native.banks[bank];
           if (index === layout.owner) evaluateBank(layout, state.banks[bank], readBit,
@@ -483,11 +521,6 @@ export class Simulation {
             (port, value) => scheduleStorage({ cell: port.cell, bits: port.data, value }, this.delay(port.type)));
           continue;
         }
-        const read = (name: string) => cell.pins.find(pin => pin.name === name)?.bits.map(readBit) ?? [];
-        const values = model(read, state.memory[index]);
-        const encoded = encodeOutputs(values);
-        if (state.requested[index] === encoded) continue;
-        state.requested[index] = encoded;
         const event = { cell: index, values, token: ++state.tokens[index] };
         const delay = this.delay(cell.type);
         if (delay === 0) commit(event);
