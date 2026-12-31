@@ -117,6 +117,8 @@ npm start
 
 运行 `npm run bench:layout` 可测量布局布线耗时、进程峰值内存、线长、折点、交叉和图纸面积。每组默认独立运行三次，原始数据和中位数写入 `output/layout.json`。运行 `npm run bench:layout -- 3 --placement` 可在同一套 Rust 布线算法下比较新旧布局，包含 Yosys 综合的 RAM。详见[测试方法和基准结果](test/layout/README.md)。
 
+运行 `npm run bench:rendering -- 3` 可在 Electron 中测量电路图首次显示、平移缩放、连线点击、信号刷新和渲染进程内存。详见[电路图渲染基准](test/rendering/README.md)。
+
 仿真器可用 Rust 批量计算常用逻辑门、多路选择器、三态缓冲器、加减器及普通和带使能触发器。加载时会根据规模及预计时钟边沿数为小电路选择 TypeScript。事件调度会跳过空闲时段。运行 `npm run bench:simulation -- 5` 可对比 TypeScript 和 Rust 求值，运行 `npm run bench:simulation -- 7 --schedule` 可对比第四阶段与当前默认配置。详见[仿真基准与验证结果](test/simulation/README.md)。
 
 打包命令会校验 Electron 下载文件，在 `release/` 创建带工具链的压缩包。Windows 需要系统自带的 `tar.exe`。Linux 构建需要 `unzip`、`tar` 和 `curl`（若 Electron ZIP 未缓存）。在 Linux 上制作 Windows 包还需要 `zip` 和 Windows x64 工具链。也可在 Windows 上用原生 Linux 工具链 tarball 交叉打包。

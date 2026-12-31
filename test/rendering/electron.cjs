@@ -1,0 +1,109 @@
+const assert = require('node:assert/strict');
+const { mkdirSync, writeFileSync } = require('node:fs');
+const { join, resolve } = require('node:path');
+const { pathToFileURL } = require('node:url');
+const { app, BrowserWindow, net, protocol } = require('electron');
+
+const dir = resolve(process.argv.at(-2));
+const input = process.argv.at(-1);
+const profile = join(dir, 'profile-' + process.pid);
+mkdirSync(profile);
+app.setPath('userData', profile);
+protocol.registerSchemesAsPrivileged([{ scheme: 'verilog-ide', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
+
+app.whenReady().then(async () => {
+  protocol.handle('verilog-ide', request => {
+    const url = new URL(request.url);
+    if (url.hostname !== 'workbench') return new Response(null, { status: 404 });
+    if (url.pathname === '/index.html') return new Response(`<!doctype html><meta charset="utf-8">
+      <link rel="stylesheet" href="renderer.css">
+      <div hidden><span id="legend"></span><div id="logic-colors"></div><div id="part-colors"></div>
+      <div id="canvas-colors"></div><button id="colors"></button><dialog id="color-dialog"></dialog></div>
+      <div id="schematic"></div><script src="renderer.js"></script>`, { headers: { 'Content-Type': 'text/html' } });
+    if (!['/renderer.js', '/renderer.css', '/layout-worker.js', '/ram.json'].includes(url.pathname))
+      return new Response(null, { status: 404 });
+    return net.fetch(pathToFileURL(join(dir, url.pathname.slice(1))).href);
+  });
+  const win = new BrowserWindow({ width: 1200, height: 720, useContentSize: true, frame: false,
+    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false } });
+  const wc = win.webContents;
+  wc.on('render-process-gone', (_, details) => { console.error(details); app.exit(1); });
+  const errors = [];
+  wc.on('console-message', details => {
+    if (details.level === 'error') errors.push(details.message);
+  });
+  await win.loadURL('verilog-ide://workbench/index.html');
+  win.focus();
+  const run = script => wc.executeJavaScript('bench.' + script);
+  const memory = () => app.getAppMetrics().find(p => p.pid === wc.getOSProcessId()).memory.workingSetSize / 1024;
+  await run('prepare(' + JSON.stringify(input) + ')');
+  const empty = (await wc.capturePage()).toBitmap();
+  const initialMiB = memory();
+  let peak = initialMiB;
+  const poll = setInterval(() => {
+    peak = Math.max(peak, memory());
+    if (peak > 6912) { console.error('Renderer exceeded 6.75 GiB'); app.exit(1); }
+  }, 100);
+  // Two animation callbacks may still leave the previous frame in the
+  // compositor. Exclude the small "layout running" message from detection.
+  async function capture(previous, start, high) {
+    for (let attempts = 1; attempts <= 300; attempts++) {
+      const image = await wc.capturePage();
+      const ms = performance.now() - start;
+      const pixels = image.toBitmap();
+      assert.equal(pixels.length, previous.length);
+      let changed = 0, colored = 0;
+      // NativeImage uses BGRA on these platforms. Allow antialiasing of
+      // blue low and green high wires, rejecting blank or stale frames.
+      for (let i = 0; i < pixels.length; i += 4) {
+        if (pixels.readUInt32LE(i) === previous.readUInt32LE(i)) continue;
+        changed++;
+        const b = pixels[i], g = pixels[i + 1], r = pixels[i + 2];
+        if (high ? g > b + 2 && g > r + 20 : b > g && b > r + 28 && g > r + 14) colored++;
+      }
+      if (changed >= 5000 && colored >= 1000) return { image, ms, changed, colored, attempts };
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    throw Error('No visible diagram change');
+  }
+  const start = performance.now();
+  const timing = await run('show()');
+  const { image, ms: firstMs, changed, colored, attempts: captures } = await capture(empty, start, false);
+  const firstMiB = memory();
+  console.log('First view', Math.round(firstMs), 'ms', Math.round(firstMiB), 'MiB', timing);
+  const signals = await run('signals()');
+  const beforeRefresh = image.toBitmap();
+  const denseStart = performance.now();
+  const dense = await run('dense()');
+  const refreshed = await capture(beforeRefresh, denseStart, true);
+  console.log('Signal refresh', Math.round(refreshed.ms), 'ms', signals, dense);
+  const send = (type, point) => wc.sendInputEvent({ type, ...point, button: 'left', clickCount: 1 });
+  const point = await run('target()');
+  send('mouseMove', point);
+  await run('settle()');
+  const click = performance.now();
+  send('mouseDown', point);
+  send('mouseUp', point);
+  await run('clicked()');
+  const clickMs = performance.now() - click;
+  send('mouseDown', point);
+  await run('pressed()');
+  const pan = await run('pan()');
+  send('mouseUp', point);
+  await run('released()');
+  console.log('Click', Math.round(clickMs), 'ms, pan', pan.panFps.toFixed(2), 'fps', Math.round(memory()), 'MiB');
+  const zoom = await run('zoom()');
+  console.log('Zoom', zoom.zoomFps.toFixed(1), 'fps', Math.round(memory()), 'MiB');
+  const peakMiB = Math.max(peak, firstMiB, memory());
+  const checks = await run('verify()');
+  clearInterval(poll);
+  assert.deepEqual(errors, []);
+  const environment = { electron: process.versions.electron, chrome: process.versions.chrome,
+    size: image.getSize(), gpu: app.getGPUFeatureStatus().gpu_compositing };
+  const result = { environment, ...timing, firstMs, initialMiB, firstMiB, peakMiB,
+    changed, captures, lowPixels: colored, highPixels: refreshed.colored, denseCaptures: refreshed.attempts,
+    clickMs, ...pan, ...zoom, ...signals, ...dense, denseVisibleMs: refreshed.ms, ...checks };
+  writeFileSync(join(dir, 'diagram.png'), image.toPNG());
+  writeFileSync(join(dir, 'result.json'), JSON.stringify(result, (_, v) => typeof v === 'number' ? +v.toFixed(2) : v));
+  app.quit();
+}).catch(error => { console.error(error); app.exit(1); });

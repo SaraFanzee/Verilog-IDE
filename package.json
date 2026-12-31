@@ -13,6 +13,7 @@
     "test": "node scripts/test.mjs",
     "bench:simulation": "node scripts/bench-simulation.mjs",
     "bench:layout": "node scripts/bench-layout.mjs",
+    "bench:rendering": "node scripts/bench-rendering.mjs",
     "package": "npm run build && node scripts/package.mjs",
     "release:notes": "node scripts/release-notes.mjs"
   },
