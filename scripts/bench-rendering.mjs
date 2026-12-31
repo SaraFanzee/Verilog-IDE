@@ -8,6 +8,7 @@ import { routingDefines } from './routing.mjs';
 
 const args = process.argv.slice(2);
 const runs = Number(args.find(arg => !arg.startsWith('--')) ?? 3);
+const baseline = args.includes('--compare') ? JSON.parse(await readFile('test/rendering/baseline.json', 'utf8')) : undefined;
 const inputs = ['1000', '10000', 'ram', '50000', '100000'];
 const cases = args.find(arg => arg.startsWith('--cases='))?.slice(8).split(',') ?? inputs;
 if (!Number.isSafeInteger(runs) || runs < 1 || cases.some(c => !inputs.includes(c)))
@@ -47,7 +48,10 @@ try {
       const { environment, ...metrics } = sample;
       if (trial === 1) await copyFile(join(dir, 'diagram.png'), 'output/rendering-' + input + '.png');
       report.environment = environment;
-      if (group.length && ['cells', 'parts', 'wires', 'dots', 'nodes', 'geometry'].some(key => metrics[key] !== group[0][key]))
+      if (trial === 1) await copyFile(join(dir, 'detail.png'), 'output/rendering-' + input + '-detail.png');
+      const reference = baseline ? baseline.samples.find(s => s.input === input) : group[0];
+      if (baseline && !reference) throw Error('Missing rendering baseline for ' + input);
+      if (reference && ['cells', 'parts', 'wires', 'dots', 'geometry'].some(key => metrics[key] !== reference[key]))
         throw Error('Inconsistent diagram for ' + input);
       group.push(metrics);
       report.samples.push({ input, trial, ...metrics });

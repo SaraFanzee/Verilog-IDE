@@ -1,3 +1,4 @@
+import { viewportCoverage } from './rendering/viewport';
 import { clockSchedule, restoredSchedule, sampledEnable, sparseSchedule, workerBudget, narrowArithmetic } from './simulation/scheduling';
 import { clockParity, fourStateParity } from './simulation/parity';
 import { feedbackPlacement, foldedPlacement } from './layout/placement';
@@ -42,6 +43,7 @@ async function test(name: string, fn: () => unknown | Promise<unknown>) {
   console.log('OK', name);
 }
 
+await test('schematic viewport covers preview, long crossings, large pans and detail transitions', viewportCoverage);
 const hasRustSimulation = (process.env.SIMULATION_BACKEND || process.env.ROUTING_BACKEND) !== 'ts';
 await test('worker budgets count active ticks independently of simulated time', workerBudget);
 await test('narrow add and subtract match BigInt across signs, widths and unknowns', narrowArithmetic);

@@ -117,7 +117,7 @@ npm start
 
 运行 `npm run bench:layout` 可测量布局布线耗时、进程峰值内存、线长、折点、交叉和图纸面积。每组默认独立运行三次，原始数据和中位数写入 `output/layout.json`。运行 `npm run bench:layout -- 3 --placement` 可在同一套 Rust 布线算法下比较新旧布局，包含 Yosys 综合的 RAM。详见[测试方法和基准结果](test/layout/README.md)。
 
-运行 `npm run bench:rendering -- 3` 可在 Electron 中测量电路图首次显示、平移缩放、连线点击、信号刷新和渲染进程内存。详见[电路图渲染基准](test/rendering/README.md)。
+大电路的全图视角采用简化符号，放大后按视区恢复细节。运行 `npm run bench:rendering -- 3` 可在 Electron 中测量首次显示、平移缩放、连线点击、信号刷新和渲染进程内存。加上 `--compare` 可对照第六阶段记录的元件位置、连线路径和接点。详见[电路图渲染基准与对照结果](test/rendering/README.md)。
 
 仿真器可用 Rust 批量计算常用逻辑门、多路选择器、三态缓冲器、加减器及普通和带使能触发器。加载时会根据规模及预计时钟边沿数为小电路选择 TypeScript。事件调度会跳过空闲时段。运行 `npm run bench:simulation -- 5` 可对比 TypeScript 和 Rust 求值，运行 `npm run bench:simulation -- 7 --schedule` 可对比第四阶段与当前默认配置。详见[仿真基准与验证结果](test/simulation/README.md)。
 

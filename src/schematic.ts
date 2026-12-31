@@ -10,12 +10,14 @@ import { diagramConnections, diagramFeedthroughs } from './schematic-nets';
 import type { WireNet } from './schematic-nets';
 import { blockGlyphs, gateKinds, isSelector, outputInvertedGates, symbolKind, symbolShape } from './symbols';
 import type { CriticalPath } from './critical-path';
+import { bounds, intersects, viewport, type Viewport } from './schematic-viewport';
 import { routeBranch, routePaths } from './routing';
 
 export type Palette = Record<Logic, string>;
 export const defaultPalette: Palette = { '0': '#638ba4', '1': '#5ae9bd', x: '#f3b966', z: '#bd9df7' };
 const ns = 'http://www.w3.org/2000/svg';
 const grid = 8;
+const overviewZoom = .15;
 const px = (value: number) => value * grid;
 const gateWidth = 9;
 const pinLabelInset = { left: 13, right: 12 };
@@ -61,7 +63,8 @@ interface WireShape {
   delay: string;
   stroke: SVGElement;
   dots: SVGCircleElement[];
-  title: SVGTitleElement;
+  junctions?: SVGPathElement;
+  title?: SVGTitleElement;
   aliases?: { signals: Signal[]; radices: Radix[] };
   radix?: Radix;
   color?: string;
@@ -74,8 +77,21 @@ function exactAliases(net: WireNet) {
     return bits?.length === net.localBits.length && bits.every((bit, i) => bit === net.localBits[i]);
   });
 }
-interface Contact { part: Part; group: SVGGElement; pin: Slot['pin']; point: Point; edge: Point }
-interface Trace { route: Route; contacts: Contact[]; net: WireNet }
+interface Contact { part: Part; pin: Slot['pin']; point: Point; edge: Point }
+interface Trace {
+  route: Route;
+  contacts: Contact[];
+  net: WireNet;
+  strokes?: { d: string; box: Box }[];
+  label?: [Point, Point];
+}
+interface Scene {
+  nodes: LayoutNode[];
+  signals: Map<string, Signal>;
+  virtual: boolean;
+  traces: Trace[];
+  window?: Viewport;
+}
 // Routing and label placement use the grid. Only the SVG endpoints move to the
 // artwork, along the same axis as the first and last segments.
 const pointKey = (point: Point) => point.x + ',' + point.y;
@@ -84,6 +100,70 @@ function wirePath(points: Point[], from?: Point, to?: Point) {
     const edge = i === 0 ? from : i === points.length - 1 ? to : undefined;
     return `${i ? 'L' : 'M'} ${edge?.x ?? px(p.x)} ${edge?.y ?? px(p.y)}`;
   }).join(' ');
+}
+
+function artwork({ box, kind, barX }: LayoutNode) {
+  const width = px(box.width);
+  const height = px(box.height);
+  const gate = gateKinds.has(kind);
+  // Keep terminals on the integer routing grid; scale the artwork exactly.
+  const selector = isSelector(kind);
+  const sx = gate ? 1.5 : selector ? .75 : 1;
+  const baseWidth = gate ? px(gateWidth) / sx : kind === 'tribuf' ? triBufferWidth : selector ? (width - 2) / sx : width;
+  const inset = gate ? 0 : (width - baseWidth * sx) / 2;
+  const localX = (x: number) => inset + x * sx;
+  const transform = `translate(${inset} 0) scale(${sx} 1)`;
+  const shape = symbolShape(kind, baseWidth, height);
+  const bodyTip = localX(shape.tip);
+  const outputTip = bodyTip + (shape.inverted ? 2 * bubbleRadius : 0);
+  const bar = barX === undefined ? undefined : px(barX);
+  return { width, height, gate, selector, localX, shape, bodyTip, bar, transform,
+    terminal({ pin, at }: Slot, signal: boolean) {
+      const right = at.side === 'right';
+      const vertical = at.side === 'top' || at.side === 'bottom';
+      const x = px(at.point.x), y = px(at.point.y);
+      const end = bar ?? (right ? (signal ? width - shape.inputAt(y) : outputTip) : localX(shape.inputAt(y)));
+      const inputBubble = !right && pin.name === 'B' && ['andnot', 'ornot'].includes(kind);
+      const edge = vertical ? x : inputBubble ? end - 6 : end;
+      const roof = vertical ? shape.roofAt((x - inset) / sx) : 0;
+      const edgeY = !vertical ? y : at.side === 'top' ? roof : height - roof;
+      return { x, y, edge, edgeY, end, inputBubble };
+    },
+  };
+}
+
+// Compute contacts for every endpoint, including offscreen drivers and
+// sinks. A visible segment need not have either endpoint inside the window.
+function connect(node: LayoutNode, traces: Trace[]) {
+  const art = artwork(node);
+  for (const slot of node.ports) {
+    const trace = slot.net === undefined ? undefined : traces[slot.net];
+    if (!trace?.route.segments.length || !trace.net.signal.bits) continue;
+    const { edge, edgeY } = art.terminal(slot, !!node.part.signal);
+    trace.contacts.push({
+      part: node.part, pin: slot.pin,
+      point: { x: node.box.x + slot.at.point.x, y: node.box.y + slot.at.point.y },
+      edge: { x: px(node.box.x) + edge, y: px(node.box.y) + edgeY },
+    });
+  }
+}
+
+function strokes(trace: Trace) {
+  if (trace.strokes) return trace.strokes;
+  const edges = new Map(trace.contacts.map(c => [pointKey(c.point), c.edge]));
+  let longest = -1;
+  // Keep uninterrupted strokes together. Clip a fanout one branch at a time
+  // and anchor the net label to the same segment at every zoom level.
+  trace.strokes = routePaths(trace.route).map(path => {
+    if (trace.net.aliases.length) for (let i = 1; i < path.length; i++) {
+      const a = path[i - 1], b = path[i];
+      const length = Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+      if (length > longest) { longest = length; trace.label = [a, b]; }
+    }
+    const from = edges.get(pointKey(path[0])), to = edges.get(pointKey(path.at(-1)!));
+    return { box: bounds(path, grid, from, to), d: wirePath(path, from, to) };
+  });
+  return trace.strokes;
 }
 
 function changed(bits: Bit[], previous: Logic[], values: Logic[]) {
@@ -182,6 +262,8 @@ export function layoutNodes(parts: Part[], nets: WireNet[], portWidths: Map<stri
 }
 
 export class Schematic {
+  private scene?: Scene;
+  private tooltips = new WeakMap<Element, LayoutNode | number>();
   private layoutError?: Message | string;
   private drawing?: SVGSVGElement;
   private readonly layer = document.createElement('div');
@@ -208,11 +290,14 @@ export class Schematic {
   private feedthroughs: ReturnType<typeof diagramFeedthroughs> = new Map();
   private overlay?: SVGGElement;
   private wires: WireShape[] = [];
+  // A compact scalar wire without a tooltip only needs the signal color.
+  // Keep these bit IDs contiguous so a stable frame skips the SVG objects.
+  private colorBits: number[] = [];
   private labels: { shape: SVGTextElement; signal: Signal; title: SVGTitleElement; color?: string; radix?: Radix }[] = [];
   private current?: { scope: Scope; signals: Signal[]; scopes: Scope[] };
   private portWidths = new Map<string, number>();
   private portRadices = new Map<Signal, Radix>();
-  private groups: { shape: SVGGElement; part: Part }[] = [];
+  private groups = new Map<Part, SVGGraphicsElement>();
 
   constructor(
     private host: HTMLElement,
@@ -221,6 +306,22 @@ export class Schematic {
     private onZoom: (ratio?: number) => void,
   ) {
     this.layer.className = 'diagram-layer';
+    // Overview titles are only needed for the item under the pointer.
+    host.addEventListener('pointerover', event => {
+      if (!(event.target instanceof Element)) return;
+      const item = this.tooltips.get(event.target);
+      if (item === undefined) return;
+      this.tooltips.delete(event.target);
+      const title = svg('title');
+      if (typeof item === 'number') {
+        const wire = this.wires[item];
+        this.colorBits[item] = -1;
+        wire.title = title;
+        wire.delay = this.wireDelay(wire.bits);
+        this.paintWire(wire, this.lastValues, true);
+      } else title.textContent = this.partTooltip(item);
+      event.target.prepend(title);
+    });
     new ResizeObserver(() => this.resize()).observe(host);
     // The workbench has no scrolling ancestor. A blocking listener makes
     // Chromium rebuild wheel hit regions for the whole SVG on each pan.
@@ -254,6 +355,12 @@ export class Schematic {
       this.shift.y += dy;
       // A queued viewport update will include this drag at the new scale.
       if (this.zoomFrame !== undefined) return;
+      if (this.scene?.virtual) {
+        const x = this.shift.x - this.viewBoxShift.x, y = this.shift.y - this.viewBoxShift.y;
+        if (Math.max(Math.abs(x), Math.abs(y)) >= this.previewMargin) this.resize();
+        else this.layer.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+        return;
+      }
       // Pan the overflowing SVG inside the stationary preview clip without
       // recalculating its viewBox, strokes or text.
       this.drawing.style.left = this.previewMargin + this.shift.x - this.viewBoxShift.x + 'px';
@@ -276,6 +383,18 @@ export class Schematic {
       this.pinnedNet = route?.dataset.net;
       route?.classList.add('pinned');
     }, true);
+  }
+
+  private clearDrawing() {
+    this.wires = []; this.colorBits = []; this.labels = []; this.groups.clear();
+    this.tooltips = new WeakMap();
+  }
+
+  private clearScene() {
+    this.scene = undefined; this.overlay = undefined;
+    this.layer.classList.remove('virtual');
+    this.clearDrawing(); this.traces.clear();
+    this.feedthroughs.clear();
   }
 
   private portWidth(signal: Signal, radix: Radix) {
@@ -310,9 +429,8 @@ export class Schematic {
       this.host.replaceChildren(placeholder);
       this.cancelZoom();
       this.drawing = undefined;
+      this.clearScene();
       this.onZoom();
-      this.wires = []; this.labels = []; this.groups = [];
-      this.overlay = undefined; this.traces.clear();
     }
     const signalById = new Map(signals.map(signal => [signal.id, signal]));
     const { nets, parts } = diagramConnections(scope, signals);
@@ -325,6 +443,7 @@ export class Schematic {
       this.layoutError = error;
       this.cancelZoom();
       this.drawing = undefined;
+      this.clearScene();
       this.layer.replaceChildren();
       this.onZoom();
       this.host.replaceChildren(placeholder);
@@ -335,43 +454,79 @@ export class Schematic {
       if (this.layout !== layout) return;
       if ('error' in data) { fail(data.error); return; }
       done();
-      const oldPort = keepDrawing && this.manualView ? this.groups.find(g => g.part.id === resizedPort) : undefined;
-      const oldPosition = oldPort?.shape.transform.baseVal.getItem(0).matrix;
-      this.wires = []; this.labels = []; this.groups = [];
+      const oldPort = keepDrawing && this.manualView ? this.scene?.nodes.find(n => n.part.id === resizedPort)?.box : undefined;
       this.traces.clear();
       this.feedthroughs = diagramFeedthroughs(scope, scopes);
       this.view = { width: px(data.width), height: px(data.height) };
       const drawing = svg('svg', { 'aria-label': scope.label });
-      const labels = svg('g', { class: 'net-labels' });
-      const pinLabels = svg('g', { class: 'pin-labels' });
       const traces: Trace[] = data.routes.map((route, index) => ({ route, contacts: [], net: nets[index] }));
-      // Compute contacts with the symbols, then paint the wires behind them.
-      nodes.forEach((node, index) => this.drawPart(pinLabels, { ...node, box: data.boxes[index] }, signalById, traces));
+      nodes.forEach((node, index) => {
+        node.box = data.boxes[index];
+        connect(node, traces);
+      });
       for (const trace of traces) {
         if (!trace.contacts.length) continue;
         for (const bit of new Set(trace.net.signal.bits)) if (typeof bit === 'number') {
           const list = this.traces.get(bit) ?? [];
           list.push(trace); this.traces.set(bit, list);
         }
-        this.drawWire(drawing, labels, trace);
       }
-      this.overlay = svg('g', { class: 'critical-wires', 'aria-hidden': 'true' });
-      drawing.append(this.overlay);
-      for (const { shape } of this.groups) drawing.append(shape);
-      drawing.append(pinLabels, labels);
+      // Keep small diagrams mounted to avoid churn during routine zooms.
+      this.scene = { nodes, signals: signalById, traces, virtual: nodes.length >= 800 || traces.length >= 1500 };
+      this.layer.classList.toggle('virtual', this.scene.virtual);
       this.drawing = drawing;
-      const newPort = oldPosition ? nodes.findIndex(n => n.part.id === resizedPort) : -1;
-      if (oldPosition && newPort >= 0) {
-        this.shift.x += (oldPosition.e - px(data.boxes[newPort].x)) * this.zoom;
-        this.shift.y += (oldPosition.f - px(data.boxes[newPort].y)) * this.zoom;
+      const newPort = oldPort && nodes.find(n => n.part.id === resizedPort)?.box;
+      if (oldPort && newPort) {
+        this.shift.x += px(oldPort.x - newPort.x) * this.zoom;
+        this.shift.y += px(oldPort.y - newPort.y) * this.zoom;
         this.resize();
       } else this.fit();
-      this.update(this.lastValues, this.palette, this.radixFor, this.highlights);
-      if (this.critical) this.setCriticalPath(this.critical);
       this.layer.replaceChildren(drawing);
       this.host.replaceChildren(this.layer);
     };
     layout.postMessage({ boxes: nodes.map(node => node.box), kinds: nodes.map(node => node.kind), nodes: elkNodes, edges, groups: ends, labelLengths } satisfies LayoutRequest);
+  }
+
+  private renderViewport(width: number, height: number) {
+    const scene = this.scene, drawing = this.drawing;
+    if (!scene || !drawing) return;
+    const { nodes, signals, traces } = scene;
+    if (scene.window && !scene.virtual) return;
+    const rect = scene.virtual ? viewport(scene.window,
+      { width: this.view.width / grid, height: this.view.height / grid },
+      { width, height }, this.shift, this.zoom * grid, this.previewMargin, this.zoom < overviewZoom)
+      : { x: 0, y: 0, width: Infinity, height: Infinity, compact: false };
+    if (rect === scene.window) return;
+    scene.window = rect;
+    const focus = document.activeElement;
+    let active: Part | undefined;
+    if (focus && drawing.contains(focus)) {
+      for (const [part, shape] of this.groups) if (shape === focus) { active = part; break; }
+    }
+    this.clearDrawing();
+    const layer = document.createDocumentFragment();
+    const labels = svg('g', { class: 'net-labels' });
+    const pinLabels = svg('g', { class: 'pin-labels' });
+    for (const node of nodes) if (intersects(rect, node.box)) this.drawPart(pinLabels, node, signals, traces, rect.compact);
+    for (const trace of traces) if (trace.contacts.length) this.drawWire(layer, labels, trace, rect);
+    this.overlay = svg('g', { class: 'critical-wires', 'aria-hidden': 'true' });
+    layer.append(this.overlay);
+    for (const shape of this.groups.values()) layer.append(shape);
+    layer.append(pinLabels, labels);
+    this.update(this.lastValues, this.palette, this.radixFor, this.highlights);
+    if (this.critical) this.setCriticalPath(this.critical);
+    drawing.replaceChildren(layer);
+    if (active) this.groups.get(active)?.focus({ preventScroll: true });
+  }
+
+  private partTooltip({ part, kind, ports }: LayoutNode) {
+    const text = `${this.displayPartName(part)}\n${part.type}`;
+    if (kind !== 'register' || !this.scene) return text;
+    const { traces } = this.scene;
+    const names = new Set(ports.flatMap(({ pin, net }) =>
+      pin.direction !== 'output' || net === undefined ? [] : traces[net].net.aliases
+        .filter(alias => !alias.signal.direction).map(alias => alias.label)));
+    return names.size ? text + '\n' + [...names].join(', ') : text;
   }
 
   private displayPartName(part: Part) {
@@ -384,58 +539,89 @@ export class Schematic {
       if (placeholder) placeholder.textContent = this.layoutError
         ? t('routingFailed', { error: translate(this.layoutError) }) : t('layoutRunning');
     }
-    for (const { shape, part } of this.groups) {
+    for (const [part, shape] of this.groups) {
       if (isAdapter(part)) shape.querySelector('title')!.textContent = `${this.displayPartName(part)}\n${part.type}`;
     }
   }
 
-  private trackWire(stroke: SVGElement, title: SVGTitleElement, bits: Bit[], signal?: Signal): WireShape {
-    const wire: WireShape = { bits, signal, delay: this.wireDelay(bits), stroke, title, dots: [] };
+  private trackWire(stroke: SVGElement, title: SVGTitleElement | undefined, bits: Bit[], signal?: Signal): WireShape {
+    const wire: WireShape = { bits, signal, delay: title ? this.wireDelay(bits) : '', stroke, title, dots: [] };
+    this.colorBits.push(!title && bits.length === 1 && typeof bits[0] === 'number' ? bits[0] : -1);
     this.wires.push(wire);
     return wire;
   }
 
-  private drawWire(drawing: SVGSVGElement, labels: SVGGElement, { route, net, contacts }: Trace) {
+  private drawWire(drawing: DocumentFragment, labels: SVGGElement, trace: Trace, rect: Viewport) {
+    const { route, net } = trace;
     if (!net.signal.bits) return;
+    const lines = strokes(trace);
+    const data = lines.length === 1 ? intersects(rect, lines[0].box) && lines[0].d
+      : lines.filter(line => intersects(rect, line.box)).map(line => line.d).join(' ');
+    if (!data) return;
     const bits = net.signal.bits;
     const aliases = exactAliases(net);
-    const paths = routePaths(route);
-    const edges = new Map(contacts.map(c => [pointKey(c.point), c.edge]));
-    const data = paths.map(path => wirePath(path, edges.get(pointKey(path[0])), edges.get(pointKey(path.at(-1)!)))).join(' ');
     const group = svg('g', { class: 'net-route', 'data-net': net.signal.id });
     if (net.signal.id === this.pinnedNet) group.classList.add('pinned');
     const wire = svg('path', { class: bits.length > 1 ? 'schematic-wire bus-wire' : 'schematic-wire', d: data });
     const hit = svg('path', { class: 'wire-hit', d: data });
-    const title = svg('title');
-    hit.append(title);
+    const title = rect.compact ? undefined : svg('title');
     const paint = this.trackWire(wire, title, bits, net.signal);
+    if (title) hit.append(title);
+    else this.tooltips.set(hit, this.wires.length - 1);
     if (aliases.length > 1) paint.aliases = { signals: aliases, radices: [] };
     if (bits.length > 1) group.append(svg('path', { class: 'bus-outline', d: data }));
     group.append(wire, hit);
+    // A round cap on a zero-length subpath draws the same circle. Pack
+    // high-fanout dots into one stroke, keeping outlined bus dots separate.
+    const pack = rect.compact && bits.length === 1 && route.joints.length >= 8;
+    let dots = '';
     for (const joint of route.joints) {
+      if (joint.x < rect.x || joint.x > rect.x + rect.width || joint.y < rect.y || joint.y > rect.y + rect.height) continue;
+      if (pack) { dots += `M${px(joint.x)} ${px(joint.y)}h0`; continue; }
       const dot = svg('circle', { class: bits.length > 1 ? 'junction bus-junction' : 'junction', cx: px(joint.x), cy: px(joint.y), r: bits.length > 1 ? 3.7 : 2.9 });
       paint.dots.push(dot);
       group.append(dot);
+    }
+    if (dots) {
+      paint.junctions = svg('path', { class: 'junction', d: dots, fill: 'none', 'stroke-linecap': 'round', 'stroke-width': 5.8 });
+      group.append(paint.junctions);
     }
     const context = (event: MouseEvent) => {
       event.preventDefault();
       this.onWire(net.signal, event.clientX, event.clientY, aliases);
     };
     group.addEventListener('contextmenu', context);
-    if (net.aliases.length && paths.length) {
-      const length = ([from, to]: [Point, Point]) => Math.abs(to.x - from.x) + Math.abs(to.y - from.y);
-      const segments = paths.flatMap(path => path.slice(1).map((point, index): [Point, Point] => [path[index], point]));
-      const [a, b] = segments.reduce((best, next) => length(next) > length(best) ? next : best);
+    if (!rect.compact && trace.label) {
+      const [a, b] = trace.label;
       labels.append(wireLabel(net, { x: px(a.x), y: px(a.y) }, { x: px(b.x), y: px(b.y) }));
     }
     drawing.append(group);
   }
 
-  private drawPart(pinLabels: SVGGElement, node: LayoutNode, signals: Map<string, Signal>, traces: Trace[]) {
+  private drawPart(pinLabels: SVGGElement, node: LayoutNode, signals: Map<string, Signal>, traces: Trace[], compact: boolean) {
     const { box, kind, part, ports } = node;
-    const width = px(box.width);
-    const height = px(box.height);
-    const group = svg('g', { class: 'part', 'data-name': part.name, transform: `translate(${px(box.x)},${px(box.y)})` });
+    const { width, height, gate, selector, localX, shape, bodyTip, bar, transform, terminal } = artwork(node);
+    const position = `translate(${px(box.x)},${px(box.y)})`;
+    const pinRows = bar === undefined ? [] : ports.map(port => px(port.at.point.y));
+    const body = bar !== undefined
+      ? svg('line', { class: 'schematic-node bus-bar', x1: bar, x2: bar, y1: Math.min(...pinRows) - 7, y2: Math.max(...pinRows) + 7 })
+      : shape.body
+      ? svg('path', { class: 'schematic-node ' + kind, d: shape.body, transform })
+      : svg('rect', { class: 'schematic-node ' + kind, x: 8, width: width - 16, height, rx: 2 });
+    // A passive cell can use its own outline as the translated part. Keep
+    // inputs, child modules, adapters, inversion bubbles and isolated stubs.
+    const simple = compact && !part.signal && !part.child && bar === undefined;
+    if (simple && !shape.extra && !shape.inverted && kind !== 'andnot' && kind !== 'ornot'
+      && ports.every(p => p.net !== undefined && traces[p.net].route.segments.length)) {
+      body.classList.add('part');
+      body.classList.toggle('highlight', part.type === this.highlights);
+      body.setAttribute('data-name', part.name);
+      body.setAttribute('transform', shape.body ? position + ' ' + transform : position);
+      this.tooltips.set(body, node);
+      this.groups.set(part, body);
+      return;
+    }
+    const group = svg('g', { class: 'part', 'data-name': part.name, transform: position });
     if (part.type === this.highlights) group.classList.add('highlight');
     if (isAdapter(part)) group.classList.add('bus-adapter');
     const signal = part.signal ? signals.get(part.signal) : undefined;
@@ -455,28 +641,10 @@ export class Schematic {
       });
     }
     const title = svg('title');
-    title.textContent = signal ? `${part.name} · ${signal.width} bit` : `${this.displayPartName(part)}\n${part.type}`;
-    const gate = gateKinds.has(kind);
-    // Keep terminals on the integer routing grid; scale the artwork exactly.
-    const selector = isSelector(kind);
-    const sx = gate ? 1.5 : selector ? .75 : 1;
-    const baseWidth = gate ? px(gateWidth) / sx : kind === 'tribuf' ? triBufferWidth : selector ? (width - 2) / sx : width;
-    const inset = gate ? 0 : (width - baseWidth * sx) / 2;
-    const localX = (x: number) => inset + x * sx;
-    const transform = `translate(${inset} 0) scale(${sx} 1)`;
-    const shape = symbolShape(kind, baseWidth, height);
-    const bodyTip = localX(shape.tip);
-    const outputTip = bodyTip + (shape.inverted ? 2 * bubbleRadius : 0);
-    const bar = node.barX === undefined ? undefined : px(node.barX);
-    const pinRows = ports.map(port => px(port.at.point.y));
-    const body = bar !== undefined
-      ? svg('line', { class: 'schematic-node bus-bar', x1: bar, x2: bar, y1: Math.min(...pinRows) - 7, y2: Math.max(...pinRows) + 7 })
-      : shape.body
-      ? svg('path', { class: 'schematic-node ' + kind, d: shape.body, transform })
-      : svg('rect', { class: 'schematic-node ' + kind, x: 8, width: width - 16, height, rx: 2 });
+    title.textContent = signal ? `${part.name} · ${signal.width} bit` : this.partTooltip(node);
     group.append(title, body);
     if (shape.extra) group.append(svg('path', { d: shape.extra, class: 'symbol-detail gate-detail', transform }));
-    if (blockGlyphs[kind]) group.append(svg('path', {
+    if (!simple && blockGlyphs[kind]) group.append(svg('path', {
       d: blockGlyphs[kind], class: 'symbol-detail', transform: `translate(${width - 30} 3)`,
     }));
     if (shape.inverted) group.append(svg('circle', { class: 'inversion gate-detail', cx: bodyTip + bubbleRadius, cy: height / 2, r: bubbleRadius }));
@@ -487,36 +655,20 @@ export class Schematic {
       group.append(label);
       return label;
     };
-    if (selector) {
+    if (!simple && selector) {
       display(partTitle(part), { x: width / 2, y: 28 }, 'schematic-text mux-caption', 'middle');
-    } else if (bar === undefined && !gate && kind !== 'tribuf') {
-      const outputs = kind === 'register' ? ports.filter(port => port.pin.direction === 'output') : [];
-      const names = [...new Set(outputs.flatMap(port => port.net === undefined ? [] : traces[port.net].net.aliases
-        .filter(alias => !alias.signal.direction).map(alias => alias.label)))];
+    } else if (!simple && bar === undefined && !gate && kind !== 'tribuf') {
       display(short(partTitle(part), Math.floor((width - (kind === 'clock' ? 35 : 21)) / 7)), { x: kind === 'clock' ? 29 : 14, y: 15 }, 'schematic-text');
-      if (names.length) title.textContent += '\n' + names.join(', ');
     }
     for (const slot of ports) {
       const { pin, at, net } = slot;
       const right = at.side === 'right';
       const vertical = at.side === 'top' || at.side === 'bottom';
-      const x = px(at.point.x);
-      const y = px(at.point.y);
+      const { x, y, edge, edgeY, end, inputBubble } = terminal(slot, !!signal);
       const trace = net === undefined ? undefined : traces[net];
       const available = trace?.net;
-      const end = bar ?? (right ? (signal ? width - shape.inputAt(y) : outputTip) : localX(shape.inputAt(y)));
       const clock = (kind === 'register' || kind === 'fsm' || kind === 'memory') && /^(C|CLK|RD_CLK|WR_CLK)$/.test(pin.name);
-      const inputBubble = !right && pin.name === 'B' && ['andnot', 'ornot'].includes(kind);
-      const edge = vertical ? x : inputBubble ? end - 6 : end;
-      const roof = vertical ? shape.roofAt((x - inset) / sx) : 0;
-      const edgeY = !vertical ? y : at.side === 'top' ? roof : height - roof;
-      if (trace?.route.segments.length && trace.net.signal.bits) {
-        trace.contacts.push({
-          part, group, pin,
-          point: { x: box.x + at.point.x, y: box.y + at.point.y },
-          edge: { x: px(box.x) + edge, y: px(box.y) + edgeY },
-        });
-      } else if (edge !== x || edgeY !== y) {
+      if ((!trace?.route.segments.length || !trace.net.signal.bits) && (edge !== x || edgeY !== y)) {
         // Only constants and isolated pins need their own stroke and tooltip.
         const bits = available?.signal.bits ?? pin.bits;
         const line = { x1: x, y1: y, x2: edge, y2: edgeY };
@@ -531,6 +683,7 @@ export class Schematic {
         }
       }
       if (inputBubble) group.append(svg('circle', { class: 'inversion gate-detail', cx: end - 3, cy: y, r: 3 }));
+      if (simple) continue;
       if (clock) group.append(svg('path', { d: `M 8 ${y - 5} L 16 ${y} L 8 ${y + 5}`, class: 'symbol-detail' }));
       if (bar !== undefined) {
         const label = display(pin.name, { x: bar + (right ? 6 : -6), y: y - 3 }, 'schematic-label', right ? 'start' : 'end');
@@ -590,12 +743,12 @@ export class Schematic {
       });
       this.labels.push({ shape: label, signal, title });
     }
-    this.groups.push({ shape: group, part });
+    this.groups.set(part, group);
   }
 
   update(values: Logic[], palette: Palette, radixFor: (signal: Signal) => Radix, highlight: string) {
     if (highlight !== this.highlights) {
-      for (const { shape, part } of this.groups) shape.classList.toggle('highlight', part.type === highlight);
+      for (const [part, shape] of this.groups) shape.classList.toggle('highlight', part.type === highlight);
     }
     // Worker frames are immutable. The palette editor mutates its palette in
     // place, so retain a separate snapshot for comparisons between frames.
@@ -617,27 +770,13 @@ export class Schematic {
       }
     }
     const read = (bits: Bit[]) => bits.map(bit => typeof bit === 'number' ? values[bit] ?? 'x' : bit);
-    const arrival = '\n' + t('arrivalDelay') + ' · ';
-    for (const wire of this.wires) {
-      const { bits, signal, aliases, delay } = wire;
-      const radix = signal ? radixFor(signal) : bits.length > 1 ? 'hex' : 'bin';
-      if (!repaint && wire.radix === radix && !changed(bits, previous, values)
-        && !aliases?.signals.some((alias, i) => radixFor(alias) !== aliases.radices[i])) continue;
-      wire.radix = radix;
-      const value = read(bits);
-      const color = palette[logicState(value)];
-      if (wire.color !== color) {
-        wire.stroke.setAttribute('stroke', color);
-        for (const dot of wire.dots) dot.setAttribute('fill', color);
-        wire.color = color;
-      }
-      if (aliases) aliases.radices = aliases.signals.map(radixFor);
-      const info = (aliases
-        ? aliases.signals.map((s, i) => s.name + ' · ' + bits.length + ' bit · ' + valueTitle(value, aliases.radices[i])).join('\n')
-        : (signal ? signal.name + ' · ' : '') + bits.length + ' bit · ' + valueTitle(value, radix)) + arrival + delay;
-      if (wire.tooltip !== info) {
-        wire.title.textContent = info;
-        wire.tooltip = info;
+    // Rebuilding a viewport mounts a fresh set even for an unchanged frame.
+    const initial = this.wires[0]?.color === undefined;
+    for (let i = 0; i < this.wires.length; i++) {
+      const bit = this.colorBits[i];
+      if (bit < 0) this.paintWire(this.wires[i], previous, repaint);
+      else if (initial || repaint || previous[bit] !== values[bit]) {
+        this.paintColor(this.wires[i], palette[values[bit] ?? 'x']);
       }
     }
     for (const label of this.labels) {
@@ -659,6 +798,37 @@ export class Schematic {
     }
   }
 
+  private paintColor(wire: WireShape, color: string) {
+    if (wire.color !== color) {
+      wire.stroke.setAttribute('stroke', color);
+      wire.junctions?.setAttribute('stroke', color);
+      for (const dot of wire.dots) dot.setAttribute('fill', color);
+      wire.color = color;
+    }
+  }
+
+  private paintWire(wire: WireShape, previous: Logic[], repaint: boolean) {
+    const { lastValues: values, radixFor, palette } = this;
+    const { bits, signal, aliases, delay } = wire;
+    if (!wire.title && !repaint && wire.color && !changed(bits, previous, values)) return;
+    const radix = !wire.title ? undefined : signal ? radixFor(signal) : bits.length > 1 ? 'hex' : 'bin';
+    if (radix && !repaint && wire.radix === radix && !changed(bits, previous, values)
+      && !aliases?.signals.some((alias, i) => radixFor(alias) !== aliases.radices[i])) return;
+    wire.radix = radix;
+    const value = bits.map(b => typeof b === 'number' ? values[b] ?? 'x' : b);
+    this.paintColor(wire, palette[logicState(value)]);
+    if (!wire.title || !radix) return;
+    const arrival = '\n' + t('arrivalDelay') + ' · ';
+    if (aliases) aliases.radices = aliases.signals.map(radixFor);
+    const info = (aliases
+      ? aliases.signals.map((s, i) => s.name + ' · ' + bits.length + ' bit · ' + valueTitle(value, aliases.radices[i])).join('\n')
+      : (signal ? signal.name + ' · ' : '') + bits.length + ' bit · ' + valueTitle(value, radix)) + arrival + delay;
+    if (wire.tooltip !== info) {
+      wire.title.textContent = info;
+      wire.tooltip = info;
+    }
+  }
+
   setArrivals(arrivals: (number | undefined)[], format: (ticks: number) => string) {
     this.wireDelay = bits => {
       let latest = 0;
@@ -670,6 +840,7 @@ export class Schematic {
       return format(latest);
     };
     for (const wire of this.wires) {
+      if (!wire.title) continue;
       const delay = this.wireDelay(wire.bits);
       if (wire.delay !== delay) {
         wire.delay = delay;
@@ -681,7 +852,7 @@ export class Schematic {
 
   setCriticalPath(path?: CriticalPath) {
     this.critical = path;
-    for (const { shape, part } of this.groups) shape.classList.toggle('critical-part', !!path?.parts.has(part.id));
+    for (const [part, shape] of this.groups) shape.classList.toggle('critical-part', !!path?.parts.has(part.id));
     this.overlay?.replaceChildren();
     if (!path || !this.overlay) return;
     for (const { bit, from, to } of path.links) {
@@ -704,9 +875,12 @@ export class Schematic {
           let current: typeof segment | undefined = segment;
           while (current) {
             const { start, trace } = current;
-            if (isAdapter(start.part) || start.part.child) start.group.classList.add('critical-part');
+            if (isAdapter(start.part) || start.part.child) this.groups.get(start.part)?.classList.add('critical-part');
             const points = routeBranch(trace.route, start.point, end.point);
-            if (points.length) this.overlay.append(svg('path', { d: wirePath(points, start.edge, end.edge) }));
+            const window = this.scene?.window;
+            if (points.length && (!window || intersects(window, bounds(points, grid, start.edge, end.edge)))) {
+              this.overlay.append(svg('path', { d: wirePath(points, start.edge, end.edge) }));
+            }
             if (current.previous === undefined) break;
             end = current.exit!;
             current = segments[current.previous];
@@ -802,10 +976,11 @@ export class Schematic {
     this.drawing.setAttribute('width', String(width));
     this.drawing.setAttribute('height', String(height));
     this.drawing.setAttribute('viewBox', `${-this.shift.x / this.zoom} ${-this.shift.y / this.zoom} ${width / this.zoom} ${height / this.zoom}`);
-    this.drawing.classList.toggle('overview', this.zoom < .15);
+    this.drawing.classList.toggle('overview', this.zoom < overviewZoom);
     this.drawing.style.setProperty('--wire-width', Math.max(0.27, 1.4 * this.zoom) + 'px');
     const core = Math.max(0.65, 3 * this.zoom);
     this.drawing.style.setProperty('--bus-width', core + 'px');
     this.drawing.style.setProperty('--bus-outer-width', core + 2 * Math.max(.3, 1.1 * this.zoom) + 'px');
+    this.renderViewport(width, height);
   }
 }

@@ -66,6 +66,21 @@ app.whenReady().then(async () => {
     }
     throw Error('No visible diagram change');
   }
+  // The compositor can still return the overview after two callbacks.
+  // Wait for the light text of the full-size labels (#e6eef4 in the theme).
+  async function captureDetail() {
+    for (let attempt = 0; attempt < 60; attempt++) {
+      const image = await wc.capturePage();
+      const pixels = image.toBitmap();
+      let text = 0;
+      for (let i = 0; i < pixels.length; i += 4) {
+        const b = pixels[i], g = pixels[i + 1], r = pixels[i + 2];
+        if (r > 200 && r < g && g < b && ++text >= 200) return image;
+      }
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    throw Error('Missing full-size schematic labels in screenshot');
+  }
   const start = performance.now();
   const timing = await run('show()');
   const { image, ms: firstMs, changed, colored, attempts: captures } = await capture(empty, start, false);
@@ -96,13 +111,20 @@ app.whenReady().then(async () => {
   console.log('Zoom', zoom.zoomFps.toFixed(1), 'fps', Math.round(memory()), 'MiB');
   const peakMiB = Math.max(peak, firstMiB, memory());
   const checks = await run('verify()');
+  const detail = await run('detail()');
+  const detailImage = await captureDetail();
+  send('mouseDown', { x: 600, y: 360 });
+  const jump = await run('revealOutput()');
+  send('mouseUp', { x: 600, y: 360 });
+  await run('restore()');
   clearInterval(poll);
   assert.deepEqual(errors, []);
   const environment = { electron: process.versions.electron, chrome: process.versions.chrome,
     size: image.getSize(), gpu: app.getGPUFeatureStatus().gpu_compositing };
   const result = { environment, ...timing, firstMs, initialMiB, firstMiB, peakMiB,
     changed, captures, lowPixels: colored, highPixels: refreshed.colored, denseCaptures: refreshed.attempts,
-    clickMs, ...pan, ...zoom, ...signals, ...dense, denseVisibleMs: refreshed.ms, ...checks };
+    clickMs, ...pan, ...zoom, ...signals, ...dense, denseVisibleMs: refreshed.ms, ...checks, ...detail, ...jump };
+  writeFileSync(join(dir, 'detail.png'), detailImage.toPNG());
   writeFileSync(join(dir, 'diagram.png'), image.toPNG());
   writeFileSync(join(dir, 'result.json'), JSON.stringify(result, (_, v) => typeof v === 'number' ? +v.toFixed(2) : v));
   app.quit();

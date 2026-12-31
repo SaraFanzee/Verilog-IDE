@@ -44,7 +44,8 @@ async function settle() { await frame(); await frame(); }
 const host = document.getElementById('schematic')!;
 const palette = bindPaletteEditor(() => {});
 let ratio = 1;
-const diagram = new Schematic(host, () => {}, () => {}, value => { ratio = value ?? 1; });
+let menu: string | undefined;
+const diagram = new Schematic(host, () => {}, signal => { menu = signal.id; }, value => { ratio = value ?? 1; });
 const radix = (signal: Signal): Radix => signal.width === 1 ? 'bin' : 'hex';
 const update = (values: Logic[]) => diagram.update(values, palette, radix, '');
 let design: Design, low: Logic[], high: Logic[], sparse: Logic[], svg: SVGSVGElement;
@@ -139,7 +140,8 @@ async function motion(step: (i: number) => void) {
 }
 
 async function pan() {
-  const before = svg.style.left;
+  const before = svg.getScreenCTM()!.e;
+  const offset = parseFloat(svg.style.left);
   const { pointerId, clientX, clientY } = pointer!;
   // Return to the starting position without forcing an extra full fit.
   const result = await motion(i => {
@@ -147,8 +149,11 @@ async function pan() {
     host.dispatchEvent(new PointerEvent('pointermove', {
       pointerId, buttons: 1, clientX: clientX + dx, clientY, bubbles: true,
     }));
-    check(host.classList.contains('panning') && parseFloat(svg.style.left) - parseFloat(before) === dx, 'Pan failed');
+    const transform = svg.parentElement!.style.transform;
+    const shift = new DOMMatrix(transform || undefined).m41 + parseFloat(svg.style.left);
+    check(host.classList.contains('panning') && Math.abs(shift - offset - dx) < .01, 'Pan failed');
   });
+  check(Math.abs(svg.getScreenCTM()!.e - before) < .01, 'Pan did not return');
   return { panFps: result.fps, panIntervals: result.times };
 }
 
@@ -204,10 +209,11 @@ async function verify() {
   const dots = svg.querySelectorAll('.junction');
   check(parts.length === layout.boxes.length, 'Missing part');
   check(wires.length === layout.routes.filter(r => r.segments.length).length, 'Missing wire');
-  check(dots.length === layout.routes.reduce((n, r) => n + r.joints.length, 0), 'Missing junction');
+  let joints = 0;
   const geometry: string[] = [];
   parts.forEach((part, i) => {
-    const transform = part.getAttribute('transform');
+    // Compact bodies carry their local artwork transform after placement.
+    const transform = part.getAttribute('transform')?.match(/^translate\([^)]+\)/)?.[0];
     const box = layout.boxes[i];
     check(transform === 'translate(' + box.x * 8 + ',' + box.y * 8 + ')', 'Misplaced part');
     geometry.push(part.getAttribute('data-name')!, transform);
@@ -216,18 +222,135 @@ async function verify() {
     const d = wire.getAttribute('d');
     check(d && d === wire.nextElementSibling?.getAttribute('d') && !/NaN|Infinity/.test(d), 'Invalid wire or hit path');
     check(wire.getAttribute('stroke') === palette[1], 'Stale wire color');
+    reference.push([wire.parentElement!.dataset.net!, d]);
     geometry.push(wire.parentElement!.dataset.net!, d);
   }
   for (const dot of dots) {
-    check(dot.getAttribute('fill') === palette[1], 'Stale junction color');
-    geometry.push(dot.getAttribute('cx')!, dot.getAttribute('cy')!);
+    if (dot instanceof SVGPathElement) {
+      check(dot.getAttribute('stroke') === palette[1] && dot.getAttribute('stroke-linecap') === 'round'
+        && dot.getAttribute('stroke-width') === '5.8', 'Incorrect packed junctions');
+      for (const [, x, y] of dot.getAttribute('d')!.matchAll(/M(\d+) (\d+)h0/g)) {
+        geometry.push(x, y);
+        joints++;
+      }
+    } else {
+      check(dot.getAttribute('fill') === palette[1], 'Stale junction color');
+      geometry.push(dot.getAttribute('cx')!, dot.getAttribute('cy')!);
+      joints++;
+    }
   }
+  check(joints === layout.routes.reduce((n, r) => n + r.joints.length, 0), 'Missing junction');
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(geometry.join('\n')));
   const walker = document.createTreeWalker(svg);
   let nodes = 1;
   while (walker.nextNode()) nodes++;
-  return { nodes, parts: parts.length, wires: wires.length, dots: dots.length,
+  return { nodes, parts: parts.length, wires: wires.length, dots: joints,
     geometry: Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, '0')).join('') };
 }
 
-Object.assign(window, { bench: { prepare, show, target, clicked, pressed, pan, released, zoom, signals, dense, verify, settle } });
+// Check the full-resolution viewport after the overview measurements.
+// Compare against the actual paths in the fitted SVG independently of the
+// renderer's bounds. This also catches through-wires with both ends outside.
+let reference: [string, string][] = [];
+let qPosition: DOMPoint;
+function checkDetail() {
+  const { x, y, width, height } = svg.viewBox.baseVal;
+  const right = x + width, bottom = y + height;
+  const parts = svg.querySelectorAll('.part');
+  const positions = new Set(Array.from(parts, p => p.getAttribute('transform')));
+  for (const b of layout.boxes) {
+    if (8 * b.x > right || 8 * b.y > bottom || 8 * (b.x + b.width) < x || 8 * (b.y + b.height) < y) continue;
+    check(positions.has(`translate(${b.x * 8},${b.y * 8})`), 'Visible part missing after clipping');
+  }
+  const paths = new Set<string>();
+  for (const wire of svg.querySelectorAll('.schematic-wire')) {
+    const d = wire.getAttribute('d')!;
+    check(d === wire.nextElementSibling?.getAttribute('d'), 'Detail hit geometry changed');
+    for (const path of d.split('M ').slice(1)) paths.add(wire.parentElement!.dataset.net + path.trim());
+  }
+  let visible = 0;
+  for (const [id, d] of reference) for (const path of d.split('M ').slice(1)) {
+    let lastX = NaN, lastY = NaN;
+    for (const point of path.trim().split(' L ')) {
+      const [a, b] = point.split(' ').map(Number);
+      if (Math.min(a, lastX) <= right && Math.max(a, lastX) >= x && Math.min(b, lastY) <= bottom && Math.max(b, lastY) >= y) {
+        check(paths.has(id + path.trim()), 'Visible stroke clipped from ' + id);
+        visible++;
+        break;
+      }
+      lastX = a; lastY = b;
+    }
+  }
+  check(visible && parts.length && parts.length < layout.boxes.length / 2, 'Ineffective viewport clipping');
+  return { parts: parts.length, visible };
+}
+
+async function detail() {
+  const output = svg.querySelector<SVGGElement>('.part[data-name="q"]')!;
+  const box = output.getBBox(), pos = output.transform.baseVal.getItem(0).matrix;
+  qPosition = new DOMPoint(pos.e + box.x + box.width / 2, pos.f + box.y + box.height / 2);
+  const q = design.signals.find(s => s.name === 'q')!;
+  const hit = svg.querySelector('.net-route[data-net="' + CSS.escape(q.id) + '"] .wire-hit')!;
+  const bit = q.bits![0];
+  check(typeof bit === 'number', 'No output bit');
+  diagram.setArrivals(Array(design.bitCount).fill(7), ticks => ticks + ' ticks');
+  hit.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+  check(hit.querySelector('title')?.textContent?.includes('7 ticks'), 'Missing overview delay');
+  for (const state of ['x', 'z'] as const) {
+    const values = high.slice();
+    for (const lane of q.bits!) if (typeof lane === 'number') values[lane] = state;
+    update(values);
+    check(hit.previousElementSibling?.getAttribute('stroke') === palette[state], 'Wrong four-state color');
+    check(hit.querySelector('title')?.textContent?.includes('· ' + state.toUpperCase().repeat(Math.ceil(q.width / 4)) + ' ('), 'Stale wire tooltip');
+  }
+  update(high);
+  hit.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
+  check(menu === q.id, 'Wrong overview signal menu');
+
+  const start = performance.now();
+  diagram.scale(svg.viewBox.baseVal.width / host.clientWidth);
+  await settle();
+  const detailMs = performance.now() - start;
+  check(!svg.classList.contains('overview') && svg.querySelector('.part .schematic-label'), 'Missing detailed pin labels');
+  const { parts: detailParts, visible: detailStrokes } = checkDetail();
+  check(!svg.querySelector('.part[data-name="q"]'), 'Output was expected offscreen');
+  diagram.update(low, { ...palette, 0: '#87adcc' }, radix, '$mux');
+  const to = design.scopes[0].parts.find(p => p.signal === q.id)!;
+  const from = design.cells.find(p => p.pins.some(pin => pin.direction === 'output' && pin.bits.includes(bit)))!;
+  check(from, 'Missing output driver');
+  diagram.setCriticalPath({ parts: new Set([from.id, to.id]), ticks: 1, steps: [],
+    links: [{ bit, from: { part: from, pin: '' }, to: { part: to, pin: '' } }] });
+  return { detailMs, detailParts, detailStrokes };
+}
+
+async function revealOutput() {
+  await pressed();
+  const { pointerId, clientX, clientY } = pointer!;
+  const at = qPosition.matrixTransform(svg.getScreenCTM()!);
+  const start = performance.now();
+  host.dispatchEvent(new PointerEvent('pointermove', { pointerId, buttons: 1, bubbles: true,
+    clientX: clientX + host.clientWidth / 2 - at.x, clientY: clientY + host.clientHeight / 2 - at.y }));
+  await settle();
+  const jumpMs = performance.now() - start;
+  checkDetail();
+  const output = svg.querySelector('.part[data-name="q"].critical-part');
+  check(output?.querySelector('.schematic-text:last-child')?.textContent?.endsWith('0'), 'Stale offscreen output');
+  check(svg.querySelector('.critical-wires path'), 'Missing critical path after pan');
+  check([...svg.querySelectorAll('.schematic-wire')].every(w => w.getAttribute('stroke') === '#87adcc'),
+    'Revealed wire has stale palette or value');
+  reference = [];
+  return { jumpMs };
+}
+
+async function restore() {
+  await released();
+  diagram.setCriticalPath();
+  diagram.fit();
+  await settle();
+  check(svg.querySelectorAll('.part').length === layout.boxes.length, 'Fit did not restore all parts');
+  check(svg.querySelector('.net-route.pinned')?.getAttribute('data-net') === route.getAttribute('data-net'), 'Pin lost');
+  check(svg.querySelector('.part.highlight'), 'Part highlight lost');
+  check(!svg.querySelector('.critical-part,.critical-wires path'), 'Stale critical path');
+}
+
+Object.assign(window, { bench: { detail, revealOutput, restore, prepare, show, target, clicked, pressed, pan, released, zoom, signals, dense, verify, settle } });
