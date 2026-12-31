@@ -1,3 +1,4 @@
+import { rustChannels, rustSearch } from './rust-routing';
 import { LocalizedError, message } from './i18n';
 import type { Direction } from './protocol';
 export interface Point { x: number; y: number }
@@ -288,6 +289,10 @@ export function routeNets(width: number, height: number, boxes: Box[], nets: Ter
       if (direct(start, direction, target)) return true;
       const estimate = (at: Point) => distance(at, target);
       const origin = start * 4 + direction;
+      if (grid) {
+        const found = rustSearch(grid, stride, origin, target, index, tree, reservations, deadline, link);
+        if (found !== undefined) return found;
+      }
       const queue = new Queue();
       const canIndex = grid && area <= 131_072 && grid[start] !== undefined && Number.isInteger(stride);
       if (canIndex) costs?.clear();
@@ -489,6 +494,9 @@ function routeRanks(boxes: Box[], groups: Endpoint[][], kinds: string[], ranks: 
     for (let i = 0; i < count; i++) columns.push([]);
     rank.forEach((part, index) => columns[start + index % count].push(part));
   }
+
+  const routed = rustChannels(boxes, groups, kinds, columns);
+  if (routed) return routed;
 
   // Folding a wide logic layer can separate a gate from its consumers.
   // Sweep in both directions and keep the order with the shortest net spans.

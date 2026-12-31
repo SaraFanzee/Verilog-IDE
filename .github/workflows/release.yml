@@ -30,6 +30,7 @@ jobs:
         run: |
           node test/release.test.mjs
           node scripts/publish.mjs --check
+      - run: rustup target add wasm32-unknown-unknown
       - name: Install and build
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'

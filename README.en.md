@@ -84,7 +84,10 @@ Windows and Linux packages bundle the synthesis and lint tools. Linux requires a
 
 For development, use Node.js 22 or later and an [OSS CAD Suite](https://github.com/YosysHQ/oss-cad-suite-build/releases) build with Yosys and `read_slang`, standalone slang, and ABC. Add the tools to `PATH` or set `VERILOG_IDE_TOOLCHAIN` to the suite directory.
 
+The layout worker bundles a WebAssembly module compiled from Rust. For development, install [Rust](https://rustup.rs/) and add the target below. Packaged applications need no Rust installation. Set `ROUTING_BACKEND=ts` in the environment to build or test the TypeScript reference implementation.
+
 ```sh
+rustup target add wasm32-unknown-unknown
 npm ci
 npm run typecheck
 npm test

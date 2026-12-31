@@ -1,3 +1,4 @@
+import { enableRust } from './rust-routing';
 import { errorMessage } from './i18n';
 import type { Message } from './i18n';
 import ELK from 'elkjs/lib/elk-api.js';
@@ -17,6 +18,7 @@ export interface LayoutRequest {
 
 export type LayoutResult = { width: number; height: number; boxes: Box[]; routes: Route[] } | { error: Message | string };
 
+enableRust();
 const worker = self as DedicatedWorkerGlobalScope;
 worker.onmessage = async ({ data }: MessageEvent<LayoutRequest>) => {
   const { boxes, nodes, edges, groups, kinds } = data;

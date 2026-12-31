@@ -1,3 +1,4 @@
+import { rustRound } from './rust-routing';
 import { routeNets, routePaths } from './routing';
 import type { Box, Point, Route, Terminal } from './routing';
 
@@ -264,6 +265,8 @@ function compactAxis(boxes: Box[], paths: Point[][][], axis: 'x' | 'y') {
 
 function optimizeRound(layout: Layout) {
   const paths = layout.routes.map(routePaths);
+  const result = rustRound(layout, paths);
+  if (result) return result;
   const obstacles = new Obstacles();
   for (const b of layout.boxes)
     obstacles.add({ left: b.x, right: b.x + b.width, top: b.y, bottom: b.y + b.height, part: true });

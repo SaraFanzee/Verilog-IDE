@@ -79,3 +79,18 @@ export function circuit(shape: string, size: number): LayoutRequest {
   } else throw new Error('Unknown circuit ' + shape);
   return data;
 }
+
+// Force three neighboring pairs around a tall obstacle. No placement or
+// shortcut pass is involved in this isolated grid-search measurement.
+export function detour(): LayoutRequest {
+  const boxes = [{ x: 77, y: 5, width: 6, height: 100 }];
+  const groups = [55, 54, 56].map(y => {
+    const part = boxes.length;
+    boxes.push({ x: 1, y, width: 4, height: 1 }, { x: 155, y, width: 4, height: 1 });
+    return [
+      { part, at: { side: 'right' as const, point: { x: 4, y: 0 } } },
+      { part: part + 1, at: { side: 'left' as const, point: { x: 0, y: 0 } } },
+    ];
+  });
+  return { boxes, groups, nodes: [], edges: [], labelLengths: [], kinds: [] };
+}

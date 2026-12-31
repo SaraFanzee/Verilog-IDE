@@ -1,13 +1,14 @@
+import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
-import { routeLargeGraph } from '../../src/routing';
-import { spaceWireLabels } from '../../src/optimize-layout';
-import { circuit } from './circuits';
+import { routeLargeGraph, routeNets } from '../../src/routing';
+import { spaceWireLabels, optimizeLayout } from '../../src/optimize-layout';
+import { circuit, detour } from './circuits';
 import { measure } from './metrics';
 import type { LayoutRequest, LayoutResult } from '../../src/layout-worker';
 
 async function run() {
   const [, , shape, size, mode, output] = process.argv;
-  const data = circuit(shape, Number(size));
+  const data = shape === 'detour' ? detour() : circuit(shape, Number(size));
   // Load the Node adapter before defining self, otherwise ELK assumes a browser.
   const { Worker } = require('elkjs/lib/elk-worker.min.js');
   let result: LayoutResult | undefined;
@@ -17,14 +18,27 @@ async function run() {
   };
   Object.assign(globalThis, { self, Worker });
   require('../../src/layout-worker');
+  const initial = mode === 'optimize' ? routeLargeGraph(data.boxes, data.groups, data.kinds) : undefined;
+  const terminals = mode === 'grid' ? data.groups.map(group => group.map(({ part, at }) => ({
+    side: at.side, point: { x: data.boxes[part].x + at.point.x, y: data.boxes[part].y + at.point.y },
+  }))) : undefined;
   const start = performance.now();
-  if (mode === 'iterative') {
+  if (initial) result = optimizeLayout(initial);
+  else if (terminals) {
+    const boxes = data.boxes;
+    result = { boxes, width: 160, height: 110, routes: routeNets(160, 110, boxes, terminals) };
+  } else if (mode === 'iterative') {
     result = spaceWireLabels(routeLargeGraph(data.boxes, data.groups, data.kinds), data.labelLengths);
   } else await self.onmessage({ data });
   const ms = Math.round(performance.now() - start);
   const peakKiB = process.resourceUsage().maxRSS;
   if (!result || 'error' in result) throw new Error(JSON.stringify(result));
-  writeFileSync(output, JSON.stringify({ ms, peakKiB, ...measure(data, result) }));
+  // Include ordering and every coordinate, independently of object key order.
+  const hash = createHash('sha256');
+  hash.update(JSON.stringify([result.width, result.height]));
+  for (const b of result.boxes) hash.update(JSON.stringify([b.x, b.y, b.width, b.height]));
+  for (const r of result.routes) hash.update(JSON.stringify([r.segments, r.joints]));
+  writeFileSync(output, JSON.stringify({ ms, peakKiB, ...measure(data, result), geometry: hash.digest('hex') }));
 }
 
 run().catch(error => { console.error(error); process.exitCode = 1; });

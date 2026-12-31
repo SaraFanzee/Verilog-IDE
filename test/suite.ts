@@ -1,3 +1,4 @@
+import { checkRoutingParity } from './layout/parity';
 import { measure } from './layout/metrics';
 import { defaultLint, extraLintArgs, levelFor, lintArgs, validConfig } from '../src/lint-config';
 import { rules } from '../src/lint-rules';
@@ -37,6 +38,8 @@ async function test(name: string, fn: () => unknown | Promise<unknown>) {
   await fn();
   console.log('OK', name);
 }
+
+if (process.env.ROUTING_BACKEND !== 'ts') await test('Rust and TypeScript agree on routing, rerouting and optimization', checkRoutingParity);
 
 await test('source breadcrumbs skip comments, strings and definitions and keep unsaved modules', () => {
   const text = [

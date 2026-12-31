@@ -105,7 +105,10 @@
 
 开发环境使用 Node.js 22 或更新版本。安装与目标系统匹配的 [OSS CAD Suite](https://github.com/YosysHQ/oss-cad-suite-build/releases)，确保包含带 `read_slang` 的 Yosys、独立的 slang 和 ABC。可将工具添加到 `PATH`，或设置 `VERILOG_IDE_TOOLCHAIN` 指向套件根目录。
 
+布局 Worker 默认使用 Rust 编译的 WebAssembly。开发时安装 [Rust](https://rustup.rs/) 并添加下列编译目标，发行包用户无需安装 Rust。若需用原 TypeScript 实现构建、测试或排查差异，将环境变量 `ROUTING_BACKEND` 设为 `ts`。
+
 ```sh
+rustup target add wasm32-unknown-unknown
 npm ci
 npm run typecheck
 npm test
