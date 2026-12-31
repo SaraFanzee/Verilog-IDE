@@ -1,3 +1,4 @@
+import { measure } from './layout/metrics';
 import { defaultLint, extraLintArgs, levelFor, lintArgs, validConfig } from '../src/lint-config';
 import { rules } from '../src/lint-rules';
 import { diagnosticMessage } from '../src/diagnostic-message';
@@ -296,6 +297,25 @@ await test('mux candidates keep complete source buses while a side branch takes 
     const pins = net.endpoints.map(end => parts[end.part].pins[end.pin]);
     assert.equal(pins.filter(pin => pin.direction === 'output').length, 1);
   }
+});
+
+await test('layout benchmark counts bends and proper crossings and rejects broken wiring', () => {
+  const boxes = [[0, 4], [10, 5], [4, 0], [4, 10]].map(([x, y]) => ({ x, y, width: 2, height: 2 }));
+  const pin = (part: number, side: Terminal['side'], x: number, y: number) => ({ part, at: { side, point: { x, y } } });
+  const groups = [[pin(0, 'right', 2, 1), pin(1, 'left', 0, 1)], [pin(2, 'bottom', 1, 2), pin(3, 'top', 1, 0)]];
+  const routes: Route[] = [
+    { joints: [], segments: [
+      [{ x: 8, y: 5 }, { x: 2, y: 5 }], [{ x: 8, y: 5 }, { x: 8, y: 6 }], [{ x: 8, y: 6 }, { x: 10, y: 6 }],
+    ] },
+    { joints: [], segments: [[{ x: 5, y: 10 }, { x: 5, y: 2 }]] },
+  ];
+  const check = () => measure({ boxes, groups }, { boxes, routes, width: 12, height: 12 });
+  assert.deepEqual(check(), { boxes: 4, nets: 2, pins: 4, length: 17, bends: 2, crossings: 1, width: 12, height: 12, area: 144 });
+  boxes.push({ x: 3, y: 4, width: 2, height: 2 });
+  assert.throws(check, /Overlapping/);
+  boxes.pop();
+  routes[0].segments.splice(1, 1);
+  assert.throws(check, /Disconnected pin/);
 });
 
 await test('iterative layout routes a 20,000-stage chain, feedback and shared clock', () => {

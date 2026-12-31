@@ -112,6 +112,8 @@ npm test
 npm start
 ```
 
+运行 `npm run bench:layout` 可测量布局布线耗时、进程峰值内存、线长、折点、交叉和图纸面积。每组默认独立运行三次，原始数据和中位数写入 `output/layout.json`。详见[测试方法和 TypeScript 基线](test/layout/README.md)。
+
 打包命令会校验 Electron 下载文件，在 `release/` 创建带工具链的压缩包。Windows 需要系统自带的 `tar.exe`。Linux 构建需要 `unzip`、`tar` 和 `curl`（若 Electron ZIP 未缓存）。在 Linux 上制作 Windows 包还需要 `zip` 和 Windows x64 工具链。也可在 Windows 上用原生 Linux 工具链 tarball 交叉打包。
 
 ```powershell

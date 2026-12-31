@@ -91,6 +91,8 @@ npm test
 npm start
 ```
 
+Run `npm run bench:layout` to measure layout time, peak process memory, wire length, bends, crossings and drawing area. The benchmark runs each case three times in separate processes and writes samples and medians to `output/layout.json`. See the [TypeScript baseline](test/layout/baseline.json).
+
 Run `npm run build` and then `node_modules/.bin/electron test/electron-smoke.cjs` for desktop integration tests covering the editor, live lint, synthesis, simulation controls, language switching, and narrow layouts.
 
 ## Packaging and release notes
