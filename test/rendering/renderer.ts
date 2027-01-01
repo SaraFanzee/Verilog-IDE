@@ -1,4 +1,5 @@
 import '../../src/style.css';
+import { Overview } from './overview';
 import { compile, type Design, type Logic, type Radix, type Signal } from '../../src/design';
 import type { LayoutResult } from '../../src/layout-worker';
 import { bindPaletteEditor } from '../../src/palette-editor';
@@ -45,7 +46,9 @@ const host = document.getElementById('schematic')!;
 const palette = bindPaletteEditor(() => {});
 let ratio = 1;
 let menu: string | undefined;
-const diagram = new Schematic(host, () => {}, signal => { menu = signal.id; }, value => { ratio = value ?? 1; });
+const backend = new URLSearchParams(location.search).get('backend');
+const overview = backend === 'canvas' || backend === 'wasm' ? new Overview(backend, host) : undefined;
+const diagram = new Schematic(host, () => {}, signal => { menu = signal.id; }, value => { ratio = value ?? 1; }, overview);
 const radix = (signal: Signal): Radix => signal.width === 1 ? 'bin' : 'hex';
 const update = (values: Logic[]) => diagram.update(values, palette, radix, '');
 let design: Design, low: Logic[], high: Logic[], sparse: Logic[], svg: SVGSVGElement;
@@ -183,14 +186,19 @@ async function refresh(values: Logic[]) {
   return { js: updated - start, frame: performance.now() - start };
 }
 
+function stroke(wire: Element) {
+  return overview?.color(wire) ?? wire.getAttribute('stroke');
+}
+
 async function signals() {
   const output = svg.querySelector('.part[data-name="q"] .schematic-text:last-child')!;
   const q = design.signals.find(s => s.name === 'q')!;
-  const wire = svg.querySelector('.net-route[data-net="' + CSS.escape(q.id) + '"] .schematic-wire');
-  check(wire && wire.getAttribute('stroke') === palette[0], 'Expected a low output wire');
+  const target = svg.querySelector('.net-route[data-net="' + CSS.escape(q.id) + '"]');
+  const wire = target?.matches('.wire-hit') ? target : target?.querySelector('.schematic-wire');
+  check(wire && stroke(wire) === palette[0], 'Expected a low output wire');
   const stable = await refresh(low.slice());
   const change = await refresh(sparse);
-  check(output.textContent?.endsWith('1') && wire.getAttribute('stroke') === palette[1],
+  check(output.textContent?.endsWith('1') && stroke(wire) === palette[1],
     'Output label or wire did not change');
   update(low);
   await settle();
@@ -205,8 +213,9 @@ async function dense() {
 // Run the full DOM walk and geometry checks after timing and memory sampling.
 async function verify() {
   const parts = svg.querySelectorAll('.part');
-  const wires = svg.querySelectorAll('.schematic-wire');
-  const dots = svg.querySelectorAll('.junction');
+  const wires = svg.querySelectorAll('.wire-hit');
+  let batchIndex = 0;
+  const coordinates: string[] = [];
   check(parts.length === layout.boxes.length, 'Missing part');
   check(wires.length === layout.routes.filter(r => r.segments.length).length, 'Missing wire');
   let joints = 0;
@@ -219,32 +228,45 @@ async function verify() {
     geometry.push(part.getAttribute('data-name')!, transform);
   });
   for (const wire of wires) {
-    const d = wire.getAttribute('d');
-    check(d && d === wire.nextElementSibling?.getAttribute('d') && !/NaN|Infinity/.test(d), 'Invalid wire or hit path');
-    check(wire.getAttribute('stroke') === palette[1], 'Stale wire color');
-    reference.push([wire.parentElement!.dataset.net!, d]);
-    geometry.push(wire.parentElement!.dataset.net!, d);
-  }
-  for (const dot of dots) {
-    if (dot instanceof SVGPathElement) {
-      check(dot.getAttribute('stroke') === palette[1] && dot.getAttribute('stroke-linecap') === 'round'
-        && dot.getAttribute('stroke-width') === '5.8', 'Incorrect packed junctions');
-      for (const [, x, y] of dot.getAttribute('d')!.matchAll(/M(\d+) (\d+)h0/g)) {
-        geometry.push(x, y);
+    const batch = wire.classList.contains('net-route');
+    const line = batch ? overview!.lines[batchIndex++] : undefined;
+    const painted = batch ? wire : wire.previousElementSibling!;
+    const d = line ? line.d : painted.getAttribute('d');
+    const net = wire.closest<SVGGElement>('.net-route')!.dataset.net!;
+    check(d && d === wire.getAttribute('d') && !/NaN|Infinity/.test(d), 'Invalid wire or hit path');
+    check(stroke(painted) === palette[1], 'Stale wire color');
+    reference.push([net, d]);
+    geometry.push(net, d);
+    if (line) {
+      check(line.hit === wire && line.color === palette[1], 'Incorrect batch entry');
+      for (const n of line.dots) coordinates.push(String(n));
+      joints += line.dots.length / 2;
+      continue;
+    }
+    for (let dot = wire.nextElementSibling; dot; dot = dot.nextElementSibling) {
+      if (dot instanceof SVGPathElement) {
+        check(dot.getAttribute('stroke') === palette[1] && dot.getAttribute('stroke-linecap') === 'round'
+          && dot.getAttribute('stroke-width') === '5.8', 'Incorrect packed junctions');
+        for (const [, x, y] of dot.getAttribute('d')!.matchAll(/M(\d+) (\d+)h0/g)) {
+          coordinates.push(x, y);
+          joints++;
+        }
+      } else {
+        check(dot.getAttribute('fill') === palette[1], 'Stale junction color');
+        coordinates.push(dot.getAttribute('cx')!, dot.getAttribute('cy')!);
         joints++;
       }
-    } else {
-      check(dot.getAttribute('fill') === palette[1], 'Stale junction color');
-      geometry.push(dot.getAttribute('cx')!, dot.getAttribute('cy')!);
-      joints++;
     }
   }
+  if (overview) check(batchIndex > 0 && batchIndex === overview.lines.length, 'Missing overview lines');
+  for (const coordinate of coordinates) geometry.push(coordinate);
   check(joints === layout.routes.reduce((n, r) => n + r.joints.length, 0), 'Missing junction');
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(geometry.join('\n')));
   const walker = document.createTreeWalker(svg);
   let nodes = 1;
   while (walker.nextNode()) nodes++;
   return { nodes, parts: parts.length, wires: wires.length, dots: joints,
+    ...(overview && { batched: batchIndex, draws: overview.draws, paintMs: overview.paintMs }),
     geometry: Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, '0')).join('') };
 }
 
@@ -290,7 +312,9 @@ async function detail() {
   const box = output.getBBox(), pos = output.transform.baseVal.getItem(0).matrix;
   qPosition = new DOMPoint(pos.e + box.x + box.width / 2, pos.f + box.y + box.height / 2);
   const q = design.signals.find(s => s.name === 'q')!;
-  const hit = svg.querySelector('.net-route[data-net="' + CSS.escape(q.id) + '"] .wire-hit')!;
+  const target = svg.querySelector('.net-route[data-net="' + CSS.escape(q.id) + '"]')!;
+  const hit = target.matches('.wire-hit') ? target : target.querySelector('.wire-hit')!;
+  const painted = target === hit ? target : hit.previousElementSibling!;
   const bit = q.bits![0];
   check(typeof bit === 'number', 'No output bit');
   diagram.setArrivals(Array(design.bitCount).fill(7), ticks => ticks + ' ticks');
@@ -300,7 +324,7 @@ async function detail() {
     const values = high.slice();
     for (const lane of q.bits!) if (typeof lane === 'number') values[lane] = state;
     update(values);
-    check(hit.previousElementSibling?.getAttribute('stroke') === palette[state], 'Wrong four-state color');
+    check(stroke(painted) === palette[state], 'Wrong four-state color');
     check(hit.querySelector('title')?.textContent?.includes('· ' + state.toUpperCase().repeat(Math.ceil(q.width / 4)) + ' ('), 'Stale wire tooltip');
   }
   update(high);
@@ -311,16 +335,24 @@ async function detail() {
   diagram.scale(svg.viewBox.baseVal.width / host.clientWidth);
   await settle();
   const detailMs = performance.now() - start;
+  check(!svg.querySelector('foreignObject'), 'Stale overview surface');
   check(!svg.classList.contains('overview') && svg.querySelector('.part .schematic-label'), 'Missing detailed pin labels');
   const { parts: detailParts, visible: detailStrokes } = checkDetail();
   check(!svg.querySelector('.part[data-name="q"]'), 'Output was expected offscreen');
+  return { detailMs, detailParts, detailStrokes };
+}
+
+async function changeOffscreen() {
+  const q = design.signals.find(s => s.name === 'q')!;
+  const bit = q.bits![0];
+  check(typeof bit === 'number', 'No output bit');
   diagram.update(low, { ...palette, 0: '#87adcc' }, radix, '$mux');
   const to = design.scopes[0].parts.find(p => p.signal === q.id)!;
   const from = design.cells.find(p => p.pins.some(pin => pin.direction === 'output' && pin.bits.includes(bit)))!;
   check(from, 'Missing output driver');
   diagram.setCriticalPath({ parts: new Set([from.id, to.id]), ticks: 1, steps: [],
     links: [{ bit, from: { part: from, pin: '' }, to: { part: to, pin: '' } }] });
-  return { detailMs, detailParts, detailStrokes };
+  await settle();
 }
 
 async function revealOutput() {
@@ -353,4 +385,4 @@ async function restore() {
   check(!svg.querySelector('.critical-part,.critical-wires path'), 'Stale critical path');
 }
 
-Object.assign(window, { bench: { detail, revealOutput, restore, prepare, show, target, clicked, pressed, pan, released, zoom, signals, dense, verify, settle } });
+Object.assign(window, { bench: { detail, changeOffscreen, revealOutput, restore, prepare, show, target, clicked, pressed, pan, released, zoom, signals, dense, verify, settle } });

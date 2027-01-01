@@ -57,7 +57,16 @@ function pinCaption({ pin, net }: Pick<Slot, 'pin' | 'net'>) {
   return pin.name + constant;
 }
 interface LayoutNode { box: Box; ports: Slot[]; kind: string; part: Part; barX?: number }
+// Optional batch for compact, single-bit strokes. The schematic owns hit
+// testing, signal state and all detailed SVG rendering in either case.
+export interface OverviewLines {
+  resize(svg: SVGSVGElement, margin: number): void;
+  begin(layer: DocumentFragment, window: Viewport): void;
+  add(hit: SVGPathElement, path: string, joints: Point[]): (color: string) => void;
+  flush(): void;
+}
 interface WireShape {
+  paintBatch?: (color: string) => void;
   bits: Bit[];
   signal?: Signal;
   delay: string;
@@ -304,6 +313,7 @@ export class Schematic {
     private onPart: (part: Part, alternate: boolean) => void,
     private onWire: WireMenu,
     private onZoom: (ratio?: number) => void,
+    private overviewLines?: OverviewLines,
   ) {
     this.layer.className = 'diagram-layer';
     // Overview titles are only needed for the item under the pointer.
@@ -508,6 +518,7 @@ export class Schematic {
     const labels = svg('g', { class: 'net-labels' });
     const pinLabels = svg('g', { class: 'pin-labels' });
     for (const node of nodes) if (intersects(rect, node.box)) this.drawPart(pinLabels, node, signals, traces, rect.compact);
+    this.overviewLines?.begin(layer, rect);
     for (const trace of traces) if (trace.contacts.length) this.drawWire(layer, labels, trace, rect);
     this.overlay = svg('g', { class: 'critical-wires', 'aria-hidden': 'true' });
     layer.append(this.overlay);
@@ -560,31 +571,38 @@ export class Schematic {
     if (!data) return;
     const bits = net.signal.bits;
     const aliases = exactAliases(net);
-    const group = svg('g', { class: 'net-route', 'data-net': net.signal.id });
+    const batch = rect.compact && bits.length === 1 ? this.overviewLines : undefined;
+    const hit = batch
+      ? svg('path', { class: 'wire-hit net-route', d: data, 'data-net': net.signal.id })
+      : svg('path', { class: 'wire-hit', d: data });
+    const group = batch ? hit : svg('g', { class: 'net-route', 'data-net': net.signal.id });
     if (net.signal.id === this.pinnedNet) group.classList.add('pinned');
-    const wire = svg('path', { class: bits.length > 1 ? 'schematic-wire bus-wire' : 'schematic-wire', d: data });
-    const hit = svg('path', { class: 'wire-hit', d: data });
+    const wire = batch ? hit : svg('path', { class: bits.length > 1 ? 'schematic-wire bus-wire' : 'schematic-wire', d: data });
     const title = rect.compact ? undefined : svg('title');
     const paint = this.trackWire(wire, title, bits, net.signal);
     if (title) hit.append(title);
     else this.tooltips.set(hit, this.wires.length - 1);
     if (aliases.length > 1) paint.aliases = { signals: aliases, radices: [] };
-    if (bits.length > 1) group.append(svg('path', { class: 'bus-outline', d: data }));
-    group.append(wire, hit);
-    // A round cap on a zero-length subpath draws the same circle. Pack
-    // high-fanout dots into one stroke, keeping outlined bus dots separate.
-    const pack = rect.compact && bits.length === 1 && route.joints.length >= 8;
-    let dots = '';
-    for (const joint of route.joints) {
-      if (joint.x < rect.x || joint.x > rect.x + rect.width || joint.y < rect.y || joint.y > rect.y + rect.height) continue;
-      if (pack) { dots += `M${px(joint.x)} ${px(joint.y)}h0`; continue; }
-      const dot = svg('circle', { class: bits.length > 1 ? 'junction bus-junction' : 'junction', cx: px(joint.x), cy: px(joint.y), r: bits.length > 1 ? 3.7 : 2.9 });
-      paint.dots.push(dot);
-      group.append(dot);
-    }
-    if (dots) {
-      paint.junctions = svg('path', { class: 'junction', d: dots, fill: 'none', 'stroke-linecap': 'round', 'stroke-width': 5.8 });
-      group.append(paint.junctions);
+    if (batch) {
+      paint.paintBatch = batch.add(hit, data, route.joints);
+    } else {
+      if (bits.length > 1) group.append(svg('path', { class: 'bus-outline', d: data }));
+      group.append(wire, hit);
+      // A round cap on a zero-length subpath draws the same circle. Pack
+      // high-fanout dots into one stroke, keeping outlined bus dots separate.
+      const pack = rect.compact && bits.length === 1 && route.joints.length >= 8;
+      let dots = '';
+      for (const joint of route.joints) {
+        if (joint.x < rect.x || joint.x > rect.x + rect.width || joint.y < rect.y || joint.y > rect.y + rect.height) continue;
+        if (pack) { dots += `M${px(joint.x)} ${px(joint.y)}h0`; continue; }
+        const dot = svg('circle', { class: bits.length > 1 ? 'junction bus-junction' : 'junction', cx: px(joint.x), cy: px(joint.y), r: bits.length > 1 ? 3.7 : 2.9 });
+        paint.dots.push(dot);
+        group.append(dot);
+      }
+      if (dots) {
+        paint.junctions = svg('path', { class: 'junction', d: dots, fill: 'none', 'stroke-linecap': 'round', 'stroke-width': 5.8 });
+        group.append(paint.junctions);
+      }
     }
     const context = (event: MouseEvent) => {
       event.preventDefault();
@@ -779,6 +797,7 @@ export class Schematic {
         this.paintColor(this.wires[i], palette[values[bit] ?? 'x']);
       }
     }
+    this.overviewLines?.flush();
     for (const label of this.labels) {
       const { shape, signal, title } = label;
       const radix = radixFor(signal);
@@ -800,7 +819,8 @@ export class Schematic {
 
   private paintColor(wire: WireShape, color: string) {
     if (wire.color !== color) {
-      wire.stroke.setAttribute('stroke', color);
+      if (wire.paintBatch) wire.paintBatch(color);
+      else wire.stroke.setAttribute('stroke', color);
       wire.junctions?.setAttribute('stroke', color);
       for (const dot of wire.dots) dot.setAttribute('fill', color);
       wire.color = color;
@@ -981,6 +1001,8 @@ export class Schematic {
     const core = Math.max(0.65, 3 * this.zoom);
     this.drawing.style.setProperty('--bus-width', core + 'px');
     this.drawing.style.setProperty('--bus-outer-width', core + 2 * Math.max(.3, 1.1 * this.zoom) + 'px');
+    this.overviewLines?.resize(this.drawing, this.previewMargin);
     this.renderViewport(width, height);
+    this.overviewLines?.flush();
   }
 }

@@ -15,7 +15,7 @@ export function simulationDefines(backend = process.env.SIMULATION_BACKEND || pr
   return { __SIMULATION_WASM__: backend === 'ts' ? '""' : inlineWasm('simulation') };
 }
 
-function inlineWasm(name) {
+export function inlineWasm(name) {
   mkdirSync('.test-output', { recursive: true });
   const wasm = '.test-output/' + name + '-' + process.pid + '.wasm';
   try {

@@ -6,6 +6,7 @@ const { app, BrowserWindow, net, protocol } = require('electron');
 
 const dir = resolve(process.argv.at(-2));
 const input = process.argv.at(-1);
+const backend = process.argv.at(-3);
 const profile = join(dir, 'profile-' + process.pid);
 mkdirSync(profile);
 app.setPath('userData', profile);
@@ -32,9 +33,9 @@ app.whenReady().then(async () => {
   wc.on('console-message', details => {
     if (details.level === 'error') errors.push(details.message);
   });
-  await win.loadURL('verilog-ide://workbench/index.html');
+  await win.loadURL('verilog-ide://workbench/index.html?backend=' + encodeURIComponent(backend));
   win.focus();
-  const run = script => wc.executeJavaScript('bench.' + script);
+  const run = script => wc.executeJavaScript('bench.' + script).catch(error => { throw Error(script + ' ' + error.message); });
   const memory = () => app.getAppMetrics().find(p => p.pid === wc.getOSProcessId()).memory.workingSetSize / 1024;
   await run('prepare(' + JSON.stringify(input) + ')');
   const empty = (await wc.capturePage()).toBitmap();
@@ -69,13 +70,18 @@ app.whenReady().then(async () => {
   // The compositor can still return the overview after two callbacks.
   // Wait for the light text of the full-size labels (#e6eef4 in the theme).
   async function captureDetail() {
+    let previous;
     for (let attempt = 0; attempt < 60; attempt++) {
       const image = await wc.capturePage();
       const pixels = image.toBitmap();
       let text = 0;
       for (let i = 0; i < pixels.length; i += 4) {
         const b = pixels[i], g = pixels[i + 1], r = pixels[i + 2];
-        if (r > 200 && r < g && g < b && ++text >= 200) return image;
+        if (r > 200 && r < g && g < b && ++text >= 200) {
+          if (previous?.equals(pixels)) return image;
+          previous = pixels;
+          break;
+        }
       }
       await new Promise(resolve => setTimeout(resolve, 50));
     }
@@ -112,7 +118,13 @@ app.whenReady().then(async () => {
   const peakMiB = Math.max(peak, firstMiB, memory());
   const checks = await run('verify()');
   const detail = await run('detail()');
+  // Pointer hover can settle one frame later in a fresh SVG tree. Keep
+  // pinned selection, but exclude the moving cursor from pixel comparisons.
+  const css = await wc.insertCSS('#schematic .wire-hit { pointer-events: none !important; }');
+  await run('settle()');
   const detailImage = await captureDetail();
+  await wc.removeInsertedCSS(css);
+  await run('changeOffscreen()');
   send('mouseDown', { x: 600, y: 360 });
   const jump = await run('revealOutput()');
   send('mouseUp', { x: 600, y: 360 });
@@ -124,6 +136,10 @@ app.whenReady().then(async () => {
   const result = { environment, ...timing, firstMs, initialMiB, firstMiB, peakMiB,
     changed, captures, lowPixels: colored, highPixels: refreshed.colored, denseCaptures: refreshed.attempts,
     clickMs, ...pan, ...zoom, ...signals, ...dense, denseVisibleMs: refreshed.ms, ...checks, ...detail, ...jump };
+  if (['svg', 'canvas', 'wasm'].includes(backend)) {
+    for (const [key, frame] of Object.entries({ initial: image, high: refreshed.image, detail: detailImage }))
+      writeFileSync(join(dir, backend + '-' + key + '.bgra'), frame.toBitmap());
+  }
   writeFileSync(join(dir, 'detail.png'), detailImage.toPNG());
   writeFileSync(join(dir, 'diagram.png'), image.toPNG());
   writeFileSync(join(dir, 'result.json'), JSON.stringify(result, (_, v) => typeof v === 'number' ? +v.toFixed(2) : v));

@@ -119,6 +119,8 @@ npm start
 
 大电路的全图视角采用简化符号，放大后按视区恢复细节。运行 `npm run bench:rendering -- 3` 可在 Electron 中测量首次显示、平移缩放、连线点击、信号刷新和渲染进程内存。加上 `--compare` 可对照第六阶段记录的元件位置、连线路径和接点。详见[电路图渲染基准与对照结果](test/rendering/README.md)。
 
+运行 `npm run bench:rendering -- 3 --lines` 可轮换测量 SVG、Canvas 2D 和 Rust/Wasm 三种总览线路绘制方式。测试结束后运行 `node scripts/rendering-report.mjs`，可在 `output/lines-report.html` 中切换实测截图、对照各项指标。两种原型仅在基准中启用。详见[线路绘制对比](test/rendering/lines.md)。
+
 仿真器可用 Rust 批量计算常用逻辑门、多路选择器、三态缓冲器、加减器及普通和带使能触发器。加载时会根据规模及预计时钟边沿数为小电路选择 TypeScript。事件调度会跳过空闲时段。运行 `npm run bench:simulation -- 5` 可对比 TypeScript 和 Rust 求值，运行 `npm run bench:simulation -- 7 --schedule` 可对比第四阶段与当前默认配置。详见[仿真基准与验证结果](test/simulation/README.md)。
 
 打包命令会校验 Electron 下载文件，在 `release/` 创建带工具链的压缩包。Windows 需要系统自带的 `tar.exe`。Linux 构建需要 `unzip`、`tar` 和 `curl`（若 Electron ZIP 未缓存）。在 Linux 上制作 Windows 包还需要 `zip` 和 Windows x64 工具链。也可在 Windows 上用原生 Linux 工具链 tarball 交叉打包。

@@ -1,0 +1,94 @@
+// Offline companion to bench:rendering --lines. No scripts or fonts fetched.
+import { readFile, writeFile } from 'node:fs/promises';
+
+const { samples, medians, environment } = JSON.parse(await readFile('output/lines.json', 'utf8'));
+const inputs = [...new Set(samples.map(d => d.input))];
+const engines = ['svg', 'canvas', 'wasm'];
+const data = [];
+for (const input of inputs) {
+  const rows = [];
+  for (const backend of engines) {
+    const values = medians.find(d => d.input === input && d.backend === backend);
+    if (!values) throw Error('Incomplete results for ' + input);
+    const trials = samples.filter(d => d.input === input && d.backend === backend);
+    const prefix = 'output/lines-' + input + '-' + backend;
+    const png = async suffix => 'data:image/png;base64,' + (await readFile(prefix + suffix + '.png')).toString('base64');
+    rows.push({ ...values, times: trials.map(d => d.firstMs), full: await png(''), detail: await png('-detail') });
+  }
+  data.push(rows);
+}
+const payload = JSON.stringify({ data, environment }).replaceAll('<', '\\u003c');
+
+await writeFile('output/lines-report.html', `<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Verilog IDE · 线路绘制方案对比</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f1f5f6;color:#142e42;font:15px/1.65 system-ui,"Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1190px;margin:auto;padding:36px 24px}header,.row,nav{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}header{font-size:13px;letter-spacing:1px;border-bottom:1px solid #b9c7ce;padding-bottom:14px}
+h1{font-size:clamp(23px,4vw,38px);line-height:1.3;margin:24px 0 8px}p{margin:8px 0 20px}h2{margin:0;font-size:18px}
+section{background:white;padding:24px;border:1px solid #d7e1e5;border-radius:12px;margin-top:20px}small,footer{color:#4d6575;font-size:13px}small{display:block;margin-top:12px}footer{margin-top:18px}
+button,select{font:inherit;font-size:14px;border:1px solid #b7c8d1;border-radius:6px;padding:6px 12px;background:white;color:inherit;cursor:pointer}
+button:hover{border-color:#197e7a}button[aria-pressed=true]{background:#15344a;color:white;border-color:#15344a}
+nav{justify-content:flex-start;gap:6px}#chart{margin-top:16px}.metric{display:grid;grid-template-columns:124px 1fr 120px 96px;align-items:center;gap:14px;margin-top:14px}
+.track{height:18px;background:#eef3f5;border-radius:3px;overflow:hidden}.track i{display:block;height:100%}.metric span{text-align:right;font-size:14px}.metric span:last-child{color:#506877}
+.scroll{overflow:auto}table{min-width:100%;border-collapse:collapse;text-align:right;font-size:14px;white-space:nowrap;margin:10px 0}
+th,td{border-bottom:1px solid #e0e8ec;padding:8px}th{font-weight:500;color:#526c7a}td:first-child,th:first-child{text-align:left}
+#shot{display:block;width:100%;margin-top:14px;border-radius:6px}#trials{margin-top:12px}
+@media(max-width:650px){main{padding:18px 12px}section{padding:14px}.metric{grid-template-columns:100px 1fr 64px 56px;gap:6px}.metric span,.metric b,button,select{font-size:12px}button,select{padding:5px 7px}body{font-size:14px}}
+</style>
+<main><header><b>VERILOG IDE &nbsp; / &nbsp; 08</b><span id="info"></span></header>
+<h1>大电路总览的线路绘制对比</h1>
+<p>三种方案共用布局布线、元件、总线和点击区域。两种原型分别用 Canvas 2D 路径和 Rust/Wasm 软件光栅化绘制单比特导线及接点。局部放大后统一使用 SVG。</p>
+<nav id="cases" aria-label="电路规模"></nav>
+<section><div class="row"><h2 id="name"></h2><select id="metric" aria-label="对比指标"></select></div>
+<div id="chart"></div><small>右侧为相对本轮 SVG 对照组的增减幅度。耗时和内存越低越好，回调频率越高越好。</small>
+<small id="trials"></small></section>
+<section><h2>性能与画面差异</h2>
+<div class="scroll"><table><thead><tr><th>方案</th><th>首屏 秒</th><th>峰值 MiB</th><th>平移 次/秒</th><th>缩放 次/秒</th><th>单比特 ms</th><th>全量 ms</th><th>放大 ms</th></tr></thead><tbody id="stats"></tbody></table></div>
+<div class="scroll"><table><thead><tr><th>方案</th><th>SVG 节点数</th><th>低电平差异</th><th>高电平差异</th><th>局部差异</th></tr></thead><tbody id="quality"></tbody></table></div>
+<small>单比特计时到下一次动画回调，全量刷新计时到颜色变化可见。差异指整张截图中任一 RGB 通道与同轮 SVG 相差至少 16 级的像素比例。各列独立取中位数。</small></section>
+<section><div class="row"><nav id="backends" aria-label="截图方案"></nav><select id="view" aria-label="截图视角"><option value="full">全图 · 低电平</option><option value="detail">局部 · 高电平</option></select></div>
+<img id="shot" alt="第一轮电路图实测截图"><small id="caption"></small></section>
+<footer>切换电路和指标可查看不同规模下的差异。每个样本使用独立 Electron 进程，轮换测试顺序。首屏包含网表整理、布局布线和截屏。平移和缩放按六步动画回调计算，实机表现随硬件与电路结构变化。</footer></main>
+<script>
+const {data,environment}=${payload};
+const byId=id=>document.getElementById(id);
+const fmt=x=>x.toLocaleString('zh-CN',{maximumFractionDigits:2});
+const names=['SVG','Canvas 2D','Rust/Wasm'], colors=['#567187','#07796d','#b06322'];
+const fields={firstMs:'首屏耗时 (s)',peakMiB:'峰值内存 (MiB)',svgMs:'构建图形 (ms)',denseVisibleMs:'全量刷新 (ms)',sparseFrameMs:'单比特刷新 (ms)',sparseMs:'单比特同步调用 (ms)',clickMs:'点击 (ms)',panFps:'平移 (次/秒)',zoomFps:'缩放 (次/秒)',zoomSettleMs:'缩放收尾 (ms)',detailMs:'放大至 1:1 (ms)',jumpMs:'长距离拖动 (ms)'};
+let selected=data.length-1, engine=0;
+byId('info').textContent='Electron '+environment.electron+' · '+environment.gpu+' · 每组 '+data[0][0].times.length+' 轮';
+function tabs(id,labels,choose){
+  labels.forEach((label,i)=>{
+    const b=document.createElement('button');
+    b.textContent=label;
+    b.onclick=()=>{choose(i);render()};
+    byId(id).append(b);
+  });
+}
+const title=d=>(d.input==='ram'?'RAM · ':'')+fmt(d.cells);
+tabs('cases',data.map(rows=>title(rows[0])),i=>selected=i);
+tabs('backends',names,i=>engine=i);
+for(const [key,name] of Object.entries(fields)) byId('metric').add(new Option(name,key));
+function table(id,rows,cells){
+  byId(id).innerHTML=rows.map((d,i)=>'<tr><td>'+names[i]+'</td><td>'+cells(d).join('</td><td>')+'</td></tr>').join('');
+}
+function render(){
+  for(const [id,index] of [['cases',selected],['backends',engine]])
+    [...byId(id).children].forEach((b,i)=>b.setAttribute('aria-pressed',String(i===index)));
+  const rows=data[selected],key=byId('metric').value,max=Math.max(...rows.map(d=>d[key]));
+  byId('name').textContent=title(rows[0])+' 个元件';
+  byId('chart').innerHTML=rows.map((d,i)=>{
+    const delta=100*(d[key]/rows[0][key]-1);
+    const change=i&&rows[0][key]?(delta>0?'+':'')+delta.toFixed(1)+'%':'—';
+    return '<div class="metric"><b>'+names[i]+'</b><div class="track"><i style="width:'+(100*d[key]/(max||1))+'%;background:'+colors[i]+'"></i></div><span>'+fmt(d[key]/(key==='firstMs'?1000:1))+'</span><span>'+change+'</span></div>';
+  }).join('');
+  byId('trials').textContent='每轮首屏用时（秒）　'+rows.map((d,i)=>names[i]+' '+d.times.map(t=>(t/1000).toFixed(2)).join(' / ')).join('　');
+  table('stats',rows,d=>[d.firstMs/1000,d.peakMiB,d.panFps,d.zoomFps,d.sparseFrameMs,d.denseVisibleMs,d.detailMs].map(fmt));
+  table('quality',rows,d=>[fmt(d.nodes),...['initial','high','detail'].map(k=>d.backend==='svg'?'基线':d[k+'DiffPct'].toFixed(3)+'%')]);
+  byId('shot').src=rows[engine][byId('view').value];
+  byId('caption').textContent=names[engine]+' · 第一轮截图 · '+fmt(rows[0].wires)+' 条网络连线 · '+fmt(rows[0].dots)+' 个接点';
+}
+byId('metric').onchange=byId('view').onchange=render;
+render();
+</script></html>`);

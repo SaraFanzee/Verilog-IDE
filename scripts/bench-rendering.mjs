@@ -4,18 +4,22 @@ import { cpus } from 'node:os';
 import { join } from 'node:path';
 import electron from 'electron';
 import { build } from 'esbuild';
-import { routingDefines } from './routing.mjs';
+import { inlineWasm, routingDefines } from './routing.mjs';
 
 const args = process.argv.slice(2);
 const runs = Number(args.find(arg => !arg.startsWith('--')) ?? 3);
-const baseline = args.includes('--compare') ? JSON.parse(await readFile('test/rendering/baseline.json', 'utf8')) : undefined;
+const compareLines = args.includes('--lines');
+const baseline = compareLines || args.includes('--compare')
+  ? JSON.parse(await readFile(compareLines ? 'test/rendering/viewport.json' : 'test/rendering/baseline.json', 'utf8')) : undefined;
+const backends = compareLines ? ['svg', 'canvas', 'wasm'] : ['default'];
 const inputs = ['1000', '10000', 'ram', '50000', '100000'];
 const cases = args.find(arg => arg.startsWith('--cases='))?.slice(8).split(',') ?? inputs;
 if (!Number.isSafeInteger(runs) || runs < 1 || cases.some(c => !inputs.includes(c)))
   throw Error('Expected a positive run count and optional --cases=1000,10000,ram,50000,100000');
 const flags = args.filter(arg => ['--no-sandbox', '--disable-gpu'].includes(arg));
 const report = { platform: process.platform, cpu: cpus()[0]?.model, flags, samples: [], medians: [] };
-const save = () => writeFile('output/rendering.json', JSON.stringify(report, null, 2) + '\n');
+const output = compareLines ? 'output/lines' : 'output/rendering';
+const save = () => writeFile(output + '.json', JSON.stringify(report, null, 2) + '\n');
 function median(values) {
   values.sort((a, b) => a - b);
   return (values[Math.floor((values.length - 1) / 2)] + values[Math.floor(values.length / 2)]) / 2;
@@ -36,36 +40,77 @@ try {
   await build({
     entryPoints: { renderer: 'test/rendering/renderer.ts', 'layout-worker': 'src/layout-worker.ts' },
     bundle: true, platform: 'browser', target: 'chrome130', format: 'iife', outdir: dir,
-    define: routingDefines('rust', 'rust'),
+    define: { ...routingDefines('rust', 'rust'), __OVERVIEW_WASM__: compareLines ? inlineWasm('overview') : '""' },
   });
   for (const input of cases) {
-    const group = [];
     for (let trial = 1; trial <= runs; trial++) {
-      console.log('Rendering', input, trial + '/' + runs);
-      await rm(join(dir, 'result.json'), { force: true });
-      execFileSync(electron, [...flags, 'test/rendering/electron.cjs', dir, input], { stdio: 'inherit', timeout: 300_000 });
-      const sample = JSON.parse(await readFile(join(dir, 'result.json'), 'utf8'));
-      const { environment, ...metrics } = sample;
-      if (trial === 1) await copyFile(join(dir, 'diagram.png'), 'output/rendering-' + input + '.png');
-      report.environment = environment;
-      if (trial === 1) await copyFile(join(dir, 'detail.png'), 'output/rendering-' + input + '-detail.png');
-      const reference = baseline ? baseline.samples.find(s => s.input === input) : group[0];
-      if (baseline && !reference) throw Error('Missing rendering baseline for ' + input);
-      if (reference && ['cells', 'parts', 'wires', 'dots', 'geometry'].some(key => metrics[key] !== reference[key]))
-        throw Error('Inconsistent diagram for ' + input);
-      group.push(metrics);
-      report.samples.push({ input, trial, ...metrics });
+      // Rotate process order so each backend runs first once per three trials.
+      const round = [];
+      for (let i = 0; i < backends.length; i++) {
+        const backend = backends[(i + trial - 1) % backends.length];
+        console.log('Rendering', input, trial + '/' + runs, backend);
+        await rm(join(dir, 'result.json'), { force: true });
+        execFileSync(electron, [...flags, 'test/rendering/electron.cjs', backend, dir, input],
+          { stdio: 'inherit', timeout: 300_000 });
+        const { environment, ...metrics } = JSON.parse(await readFile(join(dir, 'result.json'), 'utf8'));
+        report.environment = environment;
+        const reference = (baseline ?? report).samples.find(s => s.input === input);
+        if (baseline && !reference) throw Error('Missing rendering baseline for ' + input);
+        for (const key of ['cells', 'parts', 'wires', 'dots', 'geometry']) {
+          if (reference && metrics[key] !== reference[key]) throw Error('Inconsistent ' + key + ' for ' + input);
+        }
+        if (trial === 1) {
+          const prefix = output + '-' + input + (compareLines ? '-' + backend : '');
+          await copyFile(join(dir, 'diagram.png'), prefix + '.png');
+          await copyFile(join(dir, 'detail.png'), prefix + '-detail.png');
+        }
+        round.push({ input, trial, ...(compareLines && { backend }), ...metrics });
+        console.log(metrics.firstMs, 'ms to capture,', metrics.peakMiB, 'MiB peak,', metrics.nodes, 'SVG nodes');
+      }
+      if (compareLines) await compareImages(dir, round);
+      report.samples.push(...round);
       await save();
-      console.log(metrics.firstMs, 'ms to capture,', metrics.peakMiB, 'MiB peak,', metrics.nodes, 'SVG nodes');
     }
-    const row = { input };
-    for (const [key, value] of Object.entries(group[0])) {
-      if (typeof value === 'number') row[key] = median(group.map(s => s[key]));
+    for (const backend of backends) {
+      const group = report.samples.filter(s => s.input === input && (!compareLines || s.backend === backend));
+      const row = { input, ...(compareLines && { backend }) };
+      for (const [key, value] of Object.entries(group[0])) {
+        if (key !== 'trial' && typeof value === 'number') row[key] = median(group.map(s => s[key]));
+      }
+      report.medians.push(row);
     }
-    report.medians.push(row);
     await save();
   }
-  console.table(report.medians, ['input', 'firstMs', 'nodes', 'peakMiB', 'panFps', 'zoomFps', 'denseVisibleMs']);
+  if (report.samples.some(s => s.detailDelta)) throw Error('Inspect detail screenshot differences in output/');
+  console.table(report.medians, ['input', 'backend', 'firstMs', 'nodes', 'peakMiB', 'panFps', 'zoomFps', 'denseVisibleMs']);
 } finally {
   await rm(dir, { recursive: true, force: true, maxRetries: 3 });
+}
+
+// Compare actual composited frames after timing. Count a pixel once if
+// any channel differs by at least 16 levels, and retain the mean error too.
+async function compareImages(dir, round) {
+  for (const key of ['initial', 'high', 'detail']) {
+    const ref = await readFile(join(dir, 'svg-' + key + '.bgra'));
+    for (const sample of round) {
+      if (sample.backend === 'svg') continue;
+      const pixels = await readFile(join(dir, sample.backend + '-' + key + '.bgra'));
+      if (pixels.length !== ref.length) throw Error('Screenshot size mismatch');
+      let delta = 0, changed = 0;
+      for (let i = 0; i < pixels.length; i += 4) {
+        const b = Math.abs(pixels[i] - ref[i]), g = Math.abs(pixels[i + 1] - ref[i + 1]), r = Math.abs(pixels[i + 2] - ref[i + 2]);
+        delta += b + g + r;
+        if (Math.max(b, g, r) >= 16) changed++;
+      }
+      sample[key + 'MAE'] = +(delta / (pixels.length / 4 * 3)).toFixed(4);
+      if (key === 'detail') sample.detailDelta = delta;
+      sample[key + 'DiffPct'] = +(changed * 400 / pixels.length).toFixed(4);
+      if (key === 'detail' && delta) {
+        const diff = 'output/lines-' + sample.input + '-' + sample.trial + '-' + sample.backend;
+        await writeFile(diff + '-ref.bgra', ref);
+        await writeFile(diff + '-actual.bgra', pixels);
+        console.warn('Detail mismatch', diff, delta, changed);
+      }
+    }
+  }
 }
