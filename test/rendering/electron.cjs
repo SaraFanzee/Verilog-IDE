@@ -132,6 +132,7 @@ app.whenReady().then(async () => {
   const jump = await run('revealOutput()');
   send('mouseUp', { x: 600, y: 360 });
   await run('restore()');
+  if (backend === 'retained') await run('audit()');
   clearInterval(poll);
   assert.deepEqual(errors, []);
   const environment = { electron: process.versions.electron, chrome: process.versions.chrome,
@@ -140,7 +141,7 @@ app.whenReady().then(async () => {
     ...(incremental && { ...replay, replayPeakMiB }),
     changed, captures, lowPixels: colored, highPixels: refreshed.colored, denseCaptures: refreshed.attempts,
     clickMs, ...pan, ...zoom, ...signals, ...dense, denseVisibleMs: refreshed.ms, ...checks, ...detail, ...jump };
-  if (['svg', 'canvas', 'wasm', 'tiles'].includes(backend)) {
+  if (['svg', 'canvas', 'wasm', 'tiles', 'retained'].includes(backend)) {
     for (const [key, frame] of Object.entries({ initial: image, high: refreshed.image, detail: detailImage }))
       writeFileSync(join(dir, backend + '-' + key + '.bgra'), frame.toBitmap());
   }

@@ -48,7 +48,7 @@ const palette = bindPaletteEditor(() => {});
 let ratio = 1;
 let menu: string | undefined;
 const backend = new URLSearchParams(location.search).get('backend');
-const overview = backend === 'tiles' || backend === 'canvas' || backend === 'wasm' ? new Overview(backend, host) : undefined;
+const overview = backend === 'retained' || backend === 'tiles' || backend === 'canvas' || backend === 'wasm' ? new Overview(backend, host) : undefined;
 const diagram = new Schematic(host, () => {}, signal => { menu = signal.id; }, value => { ratio = value ?? 1; }, overview);
 const radix = (signal: Signal): Radix => signal.width === 1 ? 'bin' : 'hex';
 const update = (values: Logic[]) => diagram.update(values, palette, radix, '');
@@ -255,10 +255,25 @@ async function verify() {
   check(wires.length === layout.routes.filter(r => r.segments.length).length, 'Missing wire');
   let joints = 0;
   const geometry: string[] = [];
+  let flattened = 0;
   parts.forEach((part, i) => {
     // Compact bodies carry their local artwork transform after placement.
-    const transform = part.getAttribute('transform')?.match(/^translate\([^)]+\)/)?.[0];
+    let transform = part.getAttribute('transform')?.match(/^translate\([^)]+\)/)?.[0];
     const box = layout.boxes[i];
+    if (!transform && overview?.flattenSymbols) {
+      // Derive placement from the actual outline, independent of the layout hash.
+      const rect = part instanceof SVGRectElement;
+      const demux = part.classList.contains('demux');
+      const and = part.classList.contains('and');
+      check(rect || and || demux || part.classList.contains('mux'), 'Missing artwork transform');
+      const bounds = (part as SVGGraphicsElement).getBBox();
+      const x = bounds.x - (rect ? 8 : and ? 15 : 1 + (demux ? 8 : 9) * .75);
+      const y = bounds.y - (rect ? 0 : and ? 4 : 3);
+      check(bounds.width === box.width * 8 - (rect ? 16 : and ? 27 : 14.75) &&
+        bounds.height === box.height * 8 - (rect ? 0 : and ? 8 : 6), 'Wrong symbol size');
+      transform = 'translate(' + x + ',' + y + ')';
+      flattened++;
+    }
     check(transform === 'translate(' + box.x * 8 + ',' + box.y * 8 + ')', 'Misplaced part');
     geometry.push(part.getAttribute('data-name')!, transform);
   });
@@ -310,7 +325,7 @@ async function verify() {
   const walker = document.createTreeWalker(svg);
   let nodes = 1;
   while (walker.nextNode()) nodes++;
-  return { nodes, parts: parts.length, wires: wires.length, dots: joints,
+  return { ...(overview?.flattenSymbols && { flattened }), nodes, parts: parts.length, wires: wires.length, dots: joints,
     ...(overview && { batched: batchIndex, draws: overview.draws, paintMs: overview.paintMs }),
     geometry: Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, '0')).join('') };
 }
@@ -430,11 +445,26 @@ async function restore() {
   check(!svg.querySelector('.critical-part,.critical-wires path'), 'Stale critical path');
 }
 
+// Run the extra image readbacks after all measurements. On 100k cells,
+// allocating the RGBA snapshots can distort the subsequent 1:1 timing.
+let auditFrames: Logic[][] | undefined;
+function audit() {
+  if (!auditFrames || !overview?.flattenSymbols) throw Error('Missing retained replay');
+  for (const values of auditFrames) {
+    update(values);
+    overview.compareFull();
+  }
+  diagram.update(low, { ...palette, 0: '#87adcc' }, radix, '');
+  overview.compareFull();
+  auditFrames = undefined;
+}
+
 async function replay() {
   const { frames, changes, output, waveHash } = await waveform(design);
   update(frames[0]);
   await settle();
   const partial = overview?.partial ?? 0;
+  const reused = overview?.reused ?? 0;
   const work: number[] = [], intervals: number[] = [];
   const start = performance.now();
   for (const values of frames.slice(1)) {
@@ -445,11 +475,19 @@ async function replay() {
     intervals.push(performance.now() - t);
   }
   const replayMs = performance.now() - start;
+  const reusedFrames = (overview?.reused ?? 0) - reused;
   const partialFrames = (overview?.partial ?? 0) - partial;
   await settle();
   if (overview?.indexed) {
-    // Validate accumulated updates and sparse edits away from the timed loop.
+    // Same five checks for both indexed backends, including the final
+    // frame accumulated without any intermediate reference redraws.
     overview.compareFull();
+    if (overview.flattenSymbols) {
+      auditFrames = frames;
+      if (overview.baseCount && design.signals.find(s => s.name === 'q')?.width === 1) {
+        check(reusedFrames > 0 && reusedFrames < frames.length - 1, 'Missing cache reuse or invalidation');
+      }
+    }
     update(low);
     update(sparse);
     overview.compareFull();
@@ -471,8 +509,8 @@ async function replay() {
   }
   update(high);
   await settle();
-  return { waveHash, changes, output, work, intervals, partialFrames, replayMs,
+  return { ...(overview?.flattenSymbols && { reusedFrames, baseCount: overview.baseCount }), waveHash, changes, output, work, intervals, partialFrames, replayMs,
     replaySyncMs: work.reduce((a, b) => a + b), worstFrameMs: Math.max(...intervals) };
 }
 
-Object.assign(window, { bench: { replay, detail, changeOffscreen, revealOutput, restore, prepare, show, target, clicked, pressed, pan, released, zoom, signals, dense, verify, settle } });
+Object.assign(window, { bench: { audit, replay, detail, changeOffscreen, revealOutput, restore, prepare, show, target, clicked, pressed, pan, released, zoom, signals, dense, verify, settle } });

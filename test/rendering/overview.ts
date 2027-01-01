@@ -52,6 +52,12 @@ export class Overview implements OverviewLines {
   private canvas = document.createElement('canvas');
   private ctx = this.canvas.getContext('2d')!;
   private scratch?: CanvasRenderingContext2D;
+  // Cache only a contiguous prefix. Caching arbitrary intersecting nets
+  // together would change source-over order at crossings.
+  private base?: CanvasRenderingContext2D;
+  private baseDirty = true;
+  baseCount = 0;
+  reused = 0;
   private zoom = 1;
   private left = 0;
   private top = 0;
@@ -69,23 +75,27 @@ export class Overview implements OverviewLines {
   partial = 0;
   repainted = 0;
   private index = new WeakMap<Element, Line>();
+  private accentsDirty = false;
   private pinned?: Line;
   private hovered?: Line;
   private live = new Map<Line, () => void>();
   private accents = document.createElementNS('http://www.w3.org/2000/svg', 'g');
 
-  constructor(readonly backend: 'canvas' | 'wasm' | 'tiles', private host: HTMLElement) {
+  get flattenSymbols() { return this.backend === 'retained'; }
+
+  constructor(readonly backend: 'canvas' | 'wasm' | 'tiles' | 'retained', private host: HTMLElement) {
     this.surface.style.pointerEvents = 'none';
     this.surface.append(this.canvas);
     this.accents.style.pointerEvents = 'none';
     // The host pins the topmost hit path in its capture listener. Only the
     // two active lines need a visible SVG stroke, never the 8px hit region.
     const lineAt = (event: Event) => event.target instanceof Element ? this.index.get(event.target) : undefined;
-    if (backend === 'tiles') {
+    if (backend === 'tiles' || backend === 'retained') {
       // A foreignObject behind thousands of disjoint SVG symbols forces
       // expensive compositor work on every pan. Share the preview clip but
       // keep the bitmap and SVG as separate siblings.
       this.canvas.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none';
+      if (this.flattenSymbols) this.canvas.style.willChange = 'transform';
       this.indexed = {
         canvas: this.canvas,
         addLine: line => {
@@ -171,6 +181,7 @@ export class Overview implements OverviewLines {
   }
 
   private highlight() {
+    this.accentsDirty = false;
     this.accents.replaceChildren();
     if (this.indexed) this.host.title = this.hovered?.hit?.textContent ?? '';
     for (const line of new Set([this.hovered, this.pinned])) if (line) {
@@ -190,6 +201,7 @@ export class Overview implements OverviewLines {
 
   resize(svg: SVGSVGElement, margin: number) {
     this.svg = svg;
+    this.baseDirty = true;
     this.rebuild = true;
     const view = svg.viewBox.baseVal;
     this.zoom = svg.width.baseVal.value / view.width;
@@ -207,6 +219,9 @@ export class Overview implements OverviewLines {
   begin(layer: DocumentFragment, window: Viewport) {
     this.window = window;
     this.live.clear();
+    this.baseCount = 0;
+    this.baseDirty = true;
+    if (!window.compact) this.base = undefined;
     this.lines.length = this.sources.length = 0;
     if (this.indexed) this.host.removeAttribute('title');
     this.rebuild = true;
@@ -246,17 +261,28 @@ export class Overview implements OverviewLines {
       }
     }
     const id = this.lines.push(line) - 1;
+    // High-fanout inputs often precede local connections. Bound the
+    // number of nets that can invalidate this one extra bitmap.
+    if (this.flattenSymbols && id < 64 && source && source.strokes.length >= 1024) this.baseCount = id + 1;
     if (hit) this.index.set(hit, line);
     if (hit?.classList.contains('pinned') || source?.pinned) this.pinned = line;
     return (color: string) => {
       line.color = color;
+      if (line === this.hovered || line === this.pinned) this.accentsDirty = true;
+      if (id < this.baseCount) this.baseDirty = true;
       if (!this.rebuild) this.tiles?.mark(id);
       this.dirty = true;
     };
   }
 
   flush() {
-    if (!this.dirty || !this.window?.compact) return;
+    if (!this.window?.compact) return;
+    if (this.flattenSymbols && this.hovered) {
+      // Arrival time and radix can change independently of the wire color.
+      const title = this.hovered.hit?.textContent ?? '';
+      if (this.host.title !== title) this.host.title = title;
+    }
+    if (!this.dirty) return;
     const start = performance.now();
     if (this.backend === 'wasm') this.pixels();
     else {
@@ -266,15 +292,15 @@ export class Overview implements OverviewLines {
       }
       this.paths(this.rebuild ? undefined : this.tiles?.plan(this.lines.length));
     }
+    if (!this.flattenSymbols || this.rebuild || this.accentsDirty) this.highlight();
     this.rebuild = false;
-    this.highlight();
     this.paintMs += performance.now() - start;
     this.dirty = false;
     this.draws++;
   }
 
-  private paths(plan?: ReturnType<Tiles['plan']>) {
-    const { canvas, zoom, left, top } = this;
+  private paths(plan?: ReturnType<Tiles['plan']>, reference = false) {
+    const { canvas } = this;
     // Clipping an antialiased path can change edge coverage. Draw the
     // selected paths without clipping, then copy whole device pixels.
     if (this.indexed && !this.scratch) {
@@ -283,16 +309,33 @@ export class Overview implements OverviewLines {
     const ctx = this.scratch ?? this.ctx;
     if (ctx.canvas.width !== canvas.width) ctx.canvas.width = canvas.width;
     if (ctx.canvas.height !== canvas.height) ctx.canvas.height = canvas.height;
-    ctx.save();
-    ctx.resetTransform();
     if (plan) this.partial++;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.setTransform(zoom, 0, 0, zoom, left, top);
-    ctx.lineWidth = .27 / zoom;
-    const count = plan?.wires.length ?? this.lines.length;
-    this.repainted += count;
-    for (let i = 0; i < count; i++) {
-      const line = this.lines[plan ? plan.wires[i] : i];
+    const prefix = reference ? 0 : this.baseCount;
+    if (prefix && this.baseDirty) {
+      this.base ??= document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+      if (this.base.canvas.width !== canvas.width) this.base.canvas.width = canvas.width;
+      if (this.base.canvas.height !== canvas.height) this.base.canvas.height = canvas.height;
+      this.base.clearRect(0, 0, canvas.width, canvas.height);
+      this.strokeLines(this.base, 0, prefix);
+      this.baseDirty = false;
+    } else if (prefix) this.reused++;
+    // Only pixels inside these spans will be published. Clear and seed
+    // those spans, but keep the strokes themselves unclipped for Skia.
+    if (prefix) this.copyPixels(ctx, this.base!.canvas, plan?.clips);
+    else ctx.clearRect(0, 0, canvas.width, canvas.height);
+    this.strokeLines(ctx, prefix, plan?.wires.length ?? this.lines.length, plan?.wires);
+    if (this.scratch) this.copyPixels(this.ctx, ctx.canvas, plan?.clips);
+  }
+
+  private strokeLines(ctx: CanvasRenderingContext2D, first: number, end: number, ids?: Uint32Array) {
+    ctx.save();
+    ctx.setTransform(this.zoom, 0, 0, this.zoom, this.left, this.top);
+    ctx.lineWidth = .27 / this.zoom;
+    let i = ids ? 0 : first;
+    while (ids && i < end && ids[i] < first) i++;
+    this.repainted += end - i;
+    for (; i < end; i++) {
+      const line = this.lines[ids ? ids[i] : i];
       ctx.globalAlpha = .62;
       ctx.strokeStyle = line.color;
       ctx.stroke(line.path!);
@@ -303,18 +346,18 @@ export class Overview implements OverviewLines {
       }
     }
     ctx.restore();
-    if (this.scratch) {
-      const copy = (x: number, y: number, w: number, h: number) => {
-        w = Math.min(w, canvas.width - x);
-        h = Math.min(h, canvas.height - y);
-        this.ctx.clearRect(x, y, w, h);
-        this.ctx.drawImage(ctx.canvas, x, y, w, h, x, y, w, h);
-      };
-      if (!plan) copy(0, 0, canvas.width, canvas.height);
-      else for (let i = 0; i < plan.clips.length; i += 4) {
-        const r = plan.clips;
-        copy(r[i], r[i+1], r[i+2], r[i+3]);
-      }
+  }
+
+  private copyPixels(dest: CanvasRenderingContext2D, source: HTMLCanvasElement, clips?: Uint32Array) {
+    const copy = (x: number, y: number, w: number, h: number) => {
+      w = Math.min(w, source.width - x);
+      h = Math.min(h, source.height - y);
+      dest.clearRect(x, y, w, h);
+      dest.drawImage(source, x, y, w, h, x, y, w, h);
+    };
+    if (!clips) copy(0, 0, source.width, source.height);
+    else for (let i = 0; i < clips.length; i += 4) {
+      copy(clips[i], clips[i + 1], clips[i + 2], clips[i + 3]);
     }
   }
 
@@ -323,7 +366,7 @@ export class Overview implements OverviewLines {
     const { ctx, canvas: { width, height } } = this;
     const sample = () => ctx.getImageData(0, 0, width, height).data;
     const before = sample();
-    this.paths();
+    this.paths(undefined, true);
     const after = sample();
     let max = 0, count = 0;
     for (let i = 0; i < before.length; i++) if (before[i] !== after[i]) {

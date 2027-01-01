@@ -8,18 +8,19 @@ import { inlineWasm, routingDefines } from './routing.mjs';
 
 const args = process.argv.slice(2);
 const runs = Number(args.find(arg => !arg.startsWith('--')) ?? 3);
-const incremental = args.includes('--incremental');
+const retained = args.includes('--retained');
+const incremental = retained || args.includes('--incremental');
 const compareLines = incremental || args.includes('--lines');
 const baseline = compareLines || args.includes('--compare')
   ? JSON.parse(await readFile(compareLines ? 'test/rendering/viewport.json' : 'test/rendering/baseline.json', 'utf8')) : undefined;
-const backends = incremental ? ['svg', 'wasm', 'tiles'] : compareLines ? ['svg', 'canvas', 'wasm'] : ['default'];
+const backends = retained ? ['svg', 'tiles', 'retained'] : incremental ? ['svg', 'wasm', 'tiles'] : compareLines ? ['svg', 'canvas', 'wasm'] : ['default'];
 const inputs = ['1000', '10000', 'ram', '50000', '100000'];
 const cases = args.find(arg => arg.startsWith('--cases='))?.slice(8).split(',') ?? inputs;
 if (!Number.isSafeInteger(runs) || runs < 1 || cases.some(c => !inputs.includes(c)))
   throw Error('Expected a positive run count and optional --cases=1000,10000,ram,50000,100000');
 const flags = args.filter(arg => ['--no-sandbox', '--disable-gpu'].includes(arg));
 const report = { platform: process.platform, cpu: cpus()[0]?.model, flags, samples: [], medians: [] };
-const output = incremental ? 'output/incremental' : compareLines ? 'output/lines' : 'output/rendering';
+const output = retained ? 'output/retained' : incremental ? 'output/incremental' : compareLines ? 'output/lines' : 'output/rendering';
 const save = () => writeFile(output + '.json', JSON.stringify(report, null, 2) + '\n');
 function median(values) {
   values.sort((a, b) => a - b);
@@ -98,17 +99,22 @@ try {
 async function compareImages(dir, round) {
   for (const key of ['initial', 'high', 'detail']) {
     const ref = await readFile(join(dir, 'svg-' + key + '.bgra'));
+    const previous = retained && key !== 'detail' && await readFile(join(dir, 'tiles-' + key + '.bgra'));
     for (const sample of round) {
       if (sample.backend === 'svg') continue;
       const pixels = await readFile(join(dir, sample.backend + '-' + key + '.bgra'));
       if (pixels.length !== ref.length) throw Error('Screenshot size mismatch');
-      let delta = 0, changed = 0;
+      let delta = 0, changed = 0, priorDelta = 0;
       for (let i = 0; i < pixels.length; i += 4) {
         const b = Math.abs(pixels[i] - ref[i]), g = Math.abs(pixels[i + 1] - ref[i + 1]), r = Math.abs(pixels[i + 2] - ref[i + 2]);
         delta += b + g + r;
+        if (previous && sample.backend === 'retained') {
+          for (let c = i; c < i + 3; c++) priorDelta += Math.abs(pixels[c] - previous[c]);
+        }
         if (Math.max(b, g, r) >= 16) changed++;
       }
       sample[key + 'MAE'] = +(delta / (pixels.length / 4 * 3)).toFixed(4);
+      if (previous && sample.backend === 'retained') sample[key + 'VsTilesMAE'] = +(priorDelta / (pixels.length / 4 * 3)).toFixed(5);
       if (key === 'detail') sample.detailDelta = delta;
       sample[key + 'DiffPct'] = +(changed * 400 / pixels.length).toFixed(4);
       if (key === 'detail' && delta) {

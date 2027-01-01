@@ -43,12 +43,19 @@ export function symbolShape(kind: string, w: number, h: number) {
   const inverted = outputInvertedGates.has(kind);
   const tip = w - (kind === 'demux' ? 9 : 8);
   let body: string | undefined;
+  // For simple shapes we can also emit the same outline directly in
+  // diagram coordinates, avoiding a transform per cell in the overview.
+  let placedBody: ((x: number, y: number, scaleX: number) => string) | undefined;
   let extra: string | undefined;
   let inputAt = (_y: number) => left;
   let roofAt = (_x: number) => 0;
   if (['and', 'nand', 'andnot'].includes(kind)) {
     const shoulder = w * 0.46;
-    body = `M ${left} ${top} H ${shoulder} Q ${tip} ${top}, ${tip} ${middle} Q ${tip} ${bottom}, ${shoulder} ${bottom} H ${left} Z`;
+    placedBody = (x, y, sx) => {
+      const a = x + left * sx, b = x + shoulder * sx, c = x + tip * sx;
+      return `M ${a} ${y + top} H ${b} Q ${c} ${y + top}, ${c} ${y + middle} Q ${c} ${y + bottom}, ${b} ${y + bottom} H ${a} Z`;
+    };
+    body = placedBody(0, 0, 1);
   } else if (['or', 'nor', 'xor', 'xnor', 'ornot'].includes(kind)) {
     const bend = 17;
     body = `M ${left} ${top} Q ${w * .65} ${top}, ${tip} ${middle} Q ${w * .65} ${bottom}, ${left} ${bottom} Q ${left + bend} ${middle}, ${left} ${top} Z`;
@@ -67,7 +74,11 @@ export function symbolShape(kind: string, w: number, h: number) {
     const start = reversed ? 8 : 9;
     const inputY = reversed ? 15 : 3;
     const outputY = reversed ? 3 : 15;
-    body = `M ${start} ${inputY} L ${tip} ${outputY} V ${h - outputY} L ${start} ${h - inputY} Z`;
+    placedBody = (x, y, sx) => {
+      const a = x + start * sx, b = x + tip * sx;
+      return `M ${a} ${y + inputY} L ${b} ${y + outputY} V ${y + h - outputY} L ${a} ${y + h - inputY} Z`;
+    };
+    body = placedBody(0, 0, 1);
     inputAt = () => start;
     roofAt = x => inputY + (outputY - inputY) * (x - start) / (tip - start);
   } else if (blockGlyphs[kind]) {
@@ -86,5 +97,5 @@ export function symbolShape(kind: string, w: number, h: number) {
   } else {
     inputAt = () => 8;
   }
-  return { body, extra, inputAt, roofAt, tip, inverted };
+  return { body, placedBody, extra, inputAt, roofAt, tip, inverted };
 }

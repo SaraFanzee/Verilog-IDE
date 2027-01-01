@@ -43,6 +43,8 @@ xvfb-run -a npm run bench:rendering -- 3 --compare --disable-gpu
 
 `npm run bench:rendering -- 3 --incremental` 轮换运行 SVG、Rust/Wasm 全量和 Rust 索引配合 Canvas 增量绘制。三组回放相同的仿真波形，并将增量结果与完整重画逐通道对照。详见[增量绘制与仿真回放](incremental.md)。
 
+`npm run bench:rendering -- 3 --retained` 对比 SVG、第九阶段和第十阶段，核验缓存命中和失效后的每一步画面。详见[总览平移和刷新优化](retained.md)。
+
 ## 第七阶段 · SVG 总览和局部显示
 
 当图形数达到 800 或网络数达到 1,500 时，绘图组件保留完整布局和所有引脚端点，只为视区及其周边创建 SVG。短距离平移直接移动带预留边缘的图层，超出边缘再更新视区。远端引脚之间穿过窗口的线路仍会显示。较小的图纸始终保留全部图形。

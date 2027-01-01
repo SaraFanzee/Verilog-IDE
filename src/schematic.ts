@@ -69,6 +69,7 @@ export interface IndexedLine {
   bind(hit: SVGPathElement): () => void;
 }
 export interface OverviewLines {
+  flattenSymbols?: boolean;
   indexed?: {
     canvas: HTMLCanvasElement;
     addLine(line: IndexedLine): (color: string) => void;
@@ -140,7 +141,7 @@ function artwork({ box, kind, barX }: LayoutNode) {
   const bodyTip = localX(shape.tip);
   const outputTip = bodyTip + (shape.inverted ? 2 * bubbleRadius : 0);
   const bar = barX === undefined ? undefined : px(barX);
-  return { width, height, gate, selector, localX, shape, bodyTip, bar, transform,
+  return { width, height, gate, selector, sx, localX, shape, bodyTip, bar, transform,
     terminal({ pin, at }: Slot, signal: boolean) {
       const right = at.side === 'right';
       const vertical = at.side === 'top' || at.side === 'bottom';
@@ -660,7 +661,7 @@ export class Schematic {
 
   private drawPart(pinLabels: SVGGElement, node: LayoutNode, signals: Map<string, Signal>, traces: Trace[], compact: boolean) {
     const { box, kind, part, ports } = node;
-    const { width, height, gate, selector, localX, shape, bodyTip, bar, transform, terminal } = artwork(node);
+    const { width, height, gate, selector, sx, localX, shape, bodyTip, bar, transform, terminal } = artwork(node);
     const position = `translate(${px(box.x)},${px(box.y)})`;
     const pinRows = bar === undefined ? [] : ports.map(port => px(port.at.point.y));
     const body = bar !== undefined
@@ -676,7 +677,13 @@ export class Schematic {
       body.classList.add('part');
       body.classList.toggle('highlight', part.type === this.highlights);
       body.setAttribute('data-name', part.name);
-      body.setAttribute('transform', shape.body ? position + ' ' + transform : position);
+      if (this.overviewLines?.flattenSymbols && !shape.body) {
+        body.setAttribute('x', String(px(box.x) + 8));
+        body.setAttribute('y', String(px(box.y)));
+      } else if (this.overviewLines?.flattenSymbols && shape.placedBody) {
+        body.removeAttribute('transform');
+        body.setAttribute('d', shape.placedBody(px(box.x) + localX(0), px(box.y), sx));
+      } else body.setAttribute('transform', shape.body ? position + ' ' + transform : position);
       this.tooltips.set(body, node);
       this.groups.set(part, body);
       return;

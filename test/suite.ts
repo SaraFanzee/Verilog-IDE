@@ -221,6 +221,14 @@ await test('gate details keep the base gate geometry', () => {
   assert.equal(symbolShape('xor', 48, 48).extra, symbolShape('xnor', 48, 48).extra);
 });
 
+await test('absolute overview paths place gate curves and both selector slopes', () => {
+  const gate = symbolShape('and', 48, 48);
+  assert.equal(gate.placedBody!(240, 64, 1.5), 'M 255 68 H 273.12 Q 300 68, 300 88 Q 300 108, 273.12 108 H 255 Z');
+  assert.equal(symbolShape('mux', 72, 48).placedBody!(241, 64, .75), 'M 247.75 67 L 289 79 V 97 L 247.75 109 Z');
+  assert.equal(symbolShape('demux', 72, 48).placedBody!(241, 64, .75), 'M 247 79 L 288.25 67 V 109 L 247 97 Z');
+  assert.equal(symbolShape('or', 48, 48).placedBody, undefined);
+});
+
 await test('pin positions follow curved gate inputs and sloping port edges', () => {
   for (const kind of ['or', 'nor', 'ornot', 'xor', 'xnor']) {
     const { inputAt } = symbolShape(kind, 48, 48);
