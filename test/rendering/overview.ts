@@ -1,6 +1,7 @@
-// Benchmark only. Keep the production symbols, buses and interactive hit
-// paths. Compare native Canvas paths and a Wasm pixel buffer for scalar nets.
-import type { OverviewLines } from '../../src/schematic';
+// Benchmark only. Keep production symbols and buses. Compare Canvas,
+// Wasm rasterization and indexed Canvas drawing for scalar nets.
+import { Tiles } from './tiles';
+import type { IndexedLine, OverviewLines } from '../../src/schematic';
 import type { Point } from '../../src/routing';
 import type { Viewport } from '../../src/schematic-viewport';
 
@@ -14,7 +15,8 @@ interface Kernel {
 }
 
 interface Line {
-  hit: SVGPathElement;
+  hit?: SVGPathElement;
+  source?: IndexedLine;
   d: string;
   dots: number[];
   color: string;
@@ -49,6 +51,7 @@ export class Overview implements OverviewLines {
   private surface = document.createElementNS('http://www.w3.org/2000/svg', 'foreignObject');
   private canvas = document.createElement('canvas');
   private ctx = this.canvas.getContext('2d')!;
+  private scratch?: CanvasRenderingContext2D;
   private zoom = 1;
   private left = 0;
   private top = 0;
@@ -58,29 +61,109 @@ export class Overview implements OverviewLines {
   draws = 0;
   paintMs = 0;
 
+  readonly indexed?: OverviewLines['indexed'];
+  private tiles?: Tiles;
+  private rebuild = true;
+  private sources: IndexedLine[] = [];
+  private svg?: SVGSVGElement;
+  partial = 0;
+  repainted = 0;
   private index = new WeakMap<Element, Line>();
   private pinned?: Line;
   private hovered?: Line;
+  private live = new Map<Line, () => void>();
   private accents = document.createElementNS('http://www.w3.org/2000/svg', 'g');
 
-  constructor(readonly backend: 'canvas' | 'wasm', host: HTMLElement) {
+  constructor(readonly backend: 'canvas' | 'wasm' | 'tiles', private host: HTMLElement) {
     this.surface.style.pointerEvents = 'none';
     this.surface.append(this.canvas);
     this.accents.style.pointerEvents = 'none';
     // The host pins the topmost hit path in its capture listener. Only the
     // two active lines need a visible SVG stroke, never the 8px hit region.
     const lineAt = (event: Event) => event.target instanceof Element ? this.index.get(event.target) : undefined;
-    host.addEventListener('pointerover', event => {
-      this.hovered = lineAt(event);
-      if (this.hovered) this.highlight();
-    });
+    if (backend === 'tiles') {
+      // A foreignObject behind thousands of disjoint SVG symbols forces
+      // expensive compositor work on every pan. Share the preview clip but
+      // keep the bitmap and SVG as separate siblings.
+      this.canvas.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none';
+      this.indexed = {
+        canvas: this.canvas,
+        addLine: line => {
+          this.sources.push(line);
+          return this.add(undefined, line.d, line.joints, line);
+        },
+        pick: (x, y) => this.pick(x, y),
+      };
+      host.addEventListener('pointermove', event => {
+        if (!this.window?.compact || event.buttons) return;
+        const hit = event.target === this.svg ? this.pick(event.clientX, event.clientY) : undefined;
+        const next = hit && this.index.get(hit);
+        if (next === this.hovered) return;
+        this.hovered = next;
+        this.highlight();
+      });
+      host.addEventListener('contextmenu', event => {
+        if (event.target !== this.svg) return;
+        const hit = this.pick(event.clientX, event.clientY);
+        if (hit) {
+          event.preventDefault();
+          hit.dispatchEvent(new MouseEvent('contextmenu', { clientX: event.clientX, clientY: event.clientY }));
+        }
+      });
+    } else {
+      host.addEventListener('pointerover', event => {
+        this.hovered = lineAt(event);
+        if (this.hovered) this.highlight();
+      });
+    }
     host.addEventListener('pointerout', () => {
       if (this.hovered) { this.hovered = undefined; this.highlight(); }
     });
     host.addEventListener('click', event => {
-      this.pinned = lineAt(event);
+      const hit = event.target === this.svg && this.indexed?.pick(event.clientX, event.clientY);
+      this.pinned = hit ? this.index.get(hit) : lineAt(event);
       this.highlight();
     });
+  }
+
+  // Materialize only the few paths that need a tooltip, selection or menu.
+  target(line: Line) {
+    if (line.hit) return line.hit;
+    const hit = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    hit.setAttribute('d', line.d);
+    hit.setAttribute('class', 'wire-hit net-route');
+    hit.style.pointerEvents = 'none';
+    hit.dataset.net = line.source!.net;
+    // Retain at most the hovered and pinned lines plus the new candidate.
+    // Otherwise a long pointer sweep would recreate every SVG hit region.
+    for (const [prior, release] of this.live) {
+      if (prior === this.pinned || prior === this.hovered) continue;
+      release();
+      prior.hit = undefined;
+      this.live.delete(prior);
+    }
+    this.live.set(line, line.source!.bind(hit));
+    this.index.set(hit, line);
+    return line.hit = hit;
+  }
+
+  pick(x: number, y: number, exhaustive = false) {
+    if (!this.tiles || !this.window?.compact) return;
+    const rect = this.canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const p = { x: (x - rect.left) * this.canvas.width / rect.width, y: (y - rect.top) * this.canvas.height / rect.height };
+    if (p.x < 0 || p.y < 0 || p.x >= this.canvas.width || p.y >= this.canvas.height) return;
+    const ids = exhaustive ? undefined : this.tiles.pick(p.x, p.y);
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.setTransform(this.zoom, 0, 0, this.zoom, this.left, this.top);
+    ctx.lineWidth = 8 / this.zoom;
+    try {
+      for (let n = 0; n < (ids?.length ?? this.lines.length); n++) {
+        const line = this.lines[ids ? ids[n] : this.lines.length - n - 1];
+        if (ctx.isPointInStroke(line.path!, p.x, p.y)) return this.target(line);
+      }
+    } finally { ctx.restore(); }
   }
 
   color(hit: Element) {
@@ -89,7 +172,13 @@ export class Overview implements OverviewLines {
 
   private highlight() {
     this.accents.replaceChildren();
+    if (this.indexed) this.host.title = this.hovered?.hit?.textContent ?? '';
     for (const line of new Set([this.hovered, this.pinned])) if (line) {
+      if (this.indexed) {
+        const hit = this.target(line);
+        hit.classList.toggle('pinned', line === this.pinned);
+        this.accents.append(hit);
+      }
       const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
       path.setAttribute('d', line.d);
       path.setAttribute('class', 'schematic-wire');
@@ -100,6 +189,8 @@ export class Overview implements OverviewLines {
   }
 
   resize(svg: SVGSVGElement, margin: number) {
+    this.svg = svg;
+    this.rebuild = true;
     const view = svg.viewBox.baseVal;
     this.zoom = svg.width.baseVal.value / view.width;
     this.left = margin - view.x * this.zoom;
@@ -115,21 +206,36 @@ export class Overview implements OverviewLines {
 
   begin(layer: DocumentFragment, window: Viewport) {
     this.window = window;
-    this.lines.length = 0;
+    this.live.clear();
+    this.lines.length = this.sources.length = 0;
+    if (this.indexed) this.host.removeAttribute('title');
+    this.rebuild = true;
     this.compiled = false;
     this.index = new WeakMap();
     this.hovered = this.pinned = undefined;
     this.accents.replaceChildren();
-    if (window.compact) layer.append(this.surface, this.accents);
+    if (this.indexed) {
+      this.canvas.hidden = !window.compact;
+      if (window.compact) {
+        // Without the network of SVG hit paths, Chromium can spend tens
+        // of seconds in Layerize on 100k disjoint symbols. Give it one
+        // continuous paint extent covering the retained viewport.
+        const bounds = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+        for (const key of ['x', 'y', 'width', 'height'] as const) bounds.setAttribute(key, String(window[key] * 8));
+        bounds.setAttribute('fill', 'transparent');
+        bounds.style.pointerEvents = 'none';
+        layer.append(bounds, this.accents);
+      }
+    } else if (window.compact) layer.append(this.surface, this.accents);
   }
 
-  add(hit: SVGPathElement, d: string, joints: Point[]) {
+  add(hit: SVGPathElement | undefined, d: string, joints: Point[], source?: IndexedLine) {
     const w = this.window, dots: number[] = [];
     for (const p of joints) {
       if (p.x >= w.x && p.x <= w.x + w.width && p.y >= w.y && p.y <= w.y + w.height) dots.push(p.x * 8, p.y * 8);
     }
-    const line: Line = { hit, d, dots, color: '' };
-    if (this.backend === 'canvas') {
+    const line: Line = { hit, d, dots, color: '', source };
+    if (this.backend !== 'wasm') {
       line.path = new Path2D(d);
       if (dots.length) {
         const circles = line.circles = new Path2D();
@@ -139,30 +245,54 @@ export class Overview implements OverviewLines {
         }
       }
     }
-    this.lines.push(line);
-    this.index.set(hit, line);
-    if (hit.classList.contains('pinned')) this.pinned = line;
-    return (color: string) => { line.color = color; this.dirty = true; };
+    const id = this.lines.push(line) - 1;
+    if (hit) this.index.set(hit, line);
+    if (hit?.classList.contains('pinned') || source?.pinned) this.pinned = line;
+    return (color: string) => {
+      line.color = color;
+      if (!this.rebuild) this.tiles?.mark(id);
+      this.dirty = true;
+    };
   }
 
   flush() {
     if (!this.dirty || !this.window?.compact) return;
     const start = performance.now();
-    if (this.backend === 'canvas') this.paths();
-    else this.pixels();
+    if (this.backend === 'wasm') this.pixels();
+    else {
+      if (this.indexed && this.rebuild) {
+        this.tiles ??= new Tiles();
+        this.tiles.build(this.sources, this.canvas, this.zoom, this.left, this.top);
+      }
+      this.paths(this.rebuild ? undefined : this.tiles?.plan(this.lines.length));
+    }
+    this.rebuild = false;
     this.highlight();
     this.paintMs += performance.now() - start;
     this.dirty = false;
     this.draws++;
   }
 
-  private paths() {
-    const { ctx, canvas, zoom, left, top } = this;
+  private paths(plan?: ReturnType<Tiles['plan']>) {
+    const { canvas, zoom, left, top } = this;
+    // Clipping an antialiased path can change edge coverage. Draw the
+    // selected paths without clipping, then copy whole device pixels.
+    if (this.indexed && !this.scratch) {
+      this.scratch = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+    }
+    const ctx = this.scratch ?? this.ctx;
+    if (ctx.canvas.width !== canvas.width) ctx.canvas.width = canvas.width;
+    if (ctx.canvas.height !== canvas.height) ctx.canvas.height = canvas.height;
+    ctx.save();
     ctx.resetTransform();
+    if (plan) this.partial++;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.setTransform(zoom, 0, 0, zoom, left, top);
     ctx.lineWidth = .27 / zoom;
-    for (const line of this.lines) {
+    const count = plan?.wires.length ?? this.lines.length;
+    this.repainted += count;
+    for (let i = 0; i < count; i++) {
+      const line = this.lines[plan ? plan.wires[i] : i];
       ctx.globalAlpha = .62;
       ctx.strokeStyle = line.color;
       ctx.stroke(line.path!);
@@ -172,6 +302,35 @@ export class Overview implements OverviewLines {
         ctx.fill(line.circles);
       }
     }
+    ctx.restore();
+    if (this.scratch) {
+      const copy = (x: number, y: number, w: number, h: number) => {
+        w = Math.min(w, canvas.width - x);
+        h = Math.min(h, canvas.height - y);
+        this.ctx.clearRect(x, y, w, h);
+        this.ctx.drawImage(ctx.canvas, x, y, w, h, x, y, w, h);
+      };
+      if (!plan) copy(0, 0, canvas.width, canvas.height);
+      else for (let i = 0; i < plan.clips.length; i += 4) {
+        const r = plan.clips;
+        copy(r[i], r[i+1], r[i+2], r[i+3]);
+      }
+    }
+  }
+
+  // Untimed correctness check against a clean full repaint.
+  compareFull() {
+    const { ctx, canvas: { width, height } } = this;
+    const sample = () => ctx.getImageData(0, 0, width, height).data;
+    const before = sample();
+    this.paths();
+    const after = sample();
+    let max = 0, count = 0;
+    for (let i = 0; i < before.length; i++) if (before[i] !== after[i]) {
+      max = Math.max(max, Math.abs(before[i] - after[i]));
+      count++;
+    }
+    if (count) throw Error('Incremental pixels differ from full redraw: ' + count + ' channels, max ' + max);
   }
 
   private pixels() {

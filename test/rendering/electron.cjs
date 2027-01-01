@@ -116,6 +116,9 @@ app.whenReady().then(async () => {
   const zoom = await run('zoom()');
   console.log('Zoom', zoom.zoomFps.toFixed(1), 'fps', Math.round(memory()), 'MiB');
   const peakMiB = Math.max(peak, firstMiB, memory());
+  const incremental = process.argv.includes('--replay');
+  const replay = incremental ? await run('replay()') : {};
+  const replayPeakMiB = Math.max(peak, memory());
   const checks = await run('verify()');
   const detail = await run('detail()');
   // Pointer hover can settle one frame later in a fresh SVG tree. Keep
@@ -134,9 +137,10 @@ app.whenReady().then(async () => {
   const environment = { electron: process.versions.electron, chrome: process.versions.chrome,
     size: image.getSize(), gpu: app.getGPUFeatureStatus().gpu_compositing };
   const result = { environment, ...timing, firstMs, initialMiB, firstMiB, peakMiB,
+    ...(incremental && { ...replay, replayPeakMiB }),
     changed, captures, lowPixels: colored, highPixels: refreshed.colored, denseCaptures: refreshed.attempts,
     clickMs, ...pan, ...zoom, ...signals, ...dense, denseVisibleMs: refreshed.ms, ...checks, ...detail, ...jump };
-  if (['svg', 'canvas', 'wasm'].includes(backend)) {
+  if (['svg', 'canvas', 'wasm', 'tiles'].includes(backend)) {
     for (const [key, frame] of Object.entries({ initial: image, high: refreshed.image, detail: detailImage }))
       writeFileSync(join(dir, backend + '-' + key + '.bgra'), frame.toBitmap());
   }

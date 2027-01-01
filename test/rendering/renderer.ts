@@ -1,4 +1,5 @@
 import '../../src/style.css';
+import { waveform } from './wave';
 import { Overview } from './overview';
 import { compile, type Design, type Logic, type Radix, type Signal } from '../../src/design';
 import type { LayoutResult } from '../../src/layout-worker';
@@ -47,7 +48,7 @@ const palette = bindPaletteEditor(() => {});
 let ratio = 1;
 let menu: string | undefined;
 const backend = new URLSearchParams(location.search).get('backend');
-const overview = backend === 'canvas' || backend === 'wasm' ? new Overview(backend, host) : undefined;
+const overview = backend === 'tiles' || backend === 'canvas' || backend === 'wasm' ? new Overview(backend, host) : undefined;
 const diagram = new Schematic(host, () => {}, signal => { menu = signal.id; }, value => { ratio = value ?? 1; }, overview);
 const radix = (signal: Signal): Radix => signal.width === 1 ? 'bin' : 'hex';
 const update = (values: Logic[]) => diagram.update(values, palette, radix, '');
@@ -119,6 +120,23 @@ async function released() {
   await settle();
 }
 function target() {
+  if (overview?.indexed) {
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    for (const line of overview.lines) {
+      path.setAttribute('d', line.d);
+      const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(svg.getScreenCTM()!);
+      const x = Math.round(p.x), y = Math.round(p.y);
+      if (document.elementFromPoint(x, y) !== svg) continue;
+      const hit = overview.pick(x, y);
+      check(hit && hit === overview.pick(x, y, true), 'Indexed pointer target differs from full scan');
+      svg.dispatchEvent(new MouseEvent('contextmenu', { clientX: x, clientY: y, bubbles: true }));
+      check(menu === hit.dataset.net, 'Wrong indexed signal menu');
+      menu = undefined;
+      route = hit;
+      return { x, y };
+    }
+    throw Error('No indexed wire to select');
+  }
   // Overlapping hit regions in the overview can select a different wire.
   // Pick the actual topmost wire at the integer mouse position.
   for (const path of svg.querySelectorAll<SVGPathElement>('.wire-hit')) {
@@ -190,19 +208,26 @@ function stroke(wire: Element) {
   return overview?.color(wire) ?? wire.getAttribute('stroke');
 }
 
+function outputRoute(id: string) {
+  const line = overview?.indexed && overview.lines.find(l => l.source?.net === id);
+  return line ? overview!.target(line) : svg.querySelector('.net-route[data-net="' + CSS.escape(id) + '"]')!;
+}
+
 async function signals() {
   const output = svg.querySelector('.part[data-name="q"] .schematic-text:last-child')!;
   const q = design.signals.find(s => s.name === 'q')!;
-  const target = svg.querySelector('.net-route[data-net="' + CSS.escape(q.id) + '"]');
+  const target = outputRoute(q.id);
   const wire = target?.matches('.wire-hit') ? target : target?.querySelector('.schematic-wire');
   check(wire && stroke(wire) === palette[0], 'Expected a low output wire');
   const stable = await refresh(low.slice());
+  const prior = overview?.repainted ?? 0;
   const change = await refresh(sparse);
+  const sparseWires = (overview?.repainted ?? 0) - prior;
   check(output.textContent?.endsWith('1') && stroke(wire) === palette[1],
     'Output label or wire did not change');
   update(low);
   await settle();
-  return { stableMs: stable.js, stableFrameMs: stable.frame, sparseMs: change.js, sparseFrameMs: change.frame };
+  return { ...(overview?.indexed && { sparseWires }), stableMs: stable.js, stableFrameMs: stable.frame, sparseMs: change.js, sparseFrameMs: change.frame };
 }
 
 async function dense() {
@@ -213,7 +238,17 @@ async function dense() {
 // Run the full DOM walk and geometry checks after timing and memory sampling.
 async function verify() {
   const parts = svg.querySelectorAll('.part');
-  const wires = svg.querySelectorAll('.wire-hit');
+  const hits = svg.querySelectorAll('.wire-hit');
+  const wires: (Element | Entry)[] = [];
+  type Entry = (typeof Overview.prototype.lines)[number];
+  function order(item: Element | Entry) {
+    return item instanceof Element ? Number(item.parentElement!.dataset.order) : item.source!.order;
+  }
+  if (overview?.indexed) {
+    for (const hit of hits) if (!hit.classList.contains('net-route')) wires.push(hit);
+    for (const line of overview.lines) wires.push(line);
+    wires.sort((a, b) => order(a) - order(b));
+  } else for (const hit of hits) wires.push(hit);
   let batchIndex = 0;
   const coordinates: string[] = [];
   check(parts.length === layout.boxes.length, 'Missing part');
@@ -228,6 +263,16 @@ async function verify() {
     geometry.push(part.getAttribute('data-name')!, transform);
   });
   for (const wire of wires) {
+    if (!(wire instanceof Element)) {
+      const id = wire.source!.net;
+      check(wire.color === palette[1] && wire.path && wire.d && !/NaN|Infinity/.test(wire.d), 'Stale indexed path');
+      reference.push([id, wire.d]);
+      geometry.push(id, wire.d);
+      for (const n of wire.dots) coordinates.push(String(n));
+      joints += wire.dots.length / 2;
+      batchIndex++;
+      continue;
+    }
     const batch = wire.classList.contains('net-route');
     const line = batch ? overview!.lines[batchIndex++] : undefined;
     const painted = batch ? wire : wire.previousElementSibling!;
@@ -312,7 +357,7 @@ async function detail() {
   const box = output.getBBox(), pos = output.transform.baseVal.getItem(0).matrix;
   qPosition = new DOMPoint(pos.e + box.x + box.width / 2, pos.f + box.y + box.height / 2);
   const q = design.signals.find(s => s.name === 'q')!;
-  const target = svg.querySelector('.net-route[data-net="' + CSS.escape(q.id) + '"]')!;
+  const target = outputRoute(q.id);
   const hit = target.matches('.wire-hit') ? target : target.querySelector('.wire-hit')!;
   const painted = target === hit ? target : hit.previousElementSibling!;
   const bit = q.bits![0];
@@ -385,4 +430,49 @@ async function restore() {
   check(!svg.querySelector('.critical-part,.critical-wires path'), 'Stale critical path');
 }
 
-Object.assign(window, { bench: { detail, changeOffscreen, revealOutput, restore, prepare, show, target, clicked, pressed, pan, released, zoom, signals, dense, verify, settle } });
+async function replay() {
+  const { frames, changes, output, waveHash } = await waveform(design);
+  update(frames[0]);
+  await settle();
+  const partial = overview?.partial ?? 0;
+  const work: number[] = [], intervals: number[] = [];
+  const start = performance.now();
+  for (const values of frames.slice(1)) {
+    const t = performance.now();
+    update(values);
+    work.push(performance.now() - t);
+    await frame();
+    intervals.push(performance.now() - t);
+  }
+  const replayMs = performance.now() - start;
+  const partialFrames = (overview?.partial ?? 0) - partial;
+  await settle();
+  if (overview?.indexed) {
+    // Validate accumulated updates and sparse edits away from the timed loop.
+    overview.compareFull();
+    update(low);
+    update(sparse);
+    overview.compareFull();
+    // RAM q is a bus. Also exercise a single internal flip-flop.
+    const ff = design.cells.find(c => /dff/i.test(c.type));
+    const lane = ff?.pins.find(p => p.direction === 'output')?.bits[0];
+    check(typeof lane === 'number', 'Missing test flip-flop');
+    const one = sparse.slice();
+    one[lane] = '1';
+    update(one);
+    overview.compareFull();
+    for (const level of ['x', 'z'] as const) {
+      const values = low.slice();
+      for (let i = 13; i < values.length; i += 997) values[i] = level;
+      update(values);
+      overview.compareFull();
+    }
+    check(overview.partial > 0, 'Expected a partial update');
+  }
+  update(high);
+  await settle();
+  return { waveHash, changes, output, work, intervals, partialFrames, replayMs,
+    replaySyncMs: work.reduce((a, b) => a + b), worstFrameMs: Math.max(...intervals) };
+}
+
+Object.assign(window, { bench: { replay, detail, changeOffscreen, revealOutput, restore, prepare, show, target, clicked, pressed, pan, released, zoom, signals, dense, verify, settle } });

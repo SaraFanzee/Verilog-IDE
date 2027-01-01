@@ -8,17 +8,18 @@ import { inlineWasm, routingDefines } from './routing.mjs';
 
 const args = process.argv.slice(2);
 const runs = Number(args.find(arg => !arg.startsWith('--')) ?? 3);
-const compareLines = args.includes('--lines');
+const incremental = args.includes('--incremental');
+const compareLines = incremental || args.includes('--lines');
 const baseline = compareLines || args.includes('--compare')
   ? JSON.parse(await readFile(compareLines ? 'test/rendering/viewport.json' : 'test/rendering/baseline.json', 'utf8')) : undefined;
-const backends = compareLines ? ['svg', 'canvas', 'wasm'] : ['default'];
+const backends = incremental ? ['svg', 'wasm', 'tiles'] : compareLines ? ['svg', 'canvas', 'wasm'] : ['default'];
 const inputs = ['1000', '10000', 'ram', '50000', '100000'];
 const cases = args.find(arg => arg.startsWith('--cases='))?.slice(8).split(',') ?? inputs;
 if (!Number.isSafeInteger(runs) || runs < 1 || cases.some(c => !inputs.includes(c)))
   throw Error('Expected a positive run count and optional --cases=1000,10000,ram,50000,100000');
 const flags = args.filter(arg => ['--no-sandbox', '--disable-gpu'].includes(arg));
 const report = { platform: process.platform, cpu: cpus()[0]?.model, flags, samples: [], medians: [] };
-const output = compareLines ? 'output/lines' : 'output/rendering';
+const output = incremental ? 'output/incremental' : compareLines ? 'output/lines' : 'output/rendering';
 const save = () => writeFile(output + '.json', JSON.stringify(report, null, 2) + '\n');
 function median(values) {
   values.sort((a, b) => a - b);
@@ -40,7 +41,10 @@ try {
   await build({
     entryPoints: { renderer: 'test/rendering/renderer.ts', 'layout-worker': 'src/layout-worker.ts' },
     bundle: true, platform: 'browser', target: 'chrome130', format: 'iife', outdir: dir,
-    define: { ...routingDefines('rust', 'rust'), __OVERVIEW_WASM__: compareLines ? inlineWasm('overview') : '""' },
+    define: { ...routingDefines('rust', 'rust'),
+      __TILES_WASM__: incremental ? inlineWasm('tiles') : '""',
+      __SIMULATION_WASM__: incremental ? inlineWasm('simulation') : '""',
+      __OVERVIEW_WASM__: compareLines ? inlineWasm('overview') : '""' },
   });
   for (const input of cases) {
     for (let trial = 1; trial <= runs; trial++) {
@@ -50,7 +54,7 @@ try {
         const backend = backends[(i + trial - 1) % backends.length];
         console.log('Rendering', input, trial + '/' + runs, backend);
         await rm(join(dir, 'result.json'), { force: true });
-        execFileSync(electron, [...flags, 'test/rendering/electron.cjs', backend, dir, input],
+        execFileSync(electron, [...flags, 'test/rendering/electron.cjs', ...(incremental ? ['--replay'] : []), backend, dir, input],
           { stdio: 'inherit', timeout: 300_000 });
         const { environment, ...metrics } = JSON.parse(await readFile(join(dir, 'result.json'), 'utf8'));
         report.environment = environment;
@@ -67,6 +71,8 @@ try {
         round.push({ input, trial, ...(compareLines && { backend }), ...metrics });
         console.log(metrics.firstMs, 'ms to capture,', metrics.peakMiB, 'MiB peak,', metrics.nodes, 'SVG nodes');
       }
+      if (incremental && round.some(s => !s.waveHash || s.waveHash !== round[0].waveHash))
+        throw Error('Inconsistent waveform for ' + input);
       if (compareLines) await compareImages(dir, round);
       report.samples.push(...round);
       await save();
@@ -106,7 +112,7 @@ async function compareImages(dir, round) {
       if (key === 'detail') sample.detailDelta = delta;
       sample[key + 'DiffPct'] = +(changed * 400 / pixels.length).toFixed(4);
       if (key === 'detail' && delta) {
-        const diff = 'output/lines-' + sample.input + '-' + sample.trial + '-' + sample.backend;
+        const diff = output + '-' + sample.input + '-' + sample.trial + '-' + sample.backend;
         await writeFile(diff + '-ref.bgra', ref);
         await writeFile(diff + '-actual.bgra', pixels);
         console.warn('Detail mismatch', diff, delta, changed);

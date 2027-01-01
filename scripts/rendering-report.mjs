@@ -1,9 +1,11 @@
-// Offline companion to bench:rendering --lines. No scripts or fonts fetched.
+// Offline companion to bench:rendering --lines or --incremental. No scripts or fonts fetched.
 import { readFile, writeFile } from 'node:fs/promises';
 
-const { samples, medians, environment } = JSON.parse(await readFile('output/lines.json', 'utf8'));
+const incremental = process.argv.includes('--incremental');
+const file = incremental ? 'output/incremental' : 'output/lines';
+const { samples, medians, environment } = JSON.parse(await readFile(file + '.json', 'utf8'));
 const inputs = [...new Set(samples.map(d => d.input))];
-const engines = ['svg', 'canvas', 'wasm'];
+const engines = incremental ? ['svg', 'wasm', 'tiles'] : ['svg', 'canvas', 'wasm'];
 const data = [];
 for (const input of inputs) {
   const rows = [];
@@ -11,7 +13,7 @@ for (const input of inputs) {
     const values = medians.find(d => d.input === input && d.backend === backend);
     if (!values) throw Error('Incomplete results for ' + input);
     const trials = samples.filter(d => d.input === input && d.backend === backend);
-    const prefix = 'output/lines-' + input + '-' + backend;
+    const prefix = file + '-' + input + '-' + backend;
     const png = async suffix => 'data:image/png;base64,' + (await readFile(prefix + suffix + '.png')).toString('base64');
     rows.push({ ...values, times: trials.map(d => d.firstMs), full: await png(''), detail: await png('-detail') });
   }
@@ -19,7 +21,7 @@ for (const input of inputs) {
 }
 const payload = JSON.stringify({ data, environment }).replaceAll('<', '\\u003c');
 
-await writeFile('output/lines-report.html', `<!doctype html>
+await writeFile(file + '-report.html', `<!doctype html>
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Verilog IDE · 线路绘制方案对比</title>
 <style>
@@ -36,14 +38,18 @@ th,td{border-bottom:1px solid #e0e8ec;padding:8px}th{font-weight:500;color:#526c
 #shot{display:block;width:100%;margin-top:14px;border-radius:6px}#trials{margin-top:12px}
 @media(max-width:650px){main{padding:18px 12px}section{padding:14px}.metric{grid-template-columns:100px 1fr 64px 56px;gap:6px}.metric span,.metric b,button,select{font-size:12px}button,select{padding:5px 7px}body{font-size:14px}}
 </style>
-<main><header><b>VERILOG IDE &nbsp; / &nbsp; 08</b><span id="info"></span></header>
-<h1>大电路总览的线路绘制对比</h1>
-<p>三种方案共用布局布线、元件、总线和点击区域。两种原型分别用 Canvas 2D 路径和 Rust/Wasm 软件光栅化绘制单比特导线及接点。局部放大后统一使用 SVG。</p>
+<main><header><b>VERILOG IDE &nbsp; / &nbsp; ${incremental ? '09' : '08'}</b><span id="info"></span></header>
+<h1>${incremental ? '大电路总览的增量绘制与仿真回放' : '大电路总览的线路绘制对比'}</h1>
+<p>${incremental
+  ? '同一电路回放 12 步仿真波形。Rust 全量逐次计算整层像素，增量方案用 Rust 查找受影响的线路，再用 Canvas 重画。放大后均使用 SVG。'
+  : '三种方案共用布局布线、元件、总线和点击区域。两种原型分别用 Canvas 2D 路径和 Rust/Wasm 软件光栅化绘制单比特导线及接点。局部放大后统一使用 SVG。'}</p>
 <nav id="cases" aria-label="电路规模"></nav>
 <section><div class="row"><h2 id="name"></h2><select id="metric" aria-label="对比指标"></select></div>
 <div id="chart"></div><small>右侧为相对本轮 SVG 对照组的增减幅度。耗时和内存越低越好，回调频率越高越好。</small>
 <small id="trials"></small></section>
 <section><h2>性能与画面差异</h2>
+${incremental ? `<div class="scroll"><table><thead><tr><th>方案</th><th>12 步回放 ms</th><th>同步调用 ms</th><th>最慢一步 ms</th><th>含回放峰值 MiB</th></tr></thead><tbody id="replay"></tbody></table></div>
+<small id="activity"></small>` : ''}
 <div class="scroll"><table><thead><tr><th>方案</th><th>首屏 秒</th><th>峰值 MiB</th><th>平移 次/秒</th><th>缩放 次/秒</th><th>单比特 ms</th><th>全量 ms</th><th>放大 ms</th></tr></thead><tbody id="stats"></tbody></table></div>
 <div class="scroll"><table><thead><tr><th>方案</th><th>SVG 节点数</th><th>低电平差异</th><th>高电平差异</th><th>局部差异</th></tr></thead><tbody id="quality"></tbody></table></div>
 <small>单比特计时到下一次动画回调，全量刷新计时到颜色变化可见。差异指整张截图中任一 RGB 通道与同轮 SVG 相差至少 16 级的像素比例。各列独立取中位数。</small></section>
@@ -54,10 +60,10 @@ th,td{border-bottom:1px solid #e0e8ec;padding:8px}th{font-weight:500;color:#526c
 const {data,environment}=${payload};
 const byId=id=>document.getElementById(id);
 const fmt=x=>x.toLocaleString('zh-CN',{maximumFractionDigits:2});
-const names=['SVG','Canvas 2D','Rust/Wasm'], colors=['#567187','#07796d','#b06322'];
-const fields={firstMs:'首屏耗时 (s)',peakMiB:'峰值内存 (MiB)',svgMs:'构建图形 (ms)',denseVisibleMs:'全量刷新 (ms)',sparseFrameMs:'单比特刷新 (ms)',sparseMs:'单比特同步调用 (ms)',clickMs:'点击 (ms)',panFps:'平移 (次/秒)',zoomFps:'缩放 (次/秒)',zoomSettleMs:'缩放收尾 (ms)',detailMs:'放大至 1:1 (ms)',jumpMs:'长距离拖动 (ms)'};
+const names=${incremental ? "['SVG','Rust 全量','Rust + Canvas']" : "['SVG','Canvas 2D','Rust/Wasm']"}, colors=['#567187','#07796d','#b06322'];
+const fields={${incremental ? "replayMs:'12 步回放 (ms)',replaySyncMs:'回放同步调用 (ms)',worstFrameMs:'最慢一步 (ms)',replayPeakMiB:'含回放峰值 (MiB)'," : ''}firstMs:'首屏耗时 (s)',peakMiB:'峰值内存 (MiB)',svgMs:'构建图形 (ms)',denseVisibleMs:'全量刷新 (ms)',sparseFrameMs:'单比特刷新 (ms)',sparseMs:'单比特同步调用 (ms)',clickMs:'点击 (ms)',panFps:'平移 (次/秒)',zoomFps:'缩放 (次/秒)',zoomSettleMs:'缩放收尾 (ms)',detailMs:'放大至 1:1 (ms)',jumpMs:'长距离拖动 (ms)'};
 let selected=data.length-1, engine=0;
-byId('info').textContent='Electron '+environment.electron+' · '+environment.gpu+' · 每组 '+data[0][0].times.length+' 轮';
+byId('info').textContent='Electron '+environment.electron+' · '+(environment.gpu==='disabled_software'?'软件合成':environment.gpu)+' · 每组 '+data[0][0].times.length+' 轮';
 function tabs(id,labels,choose){
   labels.forEach((label,i)=>{
     const b=document.createElement('button');
@@ -84,6 +90,10 @@ function render(){
     return '<div class="metric"><b>'+names[i]+'</b><div class="track"><i style="width:'+(100*d[key]/(max||1))+'%;background:'+colors[i]+'"></i></div><span>'+fmt(d[key]/(key==='firstMs'?1000:1))+'</span><span>'+change+'</span></div>';
   }).join('');
   byId('trials').textContent='每轮首屏用时（秒）　'+rows.map((d,i)=>names[i]+' '+d.times.map(t=>(t/1000).toFixed(2)).join(' / ')).join('　');
+  if(byId('replay')){
+    table('replay',rows,d=>[d.replayMs,d.replaySyncMs,d.worstFrameMs,d.replayPeakMiB].map(fmt));
+    byId('activity').textContent='回放计时至动画回调，含等待，不含仿真计算。增量方案局部重画 '+rows[2].partialFrames+' 步。单独翻转输出一位时，重画 '+fmt(rows[2].sparseWires)+' 条单比特线路。'+(rows[2].input==='ram'?'RAM 输出总线由 SVG 更新。':'');
+  }
   table('stats',rows,d=>[d.firstMs/1000,d.peakMiB,d.panFps,d.zoomFps,d.sparseFrameMs,d.denseVisibleMs,d.detailMs].map(fmt));
   table('quality',rows,d=>[fmt(d.nodes),...['initial','high','detail'].map(k=>d.backend==='svg'?'基线':d[k+'DiffPct'].toFixed(3)+'%')]);
   byId('shot').src=rows[engine][byId('view').value];

@@ -59,7 +59,21 @@ function pinCaption({ pin, net }: Pick<Slot, 'pin' | 'net'>) {
 interface LayoutNode { box: Box; ports: Slot[]; kind: string; part: Part; barX?: number }
 // Optional batch for compact, single-bit strokes. The schematic owns hit
 // testing, signal state and all detailed SVG rendering in either case.
+export interface IndexedLine {
+  net: string;
+  order: number;
+  d: string;
+  joints: Point[];
+  strokes: { box: Box }[];
+  pinned: boolean;
+  bind(hit: SVGPathElement): () => void;
+}
 export interface OverviewLines {
+  indexed?: {
+    canvas: HTMLCanvasElement;
+    addLine(line: IndexedLine): (color: string) => void;
+    pick(x: number, y: number): SVGPathElement | undefined;
+  };
   resize(svg: SVGSVGElement, margin: number): void;
   begin(layer: DocumentFragment, window: Viewport): void;
   add(hit: SVGPathElement, path: string, joints: Point[]): (color: string) => void;
@@ -70,7 +84,7 @@ interface WireShape {
   bits: Bit[];
   signal?: Signal;
   delay: string;
-  stroke: SVGElement;
+  stroke?: SVGElement;
   dots: SVGCircleElement[];
   junctions?: SVGPathElement;
   title?: SVGTitleElement;
@@ -387,7 +401,8 @@ export class Schematic {
     host.addEventListener('click', event => {
       if (suppressClick) { suppressClick = false; event.stopPropagation(); return; }
       if (event.button !== 0 || !this.drawing) return;
-      const route = event.target instanceof Element ? event.target.closest<SVGGElement>('.net-route') : null;
+      const route = event.target === this.drawing ? this.overviewLines?.indexed?.pick(event.clientX, event.clientY)
+        : event.target instanceof Element ? event.target.closest<SVGGElement>('.net-route') : null;
       if (route?.dataset.net === this.pinnedNet) return;
       this.drawing.querySelector('.net-route.pinned')?.classList.remove('pinned');
       this.pinnedNet = route?.dataset.net;
@@ -491,7 +506,9 @@ export class Schematic {
         this.shift.y += px(oldPort.y - newPort.y) * this.zoom;
         this.resize();
       } else this.fit();
-      this.layer.replaceChildren(drawing);
+      const canvas = this.overviewLines?.indexed?.canvas;
+      if (canvas) this.layer.replaceChildren(canvas, drawing);
+      else this.layer.replaceChildren(drawing);
       this.host.replaceChildren(this.layer);
     };
     layout.postMessage({ boxes: nodes.map(node => node.box), kinds: nodes.map(node => node.kind), nodes: elkNodes, edges, groups: ends, labelLengths } satisfies LayoutRequest);
@@ -555,7 +572,7 @@ export class Schematic {
     }
   }
 
-  private trackWire(stroke: SVGElement, title: SVGTitleElement | undefined, bits: Bit[], signal?: Signal): WireShape {
+  private trackWire(stroke: SVGElement | undefined, title: SVGTitleElement | undefined, bits: Bit[], signal?: Signal): WireShape {
     const wire: WireShape = { bits, signal, delay: title ? this.wireDelay(bits) : '', stroke, title, dots: [] };
     this.colorBits.push(!title && bits.length === 1 && typeof bits[0] === 'number' ? bits[0] : -1);
     this.wires.push(wire);
@@ -572,10 +589,39 @@ export class Schematic {
     const bits = net.signal.bits;
     const aliases = exactAliases(net);
     const batch = rect.compact && bits.length === 1 ? this.overviewLines : undefined;
+    const context = (event: MouseEvent) => {
+      event.preventDefault();
+      this.onWire(net.signal, event.clientX, event.clientY, aliases);
+    };
+    if (batch?.indexed) {
+      const order = this.wires.length;
+      const paint = this.trackWire(undefined, undefined, bits, net.signal);
+      if (aliases.length > 1) paint.aliases = { signals: aliases, radices: [] };
+      paint.paintBatch = batch.indexed.addLine({
+        net: net.signal.id, order, d: data, joints: route.joints, strokes: lines,
+        pinned: net.signal.id === this.pinnedNet,
+        bind: hit => {
+          this.colorBits[order] = -1;
+          paint.title = svg('title');
+          paint.delay = this.wireDelay(bits);
+          paint.tooltip = undefined;
+          this.paintWire(paint, this.lastValues, true);
+          hit.append(paint.title);
+          hit.addEventListener('contextmenu', context);
+          return () => {
+            paint.title = undefined;
+            paint.tooltip = undefined;
+            this.colorBits[order] = typeof bits[0] === 'number' ? bits[0] : -1;
+          };
+        },
+      });
+      return;
+    }
     const hit = batch
       ? svg('path', { class: 'wire-hit net-route', d: data, 'data-net': net.signal.id })
       : svg('path', { class: 'wire-hit', d: data });
     const group = batch ? hit : svg('g', { class: 'net-route', 'data-net': net.signal.id });
+    if (rect.compact && this.overviewLines?.indexed) group.dataset.order = String(this.wires.length);
     if (net.signal.id === this.pinnedNet) group.classList.add('pinned');
     const wire = batch ? hit : svg('path', { class: bits.length > 1 ? 'schematic-wire bus-wire' : 'schematic-wire', d: data });
     const title = rect.compact ? undefined : svg('title');
@@ -604,10 +650,6 @@ export class Schematic {
         group.append(paint.junctions);
       }
     }
-    const context = (event: MouseEvent) => {
-      event.preventDefault();
-      this.onWire(net.signal, event.clientX, event.clientY, aliases);
-    };
     group.addEventListener('contextmenu', context);
     if (!rect.compact && trace.label) {
       const [a, b] = trace.label;
@@ -820,7 +862,7 @@ export class Schematic {
   private paintColor(wire: WireShape, color: string) {
     if (wire.color !== color) {
       if (wire.paintBatch) wire.paintBatch(color);
-      else wire.stroke.setAttribute('stroke', color);
+      else wire.stroke!.setAttribute('stroke', color);
       wire.junctions?.setAttribute('stroke', color);
       for (const dot of wire.dots) dot.setAttribute('fill', color);
       wire.color = color;
