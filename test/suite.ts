@@ -1,3 +1,4 @@
+import { checkAdapter } from './rendering/gpu';
 import { viewportCoverage } from './rendering/viewport';
 import { clockSchedule, restoredSchedule, sampledEnable, sparseSchedule, workerBudget, narrowArithmetic } from './simulation/scheduling';
 import { clockParity, fourStateParity } from './simulation/parity';
@@ -219,6 +220,18 @@ await test('gate details keep the base gate geometry', () => {
     }
   }
   assert.equal(symbolShape('xor', 48, 48).extra, symbolShape('xnor', 48, 48).extra);
+});
+
+await test('rendering benchmark separates hardware and software adapters', () => {
+  for (const name of ['ANGLE (Google, SwiftShader Device)', 'llvmpipe', 'lavapipe', 'Microsoft Basic Render Driver', 'WARP']) {
+    assert.throws(() => checkAdapter(name, false, false), /Expected hardware/);
+    assert.equal(checkAdapter(name, false, true), true);
+  }
+  assert.throws(() => checkAdapter('Fallback adapter', true, false), /Expected hardware/);
+  assert.throws(() => checkAdapter('unknown', false, false), /Expected hardware/);
+  assert.throws(() => checkAdapter('', true, true), /Expected software/);
+  assert.throws(() => checkAdapter('Intel Iris Xe', false, true), /Expected software/);
+  assert.equal(checkAdapter('Intel Iris Xe', false, false), false);
 });
 
 await test('absolute overview paths place gate curves and both selector slopes', () => {

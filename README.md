@@ -125,6 +125,8 @@ npm start
 
 运行 `npm run bench:rendering -- 3 --retained` 对比 SVG、原增量方案和增加线路缓存及元件坐标优化后的方案。用 `node scripts/rendering-report.mjs --retained` 查看三轮逐步回放耗时。详见[总览平移和刷新优化](test/rendering/retained.md)。
 
+运行 `npm run bench:rendering -- 3 --gpu` 对比第十阶段 Canvas、WebGL2 和 WebGPU。用 `node scripts/rendering-report.mjs --gpu` 查看队列耗时、进程内存与画面差异。硬件测试和 SwiftShader 软件模拟分别保存，详见[总览线路着色器实验](test/rendering/gpu.md)。
+
 仿真器可用 Rust 批量计算常用逻辑门、多路选择器、三态缓冲器、加减器及普通和带使能触发器。加载时会根据规模及预计时钟边沿数为小电路选择 TypeScript。事件调度会跳过空闲时段。运行 `npm run bench:simulation -- 5` 可对比 TypeScript 和 Rust 求值，运行 `npm run bench:simulation -- 7 --schedule` 可对比第四阶段与当前默认配置。详见[仿真基准与验证结果](test/simulation/README.md)。
 
 打包命令会校验 Electron 下载文件，在 `release/` 创建带工具链的压缩包。Windows 需要系统自带的 `tar.exe`。Linux 构建需要 `unzip`、`tar` 和 `curl`（若 Electron ZIP 未缓存）。在 Linux 上制作 Windows 包还需要 `zip` 和 Windows x64 工具链。也可在 Windows 上用原生 Linux 工具链 tarball 交叉打包。

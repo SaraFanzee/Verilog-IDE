@@ -1,5 +1,6 @@
 // Benchmark only. Keep production symbols and buses. Compare Canvas,
 // Wasm rasterization and indexed Canvas drawing for scalar nets.
+import { webgl, webgpu, type Compositor } from './gpu';
 import { Tiles } from './tiles';
 import type { IndexedLine, OverviewLines } from '../../src/schematic';
 import type { Point } from '../../src/routing';
@@ -11,6 +12,8 @@ interface Kernel {
   memory: WebAssembly.Memory;
   reserve(words: number, wires: number): number;
   colors(): number;
+  coverage(width: number, height: number, zoom: number, left: number, top: number): number;
+  spans(): number;
   draw(width: number, height: number, zoom: number, left: number, top: number): number;
 }
 
@@ -50,7 +53,17 @@ export class Overview implements OverviewLines {
   private window!: Viewport;
   private surface = document.createElementNS('http://www.w3.org/2000/svg', 'foreignObject');
   private canvas = document.createElement('canvas');
-  private ctx = this.canvas.getContext('2d')!;
+  private ctx: CanvasRenderingContext2D;
+  gpu?: Compositor;
+  coverageBytes = 0;
+  coverageMs = 0;
+  checks = 0;
+  maxError = 0;
+
+  async initialize(software: boolean) {
+    if (this.backend === 'webgl2') this.gpu = webgl(this.canvas, software);
+    if (this.backend === 'webgpu') this.gpu = await webgpu(this.canvas, software);
+  }
   private scratch?: CanvasRenderingContext2D;
   // Cache only a contiguous prefix. Caching arbitrary intersecting nets
   // together would change source-over order at crossings.
@@ -81,16 +94,19 @@ export class Overview implements OverviewLines {
   private live = new Map<Line, () => void>();
   private accents = document.createElementNS('http://www.w3.org/2000/svg', 'g');
 
-  get flattenSymbols() { return this.backend === 'retained'; }
+  private get shader() { return this.backend === 'webgl2' || this.backend === 'webgpu'; }
+  get flattenSymbols() { return this.backend === 'retained' || this.shader; }
 
-  constructor(readonly backend: 'canvas' | 'wasm' | 'tiles' | 'retained', private host: HTMLElement) {
+  constructor(readonly backend: 'canvas' | 'wasm' | 'tiles' | 'retained' | 'webgl2' | 'webgpu', private host: HTMLElement) {
+    // Path2D picking still needs a 2D context but may not claim the GPU surface.
+    this.ctx = (this.shader ? document.createElement('canvas') : this.canvas).getContext('2d')!;
     this.surface.style.pointerEvents = 'none';
     this.surface.append(this.canvas);
     this.accents.style.pointerEvents = 'none';
     // The host pins the topmost hit path in its capture listener. Only the
     // two active lines need a visible SVG stroke, never the 8px hit region.
     const lineAt = (event: Event) => event.target instanceof Element ? this.index.get(event.target) : undefined;
-    if (backend === 'tiles' || backend === 'retained') {
+    if (backend === 'tiles' || this.flattenSymbols) {
       // A foreignObject behind thousands of disjoint SVG symbols forces
       // expensive compositor work on every pan. Share the preview clip but
       // keep the bitmap and SVG as separate siblings.
@@ -263,14 +279,14 @@ export class Overview implements OverviewLines {
     const id = this.lines.push(line) - 1;
     // High-fanout inputs often precede local connections. Bound the
     // number of nets that can invalidate this one extra bitmap.
-    if (this.flattenSymbols && id < 64 && source && source.strokes.length >= 1024) this.baseCount = id + 1;
+    if (this.backend === 'retained' && id < 64 && source && source.strokes.length >= 1024) this.baseCount = id + 1;
     if (hit) this.index.set(hit, line);
     if (hit?.classList.contains('pinned') || source?.pinned) this.pinned = line;
     return (color: string) => {
       line.color = color;
       if (line === this.hovered || line === this.pinned) this.accentsDirty = true;
       if (id < this.baseCount) this.baseDirty = true;
-      if (!this.rebuild) this.tiles?.mark(id);
+      if (!this.rebuild && !this.gpu) this.tiles?.mark(id);
       this.dirty = true;
     };
   }
@@ -290,7 +306,8 @@ export class Overview implements OverviewLines {
         this.tiles ??= new Tiles();
         this.tiles.build(this.sources, this.canvas, this.zoom, this.left, this.top);
       }
-      this.paths(this.rebuild ? undefined : this.tiles?.plan(this.lines.length));
+      if (this.gpu) this.pixels();
+      else this.paths(this.rebuild ? undefined : this.tiles?.plan(this.lines.length));
     }
     if (!this.flattenSymbols || this.rebuild || this.accentsDirty) this.highlight();
     this.rebuild = false;
@@ -364,7 +381,18 @@ export class Overview implements OverviewLines {
   // Untimed correctness check against a clean full repaint.
   compareFull() {
     const { ctx, canvas: { width, height } } = this;
-    const sample = () => ctx.getImageData(0, 0, width, height).data;
+    // On accelerated canvases getImageData can switch backing stores
+    // between calls, changing unpremultiplication by one level. Use one
+    // software readback path without changing the live canvas.
+    const probe = document.createElement('canvas');
+    probe.width = width;
+    probe.height = height;
+    const reader = probe.getContext('2d', { willReadFrequently: true })!;
+    const sample = () => {
+      reader.clearRect(0, 0, width, height);
+      reader.drawImage(ctx.canvas, 0, 0);
+      return reader.getImageData(0, 0, width, height).data;
+    };
     const before = sample();
     this.paths(undefined, true);
     const after = sample();
@@ -374,6 +402,26 @@ export class Overview implements OverviewLines {
       count++;
     }
     if (count) throw Error('Incremental pixels differ from full redraw: ' + count + ' channels, max ' + max);
+  }
+
+  // Read back only in the untimed audit. The Rust reference rasterizes
+  // the original path commands, bypassing the cached per-pixel index.
+  async verifyShader() {
+    const { width, height } = this.canvas;
+    const pixels = await this.gpu!.read();
+    const k = this.kernel!;
+    const at = k.draw(width, height, this.zoom, this.left, this.top);
+    const expected = new Uint8Array(k.memory.buffer, at, pixels.length);
+    let max = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      const a = expected[i + 3];
+      max = Math.max(max, Math.abs(a - pixels[i + 3]));
+      for (let c = i; c < i + 3; c++)
+        max = Math.max(max, Math.abs(Math.round(expected[c] * a / 255) - pixels[c]));
+    }
+    if (max) throw Error('Shader differs from Rust, max premultiplied RGBA error ' + max);
+    this.maxError = Math.max(max, this.maxError);
+    this.checks++;
   }
 
   private pixels() {
@@ -388,6 +436,13 @@ export class Overview implements OverviewLines {
       new Float64Array(kernel.memory.buffer, offset, words.length).set(words);
       this.compiled = true;
     }
+    if (this.gpu && this.rebuild) {
+      const start = performance.now();
+      const count = kernel.coverage(width, height, this.zoom, this.left, this.top);
+      this.gpu.build(new Uint32Array(kernel.memory.buffer, kernel.spans(), count), lines.length);
+      this.coverageBytes = count * 4;
+      this.coverageMs += performance.now() - start;
+    }
     const rgb = new Uint32Array(kernel.memory.buffer, kernel.colors(), lines.length);
     const values = new Map<string, number>();
     for (let i = 0; i < lines.length; i++) {
@@ -401,6 +456,7 @@ export class Overview implements OverviewLines {
       }
       rgb[i] = code;
     }
+    if (this.gpu) return this.gpu.draw(rgb);
     const offset = kernel.draw(width, height, this.zoom, this.left, this.top);
     const pixels = new Uint8ClampedArray(kernel.memory.buffer, offset, 4 * width * height);
     this.ctx.putImageData(new ImageData(pixels, width, height), 0, 0);

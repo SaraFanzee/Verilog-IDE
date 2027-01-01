@@ -8,19 +8,32 @@ import { inlineWasm, routingDefines } from './routing.mjs';
 
 const args = process.argv.slice(2);
 const runs = Number(args.find(arg => !arg.startsWith('--')) ?? 3);
-const retained = args.includes('--retained');
-const incremental = retained || args.includes('--incremental');
+const gpu = args.includes('--gpu');
+const software = args.includes('--swiftshader');
+if (gpu && ['--retained', '--lines', '--incremental'].some(arg => args.includes(arg)))
+  throw Error('Select one rendering comparison at a time');
+if ((gpu && args.includes('--disable-gpu')) || (software && !gpu))
+  throw Error('Use --gpu for hardware or --gpu --swiftshader for explicit software emulation');
+const retained = !gpu && args.includes('--retained');
+const incremental = gpu || retained || args.includes('--incremental');
 const compareLines = incremental || args.includes('--lines');
 const baseline = compareLines || args.includes('--compare')
   ? JSON.parse(await readFile(compareLines ? 'test/rendering/viewport.json' : 'test/rendering/baseline.json', 'utf8')) : undefined;
-const backends = retained ? ['svg', 'tiles', 'retained'] : incremental ? ['svg', 'wasm', 'tiles'] : compareLines ? ['svg', 'canvas', 'wasm'] : ['default'];
+const priorReplay = gpu ? JSON.parse(await readFile('test/rendering/retained.json', 'utf8')).samples : undefined;
+const backends = gpu ? ['retained', 'webgl2', 'webgpu']
+  : retained ? ['svg', 'tiles', 'retained'] : incremental ? ['svg', 'wasm', 'tiles']
+  : compareLines ? ['svg', 'canvas', 'wasm'] : ['default'];
 const inputs = ['1000', '10000', 'ram', '50000', '100000'];
 const cases = args.find(arg => arg.startsWith('--cases='))?.slice(8).split(',') ?? inputs;
 if (!Number.isSafeInteger(runs) || runs < 1 || cases.some(c => !inputs.includes(c)))
   throw Error('Expected a positive run count and optional --cases=1000,10000,ram,50000,100000');
 const flags = args.filter(arg => ['--no-sandbox', '--disable-gpu'].includes(arg));
-const report = { platform: process.platform, cpu: cpus()[0]?.model, flags, samples: [], medians: [] };
-const output = retained ? 'output/retained' : incremental ? 'output/incremental' : compareLines ? 'output/lines' : 'output/rendering';
+// Keep SVG tile rasterization deterministic while SwiftShader renders both APIs.
+if (software) flags.push('--disable-gpu-rasterization', '--use-angle=swiftshader', '--enable-features=Vulkan',
+  '--use-vulkan=swiftshader', '--enable-unsafe-swiftshader', '--enable-unsafe-webgpu');
+const report = { ...(gpu && { mode: software ? 'swiftshader' : 'hardware' }), platform: process.platform, cpu: cpus()[0]?.model, flags, samples: [], medians: [] };
+const output = gpu ? (software ? 'output/swiftshader' : 'output/gpu')
+  : retained ? 'output/retained' : incremental ? 'output/incremental' : compareLines ? 'output/lines' : 'output/rendering';
 const save = () => writeFile(output + '.json', JSON.stringify(report, null, 2) + '\n');
 function median(values) {
   values.sort((a, b) => a - b);
@@ -55,9 +68,19 @@ try {
         const backend = backends[(i + trial - 1) % backends.length];
         console.log('Rendering', input, trial + '/' + runs, backend);
         await rm(join(dir, 'result.json'), { force: true });
-        execFileSync(electron, [...flags, 'test/rendering/electron.cjs', ...(incremental ? ['--replay'] : []), backend, dir, input],
+        execFileSync(electron, [...flags, 'test/rendering/electron.cjs', ...(incremental ? ['--replay'] : []),
+          ...(gpu ? ['--gpu-comparison'] : []), ...(software ? ['--swiftshader'] : []), backend, dir, input],
           { stdio: 'inherit', timeout: 300_000 });
         const { environment, ...metrics } = JSON.parse(await readFile(join(dir, 'result.json'), 'utf8'));
+        if (gpu && metrics.waveHash !== priorReplay.find(s => s.input === input && s.backend === 'retained')?.waveHash)
+          throw Error('Waveform differs from stage ten for ' + input);
+        if (gpu && (metrics.auditChecks !== 19 || !(metrics.replayCaptureMs >= metrics.replayMs)))
+          throw Error('Incomplete replay: ' + backend);
+        if (gpu && backend !== 'retained') {
+          if (metrics.software !== software || !metrics.adapter || metrics.shaderChecks !== 19 || metrics.maxError !== 0)
+            throw Error('Unverified GPU backend: ' + backend);
+          console.log(backend, metrics.adapter, 'shader checks', metrics.shaderChecks);
+        }
         report.environment = environment;
         const reference = (baseline ?? report).samples.find(s => s.input === input);
         if (baseline && !reference) throw Error('Missing rendering baseline for ' + input);
@@ -98,12 +121,15 @@ try {
 // any channel differs by at least 16 levels, and retain the mean error too.
 async function compareImages(dir, round) {
   for (const key of ['initial', 'high', 'detail']) {
-    const ref = await readFile(join(dir, 'svg-' + key + '.bgra'));
+    const reference = gpu ? 'retained' : 'svg';
+    const ref = await readFile(join(dir, reference + '-' + key + '.bgra'));
+    const gl = gpu && await readFile(join(dir, 'webgl2-' + key + '.bgra'));
     const previous = retained && key !== 'detail' && await readFile(join(dir, 'tiles-' + key + '.bgra'));
     for (const sample of round) {
-      if (sample.backend === 'svg') continue;
+      if (sample.backend === reference) continue;
       const pixels = await readFile(join(dir, sample.backend + '-' + key + '.bgra'));
       if (pixels.length !== ref.length) throw Error('Screenshot size mismatch');
+      if (gl && sample.backend === 'webgpu') sample[key + 'MatchesWebGL2'] = pixels.equals(gl);
       let delta = 0, changed = 0, priorDelta = 0;
       for (let i = 0; i < pixels.length; i += 4) {
         const b = Math.abs(pixels[i] - ref[i]), g = Math.abs(pixels[i + 1] - ref[i + 1]), r = Math.abs(pixels[i + 2] - ref[i + 2]);

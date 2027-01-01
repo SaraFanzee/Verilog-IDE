@@ -33,10 +33,20 @@ app.whenReady().then(async () => {
   wc.on('console-message', details => {
     if (details.level === 'error') errors.push(details.message);
   });
-  await win.loadURL('verilog-ide://workbench/index.html?backend=' + encodeURIComponent(backend));
+  const comparison = process.argv.includes('--gpu-comparison');
+  const query = new URLSearchParams({ backend });
+  if (comparison) query.set('comparison', '1');
+  if (process.argv.includes('--swiftshader')) query.set('software', '1');
+  await win.loadURL('verilog-ide://workbench/index.html?' + query);
   win.focus();
   const run = script => wc.executeJavaScript('bench.' + script).catch(error => { throw Error(script + ' ' + error.message); });
-  const memory = () => app.getAppMetrics().find(p => p.pid === wc.getOSProcessId()).memory.workingSetSize / 1024;
+  let gpuProcessPeakMiB = 0;
+  const memory = () => {
+    const metrics = app.getAppMetrics();
+    for (const p of metrics) if (p.type === 'GPU')
+      gpuProcessPeakMiB = Math.max(gpuProcessPeakMiB, p.memory.workingSetSize / 1024);
+    return metrics.find(p => p.pid === wc.getOSProcessId()).memory.workingSetSize / 1024;
+  };
   await run('prepare(' + JSON.stringify(input) + ')');
   const empty = (await wc.capturePage()).toBitmap();
   const initialMiB = memory();
@@ -118,7 +128,15 @@ app.whenReady().then(async () => {
   const peakMiB = Math.max(peak, firstMiB, memory());
   const incremental = process.argv.includes('--replay');
   const replay = incremental ? await run('replay()') : {};
-  const replayPeakMiB = Math.max(peak, memory());
+  if (comparison) {
+    // End-to-end sample includes two settling callbacks, IPC and a compositor
+    // capture. It does not imply all 12 intermediate frames were displayed.
+    const last = await wc.capturePage();
+    assert(!last.isEmpty());
+    replay.replayCaptureMs = await run('finishReplay()');
+  }
+  const replayPeakMiB = Math.max(peak, peakMiB, memory());
+  if (comparison) replay.gpuProcessPeakMiB = gpuProcessPeakMiB;
   const checks = await run('verify()');
   const detail = await run('detail()');
   // Pointer hover can settle one frame later in a fresh SVG tree. Keep
@@ -132,16 +150,16 @@ app.whenReady().then(async () => {
   const jump = await run('revealOutput()');
   send('mouseUp', { x: 600, y: 360 });
   await run('restore()');
-  if (backend === 'retained') await run('audit()');
+  const audit = ['retained', 'webgl2', 'webgpu'].includes(backend) ? await run('audit()') : {};
   clearInterval(poll);
   assert.deepEqual(errors, []);
   const environment = { electron: process.versions.electron, chrome: process.versions.chrome,
     size: image.getSize(), gpu: app.getGPUFeatureStatus().gpu_compositing };
-  const result = { environment, ...timing, firstMs, initialMiB, firstMiB, peakMiB,
+  const result = { environment, ...audit, ...timing, firstMs, initialMiB, firstMiB, peakMiB,
     ...(incremental && { ...replay, replayPeakMiB }),
     changed, captures, lowPixels: colored, highPixels: refreshed.colored, denseCaptures: refreshed.attempts,
     clickMs, ...pan, ...zoom, ...signals, ...dense, denseVisibleMs: refreshed.ms, ...checks, ...detail, ...jump };
-  if (['svg', 'canvas', 'wasm', 'tiles', 'retained'].includes(backend)) {
+  if (['svg', 'canvas', 'wasm', 'tiles', 'retained', 'webgl2', 'webgpu'].includes(backend)) {
     for (const [key, frame] of Object.entries({ initial: image, high: refreshed.image, detail: detailImage }))
       writeFileSync(join(dir, backend + '-' + key + '.bgra'), frame.toBitmap());
   }

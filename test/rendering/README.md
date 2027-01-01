@@ -45,6 +45,8 @@ xvfb-run -a npm run bench:rendering -- 3 --compare --disable-gpu
 
 `npm run bench:rendering -- 3 --retained` 对比 SVG、第九阶段和第十阶段，核验缓存命中和失效后的每一步画面。详见[总览平移和刷新优化](retained.md)。
 
+`npm run bench:rendering -- 3 --gpu` 轮换运行第十阶段 Canvas、WebGL2 和 WebGPU，逐像素核对着色器与 Rust 参考实现。硬件模式拒绝已识别的软件设备。使用 SwiftShader 模拟时，测试和报告命令均需加 `--swiftshader`。详见[总览线路着色器实验](gpu.md)。
+
 ## 第七阶段 · SVG 总览和局部显示
 
 当图形数达到 800 或网络数达到 1,500 时，绘图组件保留完整布局和所有引脚端点，只为视区及其周边创建 SVG。短距离平移直接移动带预留边缘的图层，超出边缘再更新视区。远端引脚之间穿过窗口的线路仍会显示。较小的图纸始终保留全部图形。

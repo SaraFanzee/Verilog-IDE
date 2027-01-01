@@ -47,8 +47,10 @@ const host = document.getElementById('schematic')!;
 const palette = bindPaletteEditor(() => {});
 let ratio = 1;
 let menu: string | undefined;
-const backend = new URLSearchParams(location.search).get('backend');
-const overview = backend === 'retained' || backend === 'tiles' || backend === 'canvas' || backend === 'wasm' ? new Overview(backend, host) : undefined;
+const params = new URLSearchParams(location.search);
+const backend = params.get('backend');
+const comparison = params.has('comparison');
+const overview = backend === 'webgl2' || backend === 'webgpu' || backend === 'retained' || backend === 'tiles' || backend === 'canvas' || backend === 'wasm' ? new Overview(backend, host) : undefined;
 const diagram = new Schematic(host, () => {}, signal => { menu = signal.id; }, value => { ratio = value ?? 1; }, overview);
 const radix = (signal: Signal): Radix => signal.width === 1 ? 'bin' : 'hex';
 const update = (values: Logic[]) => diagram.update(values, palette, radix, '');
@@ -58,6 +60,7 @@ let received: number;
 
 // Observe delivery before Schematic's own handler without patching production code.
 const ready = new Promise<void>((resolve, reject) => {
+  window.addEventListener('error', event => reject(Error(event.message)));
   window.Worker = class extends Worker {
     constructor(url: string | URL, options?: WorkerOptions) {
       super(url, options);
@@ -92,6 +95,9 @@ async function prepare(input: string) {
 }
 
 async function show() {
+  const init = performance.now();
+  if (backend === 'webgl2' || backend === 'webgpu')
+    await overview!.initialize(params.has('software'));
   const start = performance.now();
   diagram.show(design.scopes[0], design.signals, design.scopes);
   const sent = performance.now();
@@ -100,7 +106,8 @@ async function show() {
   await settle();
   const end = performance.now();
   check(received >= sent && received <= built, 'Missing layout timing');
-  return { cells: design.cells.length, prepareMs: sent - start, workerMs: received - sent,
+  return { ...(overview?.gpu && { initMs: start - init, adapter: overview.gpu.adapter, software: overview.gpu.software }),
+    cells: design.cells.length, prepareMs: sent - start, workerMs: received - sent,
     svgMs: built - received, framesMs: end - built };
 }
 
@@ -227,7 +234,7 @@ async function signals() {
     'Output label or wire did not change');
   update(low);
   await settle();
-  return { ...(overview?.indexed && { sparseWires }), stableMs: stable.js, stableFrameMs: stable.frame, sparseMs: change.js, sparseFrameMs: change.frame };
+  return { ...(overview?.indexed && !overview.gpu && { sparseWires }), stableMs: stable.js, stableFrameMs: stable.frame, sparseMs: change.js, sparseFrameMs: change.frame };
 }
 
 async function dense() {
@@ -448,15 +455,43 @@ async function restore() {
 // Run the extra image readbacks after all measurements. On 100k cells,
 // allocating the RGBA snapshots can distort the subsequent 1:1 timing.
 let auditFrames: Logic[][] | undefined;
-function audit() {
+async function audit() {
   if (!auditFrames || !overview?.flattenSymbols) throw Error('Missing retained replay');
   for (const values of auditFrames) {
     update(values);
-    overview.compareFull();
+    if (overview.gpu) await overview.verifyShader();
+    else overview.compareFull();
   }
   diagram.update(low, { ...palette, 0: '#87adcc' }, radix, '');
-  overview.compareFull();
+  if (overview.gpu) await overview.verifyShader();
+  else overview.compareFull();
+  const auditChecks = auditFrames.length + 1;
   auditFrames = undefined;
+  if (comparison) return { auditChecks, ...(overview.gpu && { shaderChecks: overview.checks, maxError: overview.maxError }) };
+}
+
+function signalProbes() {
+  // RAM q is a bus. Also exercise a single internal flip-flop.
+  const ff = design.cells.find(c => /dff/i.test(c.type));
+  const lane = ff?.pins.find(p => p.direction === 'output')?.bits[0];
+  check(typeof lane === 'number', 'Missing test flip-flop');
+  const one = sparse.slice();
+  one[lane] = '1';
+  const probes = [sparse, one];
+  for (const level of ['x', 'z'] as const) {
+    const values = low.slice();
+    for (let i = 13; i < values.length; i += 997) values[i] = level;
+    probes.push(values);
+  }
+  return probes;
+}
+
+let replayStart: number;
+async function finishReplay() {
+  const elapsed = performance.now() - replayStart;
+  update(high);
+  await settle();
+  return elapsed;
 }
 
 async function replay() {
@@ -467,6 +502,7 @@ async function replay() {
   const reused = overview?.reused ?? 0;
   const work: number[] = [], intervals: number[] = [];
   const start = performance.now();
+  replayStart = start;
   for (const values of frames.slice(1)) {
     const t = performance.now();
     update(values);
@@ -475,42 +511,36 @@ async function replay() {
     intervals.push(performance.now() - t);
   }
   const replayMs = performance.now() - start;
+  if (overview?.gpu) await overview.gpu.drain();
+  const drainedMs = performance.now() - start;
   const reusedFrames = (overview?.reused ?? 0) - reused;
   const partialFrames = (overview?.partial ?? 0) - partial;
   await settle();
-  if (overview?.indexed) {
-    // Same five checks for both indexed backends, including the final
-    // frame accumulated without any intermediate reference redraws.
-    overview.compareFull();
-    if (overview.flattenSymbols) {
-      auditFrames = frames;
-      if (overview.baseCount && design.signals.find(s => s.name === 'q')?.width === 1) {
-        check(reusedFrames > 0 && reusedFrames < frames.length - 1, 'Missing cache reuse or invalidation');
-      }
-    }
-    update(low);
-    update(sparse);
-    overview.compareFull();
-    // RAM q is a bus. Also exercise a single internal flip-flop.
-    const ff = design.cells.find(c => /dff/i.test(c.type));
-    const lane = ff?.pins.find(p => p.direction === 'output')?.bits[0];
-    check(typeof lane === 'number', 'Missing test flip-flop');
-    const one = sparse.slice();
-    one[lane] = '1';
-    update(one);
-    overview.compareFull();
-    for (const level of ['x', 'z'] as const) {
-      const values = low.slice();
-      for (let i = 13; i < values.length; i += 997) values[i] = level;
-      update(values);
+  if (comparison) {
+    // Keep the final frame visible for capture. All backends run the same
+    // readback probes after timing the detail view and offscreen updates.
+    auditFrames = [...frames, low, ...signalProbes()];
+  } else {
+    if (overview?.indexed) {
       overview.compareFull();
+      if (overview.flattenSymbols) {
+        auditFrames = frames;
+        if (overview.baseCount && design.signals.find(s => s.name === 'q')?.width === 1)
+          check(reusedFrames > 0 && reusedFrames < frames.length - 1, 'Missing cache reuse or invalidation');
+      }
+      update(low);
+      for (const values of signalProbes()) {
+        update(values);
+        overview.compareFull();
+      }
+      check(overview.partial > 0, 'Expected a partial update');
     }
-    check(overview.partial > 0, 'Expected a partial update');
+    await finishReplay();
   }
-  update(high);
-  await settle();
-  return { ...(overview?.flattenSymbols && { reusedFrames, baseCount: overview.baseCount }), waveHash, changes, output, work, intervals, partialFrames, replayMs,
+  return { ...(overview?.gpu && { drainedMs, coverageBytes: overview.coverageBytes, coverageMs: overview.coverageMs }),
+    ...(overview?.flattenSymbols && !overview.gpu && { reusedFrames, baseCount: overview.baseCount }),
+    ...(!overview?.gpu && { partialFrames }), waveHash, changes, output, work, intervals, replayMs,
     replaySyncMs: work.reduce((a, b) => a + b), worstFrameMs: Math.max(...intervals) };
 }
 
-Object.assign(window, { bench: { audit, replay, detail, changeOffscreen, revealOutput, restore, prepare, show, target, clicked, pressed, pan, released, zoom, signals, dense, verify, settle } });
+Object.assign(window, { bench: { audit, replay, finishReplay, detail, changeOffscreen, revealOutput, restore, prepare, show, target, clicked, pressed, pan, released, zoom, signals, dense, verify, settle } });
