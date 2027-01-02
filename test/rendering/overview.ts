@@ -1,6 +1,6 @@
 // Benchmark only. Keep production symbols and buses. Compare Canvas,
 // Wasm rasterization and indexed Canvas drawing for scalar nets.
-import { webgl, webgpu, type Compositor } from './gpu';
+import { webgl, webgpu, type Compositor, type Region } from './gpu';
 import { Tiles } from './tiles';
 import type { IndexedLine, OverviewLines } from '../../src/schematic';
 import type { Point } from '../../src/routing';
@@ -8,12 +8,17 @@ import type { Viewport } from '../../src/schematic-viewport';
 
 declare const __OVERVIEW_WASM__: string;
 
+// Keep one extra ID as the full-repaint sentinel on dense changes.
+const sparseLimit = 64;
+
 interface Kernel {
   memory: WebAssembly.Memory;
   reserve(words: number, wires: number): number;
   colors(): number;
   coverage(width: number, height: number, zoom: number, left: number, top: number): number;
   spans(): number;
+  enable_hairlines(): void;
+  bounds(): number;
   draw(width: number, height: number, zoom: number, left: number, top: number): number;
 }
 
@@ -60,9 +65,15 @@ export class Overview implements OverviewLines {
   checks = 0;
   maxError = 0;
 
-  async initialize(software: boolean) {
-    if (this.backend === 'webgl2') this.gpu = webgl(this.canvas, software);
-    if (this.backend === 'webgpu') this.gpu = await webgpu(this.canvas, software);
+  private optimized = false;
+  private readonly changed: number[] = [];
+  forceFull = false;
+  uploaded = 0;
+  shaded = 0;
+  async initialize(software: boolean, optimized: boolean) {
+    this.optimized = optimized;
+    if (this.backend === 'webgl2') this.gpu = webgl(this.canvas, software, optimized);
+    if (this.backend === 'webgpu') this.gpu = await webgpu(this.canvas, software, optimized);
   }
   private scratch?: CanvasRenderingContext2D;
   // Cache only a contiguous prefix. Caching arbitrary intersecting nets
@@ -286,7 +297,11 @@ export class Overview implements OverviewLines {
       line.color = color;
       if (line === this.hovered || line === this.pinned) this.accentsDirty = true;
       if (id < this.baseCount) this.baseDirty = true;
-      if (!this.rebuild && !this.gpu) this.tiles?.mark(id);
+      if (!this.rebuild) {
+        if (this.optimized) {
+          if (this.changed.length <= sparseLimit) this.changed.push(id);
+        } else if (!this.gpu) this.tiles?.mark(id);
+      }
       this.dirty = true;
     };
   }
@@ -410,6 +425,8 @@ export class Overview implements OverviewLines {
     const { width, height } = this.canvas;
     const pixels = await this.gpu!.read();
     const k = this.kernel!;
+    // Repack every color independently of the submitted dirty range.
+    this.pack(k, 0, this.lines.length);
     const at = k.draw(width, height, this.zoom, this.left, this.top);
     const expected = new Uint8Array(k.memory.buffer, at, pixels.length);
     let max = 0;
@@ -417,17 +434,36 @@ export class Overview implements OverviewLines {
       const a = expected[i + 3];
       max = Math.max(max, Math.abs(a - pixels[i + 3]));
       for (let c = i; c < i + 3; c++)
-        max = Math.max(max, Math.abs(Math.round(expected[c] * a / 255) - pixels[c]));
+        max = Math.max(max, Math.abs((this.optimized ? expected[c] : Math.round(expected[c] * a / 255)) - pixels[c]));
     }
     if (max) throw Error('Shader differs from Rust, max premultiplied RGBA error ' + max);
     this.maxError = Math.max(max, this.maxError);
     this.checks++;
   }
 
+  private pack(kernel: Kernel, start: number, end: number) {
+    const lines = this.lines;
+    const rgb = new Uint32Array(kernel.memory.buffer, kernel.colors(), lines.length);
+    const values = new Map<string, number>();
+    for (let i = start; i < end; i++) {
+      const color = lines[i].color;
+      let code = values.get(color);
+      if (code === undefined) {
+        if (!/^#[0-9a-f]{6}$/i.test(color)) throw Error('Expected RGB palette');
+        const n = parseInt(color.slice(1), 16);
+        code = ((n & 255) << 16) | (n & 65280) | (n >> 16);
+        values.set(color, code);
+      }
+      rgb[i] = code;
+    }
+    return rgb.subarray(start, end);
+  }
+
   private pixels() {
     if (!this.kernel) {
       const bytes = Uint8Array.from(atob(__OVERVIEW_WASM__), c => c.charCodeAt(0));
       this.kernel = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports as unknown as Kernel;
+      if (this.optimized) this.kernel.enable_hairlines();
     }
     const { kernel, lines, canvas: { width, height } } = this;
     if (!this.compiled) {
@@ -443,20 +479,39 @@ export class Overview implements OverviewLines {
       this.coverageBytes = count * 4;
       this.coverageMs += performance.now() - start;
     }
-    const rgb = new Uint32Array(kernel.memory.buffer, kernel.colors(), lines.length);
-    const values = new Map<string, number>();
-    for (let i = 0; i < lines.length; i++) {
-      const color = lines[i].color;
-      let code = values.get(color);
-      if (code === undefined) {
-        if (!/^#[0-9a-f]{6}$/i.test(color)) throw Error('Expected RGB palette');
-        const n = parseInt(color.slice(1), 16);
-        code = ((n & 255) << 16) | (n & 65280) | (n >> 16);
-        values.set(color, code);
+    let start = 0, end = lines.length, region: Region | undefined;
+    // Only scan a bounded list for sparse changes. Rebuilds always seed
+    // every pixel and every palette entry, including after detail mode.
+    if (this.optimized && !this.forceFull && !this.rebuild && this.changed.length && this.changed.length <= sparseLimit) {
+      const bounds = new Uint32Array(kernel.memory.buffer, kernel.bounds(), lines.length * 4);
+      let x = width, y = height, right = 0, bottom = 0;
+      start = lines.length;
+      end = 0;
+      for (const id of this.changed) {
+        start = Math.min(start, id);
+        end = Math.max(end, id + 1);
+        x = Math.min(x, bounds[id * 4]);
+        y = Math.min(y, bounds[id * 4 + 1]);
+        right = Math.max(right, bounds[id * 4 + 2]);
+        bottom = Math.max(bottom, bounds[id * 4 + 3]);
       }
-      rgb[i] = code;
+      if (right <= x || bottom <= y) {
+        // No covered pixels. A future resize rebuilds the whole palette.
+        this.changed.length = 0;
+        return;
+      }
+      if ((right - x) * (bottom - y) < width * height) {
+        region = { x, y, width: right - x, height: bottom - y };
+        this.partial++;
+      }
     }
-    if (this.gpu) return this.gpu.draw(rgb);
+    this.changed.length = 0;
+    const rgb = this.pack(kernel, start, end);
+    if (this.gpu) {
+      this.uploaded += rgb.byteLength;
+      this.shaded += region ? region.width * region.height : width * height;
+      return this.gpu.draw(rgb, start, region);
+    }
     const offset = kernel.draw(width, height, this.zoom, this.left, this.top);
     const pixels = new Uint8ClampedArray(kernel.memory.buffer, offset, 4 * width * height);
     this.ctx.putImageData(new ImageData(pixels, width, height), 0, 0);

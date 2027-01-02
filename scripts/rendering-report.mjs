@@ -1,14 +1,19 @@
-// Offline companion to bench:rendering --lines, --incremental, --retained or --gpu. No scripts or fonts fetched.
+// Offline companion to bench:rendering --lines, --incremental, --retained, --gpu or --optimized. No scripts or fonts fetched.
 import { readFile, writeFile } from 'node:fs/promises';
 
-const gpu = process.argv.includes('--gpu');
+const optimized = process.argv.includes('--optimized');
+const gpu = optimized || process.argv.includes('--gpu');
 const software = process.argv.includes('--swiftshader');
 if (software && !gpu) throw Error('Use --gpu --swiftshader for software results');
 const retained = !gpu && process.argv.includes('--retained');
 const incremental = gpu || retained || process.argv.includes('--incremental');
-const file = gpu ? (software ? 'output/swiftshader' : 'output/gpu') : retained ? 'output/retained' : incremental ? 'output/incremental' : 'output/lines';
-const { samples, medians, environment, mode } = JSON.parse(await readFile(file + '.json', 'utf8'));
+const file = gpu ? 'output/' + (optimized ? 'optimized-' : '') + (software ? 'swiftshader' : 'gpu')
+  : retained ? 'output/retained' : incremental ? 'output/incremental' : 'output/lines';
+const { samples, medians, environment, mode, optimized: recorded } = JSON.parse(await readFile(file + '.json', 'utf8'));
 if (gpu && mode !== (software ? 'swiftshader' : 'hardware')) throw Error('Unexpected adapter mode');
+if (gpu && optimized !== Boolean(recorded)) throw Error('Unexpected rendering experiment');
+const prior = optimized && software
+  ? JSON.parse(await readFile('test/rendering/swiftshader.json', 'utf8')).samples : [];
 const inputs = [...new Set(samples.map(d => d.input))];
 const engines = gpu ? ['retained', 'webgl2', 'webgpu'] : retained ? ['svg', 'tiles', 'retained'] : incremental ? ['svg', 'wasm', 'tiles'] : ['svg', 'canvas', 'wasm'];
 const labels = gpu ? ['Canvas 2D', 'WebGL2', 'WebGPU'] : retained ? ['SVG', '第九阶段', '第十阶段']
@@ -22,11 +27,12 @@ for (const input of inputs) {
     const trials = samples.filter(d => d.input === input && d.backend === backend);
     const prefix = file + '-' + input + '-' + backend;
     const png = async suffix => 'data:image/png;base64,' + (await readFile(prefix + suffix + '.png')).toString('base64');
-    const steps = retained || gpu ? trials.map(({ intervals, work, changes }) => ({ intervals, work, changes })) : undefined;
+    const steps = retained || gpu ? trials.map(({ intervals, work, changes, blocks }) => ({ intervals, work, changes, blocks })) : undefined;
+    const reference = prior.find(d => d.input === input && d.backend === backend && d.geometry === trials[0].geometry);
     const matches = backend === 'webgpu'
       ? ['initial', 'high', 'detail'].map(key => trials.filter(d => d[key + 'MatchesWebGL2']).length)
       : undefined;
-    rows.push({ ...values, adapter: trials[0].adapter, matches, steps, times: trials.map(d => d.firstMs), full: await png(''), detail: await png('-detail') });
+    rows.push({ ...values, priorHigh: reference?.highDiffPct, adapter: trials[0].adapter, matches, steps, times: trials.map(d => d.firstMs), full: await png(''), detail: await png('-detail') });
   }
   data.push(rows);
 }
@@ -46,19 +52,24 @@ nav{justify-content:flex-start;gap:6px}#chart{margin-top:16px}.metric{display:gr
 .track{height:18px;background:#eef3f5;border-radius:3px;overflow:hidden}.track i{display:block;height:100%}.metric span{text-align:right;font-size:14px}.metric span:last-child{color:#506877}
 .scroll{overflow:auto}table{min-width:100%;border-collapse:collapse;text-align:right;font-size:14px;white-space:nowrap;margin:10px 0}
 th,td{border-bottom:1px solid #e0e8ec;padding:8px}th{font-weight:500;color:#526c7a}td:first-child,th:first-child{text-align:left}
-#shot{display:block;width:100%;margin-top:14px;border-radius:6px}#trials{margin-top:12px}
+#shot:not([hidden]),#delta:not([hidden]){display:block;width:100%;margin-top:14px;border-radius:6px}#trials{margin-top:12px}
 @media(max-width:650px){main{padding:18px 12px}section{padding:14px}.metric{grid-template-columns:100px 1fr 64px 56px;gap:6px}.metric span,.metric b,button,select{font-size:12px}button,select{padding:5px 7px}body{font-size:14px}}
 </style>
-<main><header><b>VERILOG IDE &nbsp; / &nbsp; ${gpu ? '11' : retained ? '10' : incremental ? '09' : '08'}</b><span id="info"></span></header>
-<h1>${gpu ? '电路总览 · Canvas、WebGL2 与 WebGPU' : retained ? '大电路的平移、信号刷新与仿真回放' : incremental ? '大电路总览的增量绘制与仿真回放' : '大电路总览的线路绘制对比'}</h1>
+<main><header><b>VERILOG IDE &nbsp; / &nbsp; ${optimized ? '12' : gpu ? '11' : retained ? '10' : incremental ? '09' : '08'}</b><span id="info"></span></header>
+<h1>${optimized ? '细线画质与局部换色' : gpu ? '电路总览 · Canvas、WebGL2 与 WebGPU' : retained ? '大电路的平移、信号刷新与仿真回放' : incremental ? '大电路总览的增量绘制与仿真回放' : '大电路总览的线路绘制对比'}</h1>
 <p>${gpu ? (software ? '<strong>SwiftShader 软件模拟，无物理 GPU 性能数据。</strong> ' : '') +
-  '三组沿用相同的元件、总线和局部详图。Canvas 复用底图并局部重画，两个着色器使用 Rust 生成的线路覆盖表，信号变化时上传颜色并重新合成线路。'
+  (optimized ? '对照 Canvas 检查总览细线。分别在 WebGL2 和 WebGPU 上翻转同一个寄存器输出，比较整层重画与局部重画的开销。'
+  : '三组沿用相同的元件、总线和局部详图。Canvas 复用底图并局部重画，两个着色器使用 Rust 生成的线路覆盖表，信号变化时上传颜色并重新合成线路。')
   : retained
   ? '第九阶段用 Rust 查找受影响的线路，再用 Canvas 局部重画。第十阶段还会复用高扇出线路的像素，并将简单元件的位置直接写入 SVG 轮廓。三组共用布局布线和局部详图。'
   : incremental
   ? '同一电路回放 12 步仿真波形。Rust 全量逐次计算整层像素，增量方案用 Rust 查找受影响的线路，再用 Canvas 重画。放大后均使用 SVG。'
   : '三种方案共用布局布线、元件、总线和点击区域。两种原型分别用 Canvas 2D 路径和 Rust/Wasm 软件光栅化绘制单比特导线及接点。局部放大后统一使用 SVG。'}</p>
 <nav id="cases" aria-label="电路规模"></nav>
+${optimized ? `<section><h2>单个寄存器输出换色</h2>
+<div class="scroll"><table><thead><tr><th>方案</th><th>全量 ms</th><th>局部 ms</th><th>时间变化</th><th>局部着色区（像素）</th><th>局部颜色上传 B</th><th>回放局部步数</th></tr></thead><tbody id="probe"></tbody></table></div>
+<small>每轮交替测试全量、局部、局部、全量，每段翻转三次。表中为两种策略各六次的平均更新耗时，计至图形队列完成。着色区和上传量按首轮单次计算。WebGPU 仍复制整张纹理，复制耗时计入队列时间。多轮计时取中位数。</small>
+${software ? '<small id="historical"></small>' : ''}</section>` : ''}
 <section><div class="row"><h2 id="name"></h2><select id="metric" aria-label="对比指标"></select></div>
 <div id="chart"></div><small>右侧为相对${gpu ? '本轮 Canvas 2D' : retained ? '本轮第九阶段' : '本轮 SVG 对照组'}的增减幅度。耗时和内存越低越好，回调频率越高越好。</small>
 <small id="trials"></small></section>
@@ -150,6 +161,17 @@ function render(){
     table('replay',rows,d=>[d.replayMs,d.replaySyncMs,d.worstFrameMs,d.replayPeakMiB].map(fmt));
     byId('activity').textContent=gpu?'回放计时到第 12 步动画回调，不含仿真计算。回调次数不代表实际显示帧数。':'回放计时至动画回调，含等待，不含仿真计算。'+names[2]+' 局部重画 '+rows[2].partialFrames+' 步。单独翻转输出一位时，重画 '+fmt(rows[2].sparseWires)+' 条单比特线路。'+(rows[2].input==='ram'?'RAM 输出总线由 SVG 更新。':'');
   }
+  if(byId('probe')){
+    byId('probe').innerHTML=rows.slice(1).map((d,i)=>{
+      const change=d.fullBitMs?100*(d.partialBitMs/d.fullBitMs-1):null;
+      const block=d.steps[0].blocks[1];
+      const cells=[names[i+1],fmt(d.fullBitMs),fmt(d.partialBitMs),change===null?'—':(change>0?'+':'')+change.toFixed(1)+'%',
+        fmt(block.pixels/3),fmt(block.bytes/3),fmt(d.partialFrames)+' / 12'];
+      return '<tr><td>'+cells.join('</td><td>')+'</td></tr>';
+    }).join('');
+    if(byId('historical'))byId('historical').textContent='高电平总览相对各自同期 Canvas 的差异像素比例（第十一阶段 → 本次）　'+
+      rows.slice(1).map((d,i)=>names[i+1]+' '+(d.priorHigh===undefined?'无对照':d.priorHigh.toFixed(4)+'%')+' → '+d.highDiffPct.toFixed(4)+'%').join('　');
+  }
   if(gpu){
     table('queues',rows,d=>[fmt(d.replayCaptureMs),d.drainedMs===undefined?'—':fmt(d.drainedMs),fmt(d.gpuProcessPeakMiB),
       d.coverageBytes?fmt(d.coverageBytes/1048576):'—',d.maxError===undefined?'—':fmt(d.maxError)]);
@@ -167,6 +189,7 @@ function render(){
     const d=rows[2];
     byId('cache').textContent=gpu?'各方案每轮额外核验 '+d.auditChecks+' 个画面，包含波形、单比特翻转、X、Z 与调色板更改。':'第十阶段直接定位 '+fmt(d.flattened)+' 个元件。'+(d.baseCount?
       '缓存绘制顺序最前面的 '+d.baseCount+' 条线路，12 步中复用 '+d.reusedFrames+' 步（中位数）。':'没有符合缓存条件的线路。');
+    if(d.steps[t].blocks)byId('cache').textContent+=' 另在每段单比特测试后核验一次，两个着色器各核验 '+d.shaderChecks+' 个画面。';
   }
   table('stats',rows,d=>[d.firstMs/1000,d.peakMiB,d.panFps,d.zoomFps,d.sparseFrameMs,d.denseVisibleMs,d.detailMs].map(fmt));
   table('quality',rows,d=>[fmt(d.nodes),...['initial','high','detail'].map(k=>d.backend===(gpu?'retained':'svg')?'基线':d[k+'DiffPct'].toFixed(3)+'%')]);

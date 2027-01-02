@@ -8,7 +8,8 @@ import { inlineWasm, routingDefines } from './routing.mjs';
 
 const args = process.argv.slice(2);
 const runs = Number(args.find(arg => !arg.startsWith('--')) ?? 3);
-const gpu = args.includes('--gpu');
+const optimized = args.includes('--optimized');
+const gpu = optimized || args.includes('--gpu');
 const software = args.includes('--swiftshader');
 if (gpu && ['--retained', '--lines', '--incremental'].some(arg => args.includes(arg)))
   throw Error('Select one rendering comparison at a time');
@@ -31,8 +32,8 @@ const flags = args.filter(arg => ['--no-sandbox', '--disable-gpu'].includes(arg)
 // Keep SVG tile rasterization deterministic while SwiftShader renders both APIs.
 if (software) flags.push('--disable-gpu-rasterization', '--use-angle=swiftshader', '--enable-features=Vulkan',
   '--use-vulkan=swiftshader', '--enable-unsafe-swiftshader', '--enable-unsafe-webgpu');
-const report = { ...(gpu && { mode: software ? 'swiftshader' : 'hardware' }), platform: process.platform, cpu: cpus()[0]?.model, flags, samples: [], medians: [] };
-const output = gpu ? (software ? 'output/swiftshader' : 'output/gpu')
+const report = { ...(gpu && { optimized, mode: software ? 'swiftshader' : 'hardware' }), platform: process.platform, cpu: cpus()[0]?.model, flags, samples: [], medians: [] };
+const output = gpu ? 'output/' + (optimized ? 'optimized-' : '') + (software ? 'swiftshader' : 'gpu')
   : retained ? 'output/retained' : incremental ? 'output/incremental' : compareLines ? 'output/lines' : 'output/rendering';
 const save = () => writeFile(output + '.json', JSON.stringify(report, null, 2) + '\n');
 function median(values) {
@@ -69,7 +70,7 @@ try {
         console.log('Rendering', input, trial + '/' + runs, backend);
         await rm(join(dir, 'result.json'), { force: true });
         execFileSync(electron, [...flags, 'test/rendering/electron.cjs', ...(incremental ? ['--replay'] : []),
-          ...(gpu ? ['--gpu-comparison'] : []), ...(software ? ['--swiftshader'] : []), backend, dir, input],
+          ...(optimized ? ['--optimized'] : []), ...(gpu ? ['--gpu-comparison'] : []), ...(software ? ['--swiftshader'] : []), backend, dir, input],
           { stdio: 'inherit', timeout: 300_000 });
         const { environment, ...metrics } = JSON.parse(await readFile(join(dir, 'result.json'), 'utf8'));
         if (gpu && metrics.waveHash !== priorReplay.find(s => s.input === input && s.backend === 'retained')?.waveHash)
@@ -77,7 +78,7 @@ try {
         if (gpu && (metrics.auditChecks !== 19 || !(metrics.replayCaptureMs >= metrics.replayMs)))
           throw Error('Incomplete replay: ' + backend);
         if (gpu && backend !== 'retained') {
-          if (metrics.software !== software || !metrics.adapter || metrics.shaderChecks !== 19 || metrics.maxError !== 0)
+          if (metrics.software !== software || !metrics.adapter || metrics.shaderChecks !== (optimized ? 23 : 19) || metrics.maxError !== 0)
             throw Error('Unverified GPU backend: ' + backend);
           console.log(backend, metrics.adapter, 'shader checks', metrics.shaderChecks);
         }
@@ -97,6 +98,17 @@ try {
       }
       if (incremental && round.some(s => !s.waveHash || s.waveHash !== round[0].waveHash))
         throw Error('Inconsistent waveform for ' + input);
+      if (optimized) {
+        const shaders = round.filter(s => s.backend !== 'retained');
+        for (const sample of shaders) {
+          const [full, clip, again, last] = sample.blocks;
+          if (sample.probeBit !== shaders[0].probeBit || !full.full || clip.full || again.full || !last.full ||
+              !clip.pixels || clip.pixels >= full.pixels || !clip.bytes || clip.bytes > full.bytes ||
+              clip.pixels !== again.pixels || clip.bytes !== again.bytes || full.pixels !== last.pixels ||
+              full.bytes !== last.bytes || sample.blocks.some(b => b.times.length !== 3))
+            throw Error('Inconsistent single-bit comparison for ' + input);
+        }
+      }
       if (compareLines) await compareImages(dir, round);
       report.samples.push(...round);
       await save();

@@ -35,6 +35,7 @@ app.whenReady().then(async () => {
   });
   const comparison = process.argv.includes('--gpu-comparison');
   const query = new URLSearchParams({ backend });
+  if (process.argv.includes('--optimized')) query.set('optimized', '1');
   if (comparison) query.set('comparison', '1');
   if (process.argv.includes('--swiftshader')) query.set('software', '1');
   await win.loadURL('verilog-ide://workbench/index.html?' + query);

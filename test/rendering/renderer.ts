@@ -97,7 +97,7 @@ async function prepare(input: string) {
 async function show() {
   const init = performance.now();
   if (backend === 'webgl2' || backend === 'webgpu')
-    await overview!.initialize(params.has('software'));
+    await overview!.initialize(params.has('software'), params.has('optimized'));
   const start = performance.now();
   diagram.show(design.scopes[0], design.signals, design.scopes);
   const sent = performance.now();
@@ -228,13 +228,15 @@ async function signals() {
   check(wire && stroke(wire) === palette[0], 'Expected a low output wire');
   const stable = await refresh(low.slice());
   const prior = overview?.repainted ?? 0;
+  const uploaded = overview?.uploaded ?? 0, shaded = overview?.shaded ?? 0;
   const change = await refresh(sparse);
+  const transfer = overview?.gpu && { sparseBytes: overview.uploaded - uploaded, sparsePixels: overview.shaded - shaded };
   const sparseWires = (overview?.repainted ?? 0) - prior;
   check(output.textContent?.endsWith('1') && stroke(wire) === palette[1],
     'Output label or wire did not change');
   update(low);
   await settle();
-  return { ...(overview?.indexed && !overview.gpu && { sparseWires }), stableMs: stable.js, stableFrameMs: stable.frame, sparseMs: change.js, sparseFrameMs: change.frame };
+  return { ...transfer, ...(overview?.indexed && !overview.gpu && { sparseWires }), stableMs: stable.js, stableFrameMs: stable.frame, sparseMs: change.js, sparseFrameMs: change.frame };
 }
 
 async function dense() {
@@ -467,7 +469,52 @@ async function audit() {
   else overview.compareFull();
   const auditChecks = auditFrames.length + 1;
   auditFrames = undefined;
-  if (comparison) return { auditChecks, ...(overview.gpu && { shaderChecks: overview.checks, maxError: overview.maxError }) };
+  const probe = overview.gpu && params.has('optimized') ? await singleBit(overview) : {};
+  if (comparison) return { auditChecks, ...probe, ...(overview.gpu && { shaderChecks: overview.checks, maxError: overview.maxError }) };
+}
+
+// Isolate clipping from differences in the rasterizer or driver. Alternate
+// full/partial/partial/full on one visible register output, using the same
+// shaders and retained surface, and wait for the queue after every change.
+async function singleBit(view: Overview) {
+  const gpu = view.gpu!;
+  update(low);
+  const on = low.slice();
+  let bit: number | undefined;
+  for (const cell of design.cells) {
+    if (!/dff/i.test(cell.type)) continue;
+    const lane = cell.pins.find(p => p.direction === 'output')?.bits[0];
+    if (typeof lane !== 'number') continue;
+    const pixels = view.shaded, before = view.partial;
+    on[lane] = '1';
+    update(on);
+    update(low);
+    if (view.partial > before && view.shaded - pixels <= 8192) { bit = lane; break; }
+    on[lane] = '0';
+  }
+  check(bit !== undefined, 'Missing visible register probe');
+  await gpu.drain();
+  const blocks: { full: boolean; times: number[]; pixels: number; bytes: number }[] = [];
+  let high = false;
+  for (const full of [true, false, false, true]) {
+    view.forceFull = full;
+    const pixels = view.shaded, bytes = view.uploaded, partial = view.partial;
+    const times = [];
+    for (let j = 0; j < 3; j++) {
+      high = !high;
+      const start = performance.now();
+      update(high ? on : low);
+      await gpu.drain();
+      times.push(performance.now() - start);
+    }
+    check(view.partial - partial === (full ? 0 : 3), 'Wrong single-bit redraw mode');
+    blocks.push({ full, times, pixels: view.shaded - pixels, bytes: view.uploaded - bytes });
+    await view.verifyShader();
+  }
+  view.forceFull = false;
+  const mean = (full: boolean) => blocks.filter(b => b.full === full)
+    .flatMap(b => b.times).reduce((a, b) => a + b) / 6;
+  return { probeBit: bit, blocks, fullBitMs: mean(true), partialBitMs: mean(false) };
 }
 
 function signalProbes() {
@@ -498,6 +545,7 @@ async function replay() {
   const { frames, changes, output, waveHash } = await waveform(design);
   update(frames[0]);
   await settle();
+  const uploaded = overview?.uploaded ?? 0, shaded = overview?.shaded ?? 0;
   const partial = overview?.partial ?? 0;
   const reused = overview?.reused ?? 0;
   const work: number[] = [], intervals: number[] = [];
@@ -515,6 +563,7 @@ async function replay() {
   const drainedMs = performance.now() - start;
   const reusedFrames = (overview?.reused ?? 0) - reused;
   const partialFrames = (overview?.partial ?? 0) - partial;
+  const transfer = overview?.gpu && { replayBytes: overview.uploaded - uploaded, replayPixels: overview.shaded - shaded, partialFrames };
   await settle();
   if (comparison) {
     // Keep the final frame visible for capture. All backends run the same
@@ -537,7 +586,7 @@ async function replay() {
     }
     await finishReplay();
   }
-  return { ...(overview?.gpu && { drainedMs, coverageBytes: overview.coverageBytes, coverageMs: overview.coverageMs }),
+  return { ...transfer, ...(overview?.gpu && { drainedMs, coverageBytes: overview.coverageBytes, coverageMs: overview.coverageMs }),
     ...(overview?.flattenSymbols && !overview.gpu && { reusedFrames, baseCount: overview.baseCount }),
     ...(!overview?.gpu && { partialFrames }), waveHash, changes, output, work, intervals, replayMs,
     replaySyncMs: work.reduce((a, b) => a + b), worstFrameMs: Math.max(...intervals) };

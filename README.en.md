@@ -106,6 +106,8 @@ Run `npm run bench:rendering -- 3 --retained` to compare SVG and incremental ren
 
 Run `npm run bench:rendering -- 3 --gpu` to compare the stage ten Canvas prototype with WebGL2 and WebGPU. Use `node scripts/rendering-report.mjs --gpu` to inspect queue timings, process memory and image differences. Hardware and SwiftShader runs are kept separate. See the [overview shader experiment](test/rendering/gpu.md).
 
+Run `npm run bench:rendering -- 3 --optimized` to check hairline quality against Canvas and compare full and partial color updates with the same shaders. Generate the report with `node scripts/rendering-report.mjs --optimized`. For software emulation, add `--swiftshader` to both commands. See [hairline quality and partial redraws](test/rendering/optimized.md).
+
 Rust evaluates batches of common gates, muxes, tri-state buffers, adders, subtractors and D flip-flops with optional enable. TypeScript handles other models, small designs with few expected clock edges and event scheduling. The scheduler skips idle intervals. Run `npm run bench:simulation -- 5` to compare TypeScript and Rust evaluation or `npm run bench:simulation -- 7 --schedule` to compare stage four with the current defaults. See the [simulation benchmarks](test/simulation/README.md).
 
 Run `npm run build` and then `node_modules/.bin/electron test/electron-smoke.cjs` for desktop integration tests covering the editor, live lint, synthesis, simulation controls, language switching, and narrow layouts.
