@@ -15,7 +15,8 @@
     "bench:layout": "node scripts/bench-layout.mjs",
     "bench:rendering": "node scripts/bench-rendering.mjs",
     "package": "npm run build && node scripts/package.mjs",
-    "release:notes": "node scripts/release-notes.mjs"
+    "release:notes": "node scripts/release-notes.mjs",
+    "package:benchmark": "node scripts/package-benchmark.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

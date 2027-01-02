@@ -1,3 +1,4 @@
+import { commandWords, writeCommands } from './rendering/commands';
 import { checkAdapter } from './rendering/gpu';
 import { viewportCoverage } from './rendering/viewport';
 import { clockSchedule, restoredSchedule, sampledEnable, sparseSchedule, workerBudget, narrowArithmetic } from './simulation/scheduling';
@@ -220,6 +221,22 @@ await test('gate details keep the base gate geometry', () => {
     }
   }
   assert.equal(symbolShape('xor', 48, 48).extra, symbolShape('xnor', 48, 48).extra);
+});
+
+await test('compact overview writes ordered subpaths and junctions directly into Wasm storage', () => {
+  const lines = [
+    { d: 'M -2.75 1 L 4.125 1 L 4.125 -3 M 8 2 L 8 8', dots: [8, 2, 8, 8] },
+    { d: 'M 1e-7 0 L 1e-7 2', dots: [] },
+  ];
+  const memory = new Float64Array(commandWords(lines) + 2).fill(77);
+  writeCommands(lines, memory.subarray(1, -1));
+  assert.deepEqual([...memory], [77, 0, -2.75, 1, 4.125, 1, 0, 4.125, 1, 4.125, -3,
+    0, 8, 2, 8, 8, -1, 8, 2, 0, 0, -1, 8, 8, 0, 0, 1, 1e-7, 0, 1e-7, 2, 77]);
+  writeCommands([], new Float64Array(0));
+  assert.throws(() => writeCommands(lines, memory), /buffer size/);
+  assert.throws(() => commandWords([{ d: '', dots: [1] }]), /junction/);
+  for (const d of ['M 1 1 L 3 4', 'M 1', 'M 1 2 Q 3 2', 'L 1 1', 'M 1 NaN', 'M 1 Infinity'])
+    assert.throws(() => writeCommands([{ d, dots: [] }], new Float64Array(5)));
 });
 
 await test('rendering benchmark separates hardware and software adapters', () => {

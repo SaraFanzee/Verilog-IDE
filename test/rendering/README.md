@@ -49,6 +49,8 @@ xvfb-run -a npm run bench:rendering -- 3 --compare --disable-gpu
 
 `npm run bench:rendering -- 3 --optimized` 检查细线和混色质量，并在同一设备上交替测量整层与局部换色。测试和报告加 `--swiftshader` 可独立运行软件模拟。详见[第十二阶段结果与复测方法](optimized.md)。
 
+`npm run bench:rendering -- 2 --compact --startup --cases=100000` 可独立对照第十二、十三阶段的首次显示。`npm run package:benchmark` 构建 Windows x64 离线测试包。详见[第十三阶段首屏与内存实验](compact.md)。
+
 ## 第七阶段 · SVG 总览和局部显示
 
 当图形数达到 800 或网络数达到 1,500 时，绘图组件保留完整布局和所有引脚端点，只为视区及其周边创建 SVG。短距离平移直接移动带预留边缘的图层，超出边缘再更新视区。远端引脚之间穿过窗口的线路仍会显示。较小的图纸始终保留全部图形。

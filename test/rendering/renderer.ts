@@ -97,7 +97,7 @@ async function prepare(input: string) {
 async function show() {
   const init = performance.now();
   if (backend === 'webgl2' || backend === 'webgpu')
-    await overview!.initialize(params.has('software'), params.has('optimized'));
+    await overview!.initialize(params.has('software'), params.has('optimized'), params.has('compact'));
   const start = performance.now();
   diagram.show(design.scopes[0], design.signals, design.scopes);
   const sent = performance.now();
@@ -106,7 +106,7 @@ async function show() {
   await settle();
   const end = performance.now();
   check(received >= sent && received <= built, 'Missing layout timing');
-  return { ...(overview?.gpu && { initMs: start - init, adapter: overview.gpu.adapter, software: overview.gpu.software }),
+  return { ...(overview?.gpu && { initMs: start - init, commandBytes: overview.commandBytes, encodeMs: overview.encodeMs, adapter: overview.gpu.adapter, software: overview.gpu.software }),
     cells: design.cells.length, prepareMs: sent - start, workerMs: received - sent,
     svgMs: built - received, framesMs: end - built };
 }
@@ -289,7 +289,7 @@ async function verify() {
   for (const wire of wires) {
     if (!(wire instanceof Element)) {
       const id = wire.source!.net;
-      check(wire.color === palette[1] && wire.path && wire.d && !/NaN|Infinity/.test(wire.d), 'Stale indexed path');
+      check(wire.color === palette[1] && (params.has('compact') && overview?.gpu ? !wire.path && !wire.circles : wire.path) && wire.d && !/NaN|Infinity/.test(wire.d), 'Stale indexed path');
       reference.push([id, wire.d]);
       geometry.push(id, wire.d);
       for (const n of wire.dots) coordinates.push(String(n));
@@ -335,6 +335,7 @@ async function verify() {
   let nodes = 1;
   while (walker.nextNode()) nodes++;
   return { ...(overview?.flattenSymbols && { flattened }), nodes, parts: parts.length, wires: wires.length, dots: joints,
+    ...(overview?.gpu && { cachedPaths: overview.cachedPaths }),
     ...(overview && { batched: batchIndex, draws: overview.draws, paintMs: overview.paintMs }),
     geometry: Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, '0')).join('') };
 }

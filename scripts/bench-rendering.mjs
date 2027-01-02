@@ -1,14 +1,23 @@
 import { execFileSync } from 'node:child_process';
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { cpus } from 'node:os';
-import { join } from 'node:path';
-import electron from 'electron';
-import { build } from 'esbuild';
-import { inlineWasm, routingDefines } from './routing.mjs';
+import { join, resolve } from 'node:path';
+// The portable runner uses Electron's Node mode and fixed build artifacts.
+// Do not pass Node mode through to the sandboxed sample processes.
+const portable = Boolean(process.versions.electron && process.env.ELECTRON_RUN_AS_NODE);
+if (portable) delete process.env.ELECTRON_RUN_AS_NODE;
+const electron = portable ? process.execPath : (await import('electron')).default;
+const assets = portable ? join(import.meta.dirname, '..') : '.';
+const fixture = name => readFile(join(assets, 'test/rendering', name + '.json'), 'utf8');
 
 const args = process.argv.slice(2);
 const runs = Number(args.find(arg => !arg.startsWith('--')) ?? 3);
-const optimized = args.includes('--optimized');
+const compact = args.includes('--compact');
+const optimized = compact || args.includes('--optimized');
+const startup = args.includes('--startup');
+if (startup && (!compact || portable)) throw Error('Use --compact --startup in the development checkout');
+const includeSvg = args.includes('--include-svg');
+if (includeSvg && !compact) throw Error('--include-svg requires --compact');
 const gpu = optimized || args.includes('--gpu');
 const software = args.includes('--swiftshader');
 if (gpu && ['--retained', '--lines', '--incremental'].some(arg => args.includes(arg)))
@@ -19,11 +28,12 @@ const retained = !gpu && args.includes('--retained');
 const incremental = gpu || retained || args.includes('--incremental');
 const compareLines = incremental || args.includes('--lines');
 const baseline = compareLines || args.includes('--compare')
-  ? JSON.parse(await readFile(compareLines ? 'test/rendering/viewport.json' : 'test/rendering/baseline.json', 'utf8')) : undefined;
-const priorReplay = gpu ? JSON.parse(await readFile('test/rendering/retained.json', 'utf8')).samples : undefined;
+  ? JSON.parse(await fixture(compareLines ? 'viewport' : 'baseline')) : undefined;
+const priorReplay = gpu ? JSON.parse(await fixture('retained')).samples : undefined;
 const backends = gpu ? ['retained', 'webgl2', 'webgpu']
   : retained ? ['svg', 'tiles', 'retained'] : incremental ? ['svg', 'wasm', 'tiles']
   : compareLines ? ['svg', 'canvas', 'wasm'] : ['default'];
+if (includeSvg) backends.push('svg');
 const inputs = ['1000', '10000', 'ram', '50000', '100000'];
 const cases = args.find(arg => arg.startsWith('--cases='))?.slice(8).split(',') ?? inputs;
 if (!Number.isSafeInteger(runs) || runs < 1 || cases.some(c => !inputs.includes(c)))
@@ -32,8 +42,9 @@ const flags = args.filter(arg => ['--no-sandbox', '--disable-gpu'].includes(arg)
 // Keep SVG tile rasterization deterministic while SwiftShader renders both APIs.
 if (software) flags.push('--disable-gpu-rasterization', '--use-angle=swiftshader', '--enable-features=Vulkan',
   '--use-vulkan=swiftshader', '--enable-unsafe-swiftshader', '--enable-unsafe-webgpu');
-const report = { ...(gpu && { optimized, mode: software ? 'swiftshader' : 'hardware' }), platform: process.platform, cpu: cpus()[0]?.model, flags, samples: [], medians: [] };
-const output = gpu ? 'output/' + (optimized ? 'optimized-' : '') + (software ? 'swiftshader' : 'gpu')
+if (portable) flags.push('--force-device-scale-factor=1');
+const report = { ...(gpu && { compact, optimized, mode: software ? 'swiftshader' : 'hardware' }), platform: process.platform, cpu: cpus()[0]?.model, flags, samples: [], medians: [] };
+const output = gpu ? 'output/' + (compact ? 'compact-' : optimized ? 'optimized-' : '') + (software ? 'swiftshader' : 'gpu')
   : retained ? 'output/retained' : incremental ? 'output/incremental' : compareLines ? 'output/lines' : 'output/rendering';
 const save = () => writeFile(output + '.json', JSON.stringify(report, null, 2) + '\n');
 function median(values) {
@@ -45,23 +56,20 @@ await mkdir('output', { recursive: true });
 await mkdir('.test-output', { recursive: true });
 const dir = await mkdtemp('.test-output/rendering-');
 try {
-  if (cases.includes('ram')) {
-    const root = process.env.VERILOG_IDE_TOOLCHAIN;
-    const yosys = root ? join(root, 'bin', process.platform === 'win32' ? 'yosys.exe' : 'yosys') : 'yosys';
-    execFileSync(yosys, ['-q', '-m', 'slang', '-p',
-      'read_slang test/layout/ram.sv; hierarchy -auto-top; proc; memory_map; opt -keepdc; write_json ' + dir + '/ram.json'],
-      { stdio: 'inherit' });
-    report.yosys = JSON.parse(await readFile(join(dir, 'ram.json'), 'utf8')).creator;
+  const ram = cases.includes('ram');
+  if (portable) {
+    for (const file of ['renderer.js', 'renderer.css', 'layout-worker.js', ...(ram ? ['ram.json'] : [])])
+      await copyFile(join(assets, 'bundle', file), join(dir, file));
+  } else {
+    const { renderingBundle } = await import('./rendering-bundle.mjs');
+    await renderingBundle(dir, { ram, incremental, compareLines });
   }
-  await build({
-    entryPoints: { renderer: 'test/rendering/renderer.ts', 'layout-worker': 'src/layout-worker.ts' },
-    bundle: true, platform: 'browser', target: 'chrome130', format: 'iife', outdir: dir,
-    define: { ...routingDefines('rust', 'rust'),
-      __TILES_WASM__: incremental ? inlineWasm('tiles') : '""',
-      __SIMULATION_WASM__: incremental ? inlineWasm('simulation') : '""',
-      __OVERVIEW_WASM__: compareLines ? inlineWasm('overview') : '""' },
-  });
-  for (const input of cases) {
+  if (ram) report.yosys = JSON.parse(await readFile(join(dir, 'ram.json'), 'utf8')).creator;
+  if (startup) {
+    const { compareStartup } = await import('./compare-startup.mjs');
+    await compareStartup({ electron, cases, runs, dir, flags, report, output });
+  }
+  for (const input of startup ? [] : cases) {
     for (let trial = 1; trial <= runs; trial++) {
       // Rotate process order so each backend runs first once per three trials.
       const round = [];
@@ -69,17 +77,19 @@ try {
         const backend = backends[(i + trial - 1) % backends.length];
         console.log('Rendering', input, trial + '/' + runs, backend);
         await rm(join(dir, 'result.json'), { force: true });
-        execFileSync(electron, [...flags, 'test/rendering/electron.cjs', ...(incremental ? ['--replay'] : []),
-          ...(optimized ? ['--optimized'] : []), ...(gpu ? ['--gpu-comparison'] : []), ...(software ? ['--swiftshader'] : []), backend, dir, input],
+        execFileSync(electron, [...flags, portable ? '--benchmark-sample' : 'test/rendering/electron.cjs', ...(incremental ? ['--replay'] : []),
+          ...(compact ? ['--compact'] : []), ...(optimized ? ['--optimized'] : []), ...(gpu ? ['--gpu-comparison'] : []), ...(software ? ['--swiftshader'] : []), backend, portable ? resolve(dir) : dir, input],
           { stdio: 'inherit', timeout: 300_000 });
         const { environment, ...metrics } = JSON.parse(await readFile(join(dir, 'result.json'), 'utf8'));
         if (gpu && metrics.waveHash !== priorReplay.find(s => s.input === input && s.backend === 'retained')?.waveHash)
           throw Error('Waveform differs from stage ten for ' + input);
-        if (gpu && (metrics.auditChecks !== 19 || !(metrics.replayCaptureMs >= metrics.replayMs)))
+        if (gpu && ((backend !== 'svg' && metrics.auditChecks !== 19) || !(metrics.replayCaptureMs >= metrics.replayMs)))
           throw Error('Incomplete replay: ' + backend);
-        if (gpu && backend !== 'retained') {
+        if (gpu && (backend === 'webgl2' || backend === 'webgpu')) {
           if (metrics.software !== software || !metrics.adapter || metrics.shaderChecks !== (optimized ? 23 : 19) || metrics.maxError !== 0)
             throw Error('Unverified GPU backend: ' + backend);
+          if (compact && !(metrics.commandBytes > 0 && metrics.cachedPaths >= 0 && metrics.cachedPaths <= 512))
+            throw Error('Invalid compact path metrics');
           console.log(backend, metrics.adapter, 'shader checks', metrics.shaderChecks);
         }
         report.environment = environment;
@@ -99,7 +109,7 @@ try {
       if (incremental && round.some(s => !s.waveHash || s.waveHash !== round[0].waveHash))
         throw Error('Inconsistent waveform for ' + input);
       if (optimized) {
-        const shaders = round.filter(s => s.backend !== 'retained');
+        const shaders = round.filter(s => s.backend === 'webgl2' || s.backend === 'webgpu');
         for (const sample of shaders) {
           const [full, clip, again, last] = sample.blocks;
           if (sample.probeBit !== shaders[0].probeBit || !full.full || clip.full || again.full || !last.full ||
@@ -124,7 +134,7 @@ try {
     await save();
   }
   if (report.samples.some(s => s.detailDelta)) throw Error('Inspect detail screenshot differences in output/');
-  console.table(report.medians, ['input', 'backend', 'firstMs', 'nodes', 'peakMiB', 'panFps', 'zoomFps', 'denseVisibleMs']);
+  if (!startup) console.table(report.medians, ['input', 'backend', 'firstMs', 'nodes', 'peakMiB', 'panFps', 'zoomFps', 'denseVisibleMs']);
 } finally {
   await rm(dir, { recursive: true, force: true, maxRetries: 3 });
 }

@@ -1,6 +1,7 @@
 // Benchmark only. Keep production symbols and buses. Compare Canvas,
 // Wasm rasterization and indexed Canvas drawing for scalar nets.
 import { webgl, webgpu, type Compositor, type Region } from './gpu';
+import { commandWords, writeCommands } from './commands';
 import { Tiles } from './tiles';
 import type { IndexedLine, OverviewLines } from '../../src/schematic';
 import type { Point } from '../../src/routing';
@@ -66,11 +67,17 @@ export class Overview implements OverviewLines {
   maxError = 0;
 
   private optimized = false;
+  private compact = false;
+  private readonly pickPaths = new Map<Line, Path2D>();
+  commandBytes = 0;
+  encodeMs = 0;
+  get cachedPaths() { return this.pickPaths.size; }
   private readonly changed: number[] = [];
   forceFull = false;
   uploaded = 0;
   shaded = 0;
-  async initialize(software: boolean, optimized: boolean) {
+  async initialize(software: boolean, optimized: boolean, compact: boolean) {
+    this.compact = compact;
     this.optimized = optimized;
     if (this.backend === 'webgl2') this.gpu = webgl(this.canvas, software, optimized);
     if (this.backend === 'webgpu') this.gpu = await webgpu(this.canvas, software, optimized);
@@ -184,6 +191,19 @@ export class Overview implements OverviewLines {
     return line.hit = hit;
   }
 
+  // Only Canvas needs persistent paths for painting. Shaders use the
+  // command buffer. Keep a bounded working set for exact pointer hits.
+  private pickPath(line: Line, exhaustive: boolean) {
+    if (line.path) return line.path;
+    if (exhaustive) return new Path2D(line.d);
+    const prior = this.pickPaths.get(line);
+    if (prior) return prior;
+    if (this.pickPaths.size >= 512) this.pickPaths.clear();
+    const path = new Path2D(line.d);
+    this.pickPaths.set(line, path);
+    return path;
+  }
+
   pick(x: number, y: number, exhaustive = false) {
     if (!this.tiles || !this.window?.compact) return;
     const rect = this.canvas.getBoundingClientRect();
@@ -198,7 +218,7 @@ export class Overview implements OverviewLines {
     try {
       for (let n = 0; n < (ids?.length ?? this.lines.length); n++) {
         const line = this.lines[ids ? ids[n] : this.lines.length - n - 1];
-        if (ctx.isPointInStroke(line.path!, p.x, p.y)) return this.target(line);
+        if (ctx.isPointInStroke(this.pickPath(line, exhaustive), p.x, p.y)) return this.target(line);
       }
     } finally { ctx.restore(); }
   }
@@ -246,6 +266,7 @@ export class Overview implements OverviewLines {
   begin(layer: DocumentFragment, window: Viewport) {
     this.window = window;
     this.live.clear();
+    this.pickPaths.clear();
     this.baseCount = 0;
     this.baseDirty = true;
     if (!window.compact) this.base = undefined;
@@ -277,7 +298,7 @@ export class Overview implements OverviewLines {
       if (p.x >= w.x && p.x <= w.x + w.width && p.y >= w.y && p.y <= w.y + w.height) dots.push(p.x * 8, p.y * 8);
     }
     const line: Line = { hit, d, dots, color: '', source };
-    if (this.backend !== 'wasm') {
+    if (this.backend !== 'wasm' && !this.compact) {
       line.path = new Path2D(d);
       if (dots.length) {
         const circles = line.circles = new Path2D();
@@ -467,9 +488,15 @@ export class Overview implements OverviewLines {
     }
     const { kernel, lines, canvas: { width, height } } = this;
     if (!this.compiled) {
-      const words = encode(lines);
-      const offset = kernel.reserve(words.length, lines.length);
-      new Float64Array(kernel.memory.buffer, offset, words.length).set(words);
+      const before = performance.now();
+      const words = this.compact ? undefined : encode(lines);
+      const length = words?.length ?? commandWords(lines);
+      const offset = kernel.reserve(length, lines.length);
+      const target = new Float64Array(kernel.memory.buffer, offset, length);
+      if (words) target.set(words);
+      else writeCommands(lines, target);
+      this.commandBytes = target.byteLength;
+      this.encodeMs = performance.now() - before;
       this.compiled = true;
     }
     if (this.gpu && this.rebuild) {

@@ -1,0 +1,312 @@
+{
+  "compact": true,
+  "optimized": true,
+  "mode": "swiftshader",
+  "platform": "linux",
+  "cpu": "AMD EPYC 9V74 80-Core Processor",
+  "flags": [
+    "--no-sandbox",
+    "--disable-gpu-rasterization",
+    "--use-angle=swiftshader",
+    "--enable-features=Vulkan",
+    "--use-vulkan=swiftshader",
+    "--enable-unsafe-swiftshader",
+    "--enable-unsafe-webgpu"
+  ],
+  "samples": [
+    {
+      "input": "100000",
+      "backend": "webgl2",
+      "trial": 1,
+      "compact": false,
+      "environment": {
+        "electron": "42.11.18",
+        "chrome": "148.0.7778.280",
+        "size": {
+          "width": 1200,
+          "height": 720
+        },
+        "gpu": "enabled"
+      },
+      "initMs": 23.9,
+      "commandBytes": 34438280,
+      "encodeMs": 1308.1,
+      "adapter": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "software": true,
+      "cells": 100000,
+      "prepareMs": 2608.1,
+      "workerMs": 2792.7,
+      "svgMs": 7635.6,
+      "framesMs": 1208.5,
+      "firstMs": 14827.82,
+      "firstMiB": 1446.97,
+      "initialMiB": 177.26,
+      "peakMiB": 1449.91,
+      "captures": 3,
+      "lowPixels": 163533
+    },
+    {
+      "input": "100000",
+      "backend": "webgl2",
+      "trial": 1,
+      "compact": true,
+      "environment": {
+        "electron": "42.11.18",
+        "chrome": "148.0.7778.280",
+        "size": {
+          "width": 1200,
+          "height": 720
+        },
+        "gpu": "enabled"
+      },
+      "initMs": 22,
+      "commandBytes": 34438280,
+      "encodeMs": 184.2,
+      "adapter": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "software": true,
+      "cells": 100000,
+      "prepareMs": 3738.1,
+      "workerMs": 2450.3,
+      "svgMs": 5797.1,
+      "framesMs": 1576.9,
+      "firstMs": 14019.24,
+      "firstMiB": 1299.86,
+      "initialMiB": 177.78,
+      "peakMiB": 1307.75,
+      "captures": 3,
+      "lowPixels": 163533
+    },
+    {
+      "input": "100000",
+      "backend": "webgl2",
+      "trial": 2,
+      "compact": true,
+      "environment": {
+        "electron": "42.11.18",
+        "chrome": "148.0.7778.280",
+        "size": {
+          "width": 1200,
+          "height": 720
+        },
+        "gpu": "enabled"
+      },
+      "initMs": 15.8,
+      "commandBytes": 34438280,
+      "encodeMs": 192.6,
+      "adapter": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "software": true,
+      "cells": 100000,
+      "prepareMs": 2555.9,
+      "workerMs": 2465.6,
+      "svgMs": 5827.1,
+      "framesMs": 1411.4,
+      "firstMs": 12768.82,
+      "firstMiB": 1298.93,
+      "initialMiB": 176.58,
+      "peakMiB": 1307.8,
+      "captures": 4,
+      "lowPixels": 163533
+    },
+    {
+      "input": "100000",
+      "backend": "webgl2",
+      "trial": 2,
+      "compact": false,
+      "environment": {
+        "electron": "42.11.18",
+        "chrome": "148.0.7778.280",
+        "size": {
+          "width": 1200,
+          "height": 720
+        },
+        "gpu": "enabled"
+      },
+      "initMs": 12.7,
+      "commandBytes": 34438280,
+      "encodeMs": 1556.6,
+      "adapter": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "software": true,
+      "cells": 100000,
+      "prepareMs": 3317.6,
+      "workerMs": 2560,
+      "svgMs": 7317.8,
+      "framesMs": 1528.8,
+      "firstMs": 15224.07,
+      "firstMiB": 1442.3,
+      "initialMiB": 177.82,
+      "peakMiB": 1443.55,
+      "captures": 3,
+      "lowPixels": 163533
+    },
+    {
+      "input": "100000",
+      "backend": "webgpu",
+      "trial": 1,
+      "compact": false,
+      "environment": {
+        "electron": "42.11.18",
+        "chrome": "148.0.7778.280",
+        "size": {
+          "width": 1200,
+          "height": 720
+        },
+        "gpu": "enabled"
+      },
+      "initMs": 15.8,
+      "commandBytes": 34438280,
+      "encodeMs": 1139,
+      "adapter": "google swiftshader",
+      "software": true,
+      "cells": 100000,
+      "prepareMs": 2613.2,
+      "workerMs": 2490.7,
+      "svgMs": 6894.2,
+      "framesMs": 1340,
+      "firstMs": 13666.79,
+      "firstMiB": 1463.41,
+      "initialMiB": 176.71,
+      "peakMiB": 1463.46,
+      "captures": 3,
+      "lowPixels": 163533
+    },
+    {
+      "input": "100000",
+      "backend": "webgpu",
+      "trial": 1,
+      "compact": true,
+      "environment": {
+        "electron": "42.11.18",
+        "chrome": "148.0.7778.280",
+        "size": {
+          "width": 1200,
+          "height": 720
+        },
+        "gpu": "enabled"
+      },
+      "initMs": 14.4,
+      "commandBytes": 34438280,
+      "encodeMs": 205.2,
+      "adapter": "google swiftshader",
+      "software": true,
+      "cells": 100000,
+      "prepareMs": 2618,
+      "workerMs": 2322.7,
+      "svgMs": 5847.8,
+      "framesMs": 2176.3,
+      "firstMs": 13432.52,
+      "firstMiB": 1300.66,
+      "initialMiB": 176.43,
+      "peakMiB": 1308.08,
+      "captures": 4,
+      "lowPixels": 163533
+    },
+    {
+      "input": "100000",
+      "backend": "webgpu",
+      "trial": 2,
+      "compact": true,
+      "environment": {
+        "electron": "42.11.18",
+        "chrome": "148.0.7778.280",
+        "size": {
+          "width": 1200,
+          "height": 720
+        },
+        "gpu": "enabled"
+      },
+      "initMs": 34.6,
+      "commandBytes": 34438280,
+      "encodeMs": 305,
+      "adapter": "google swiftshader",
+      "software": true,
+      "cells": 100000,
+      "prepareMs": 2513,
+      "workerMs": 2191.4,
+      "svgMs": 5533.2,
+      "framesMs": 1949.7,
+      "firstMs": 12568.18,
+      "firstMiB": 1276.09,
+      "initialMiB": 184.43,
+      "peakMiB": 1314.64,
+      "captures": 3,
+      "lowPixels": 163533
+    },
+    {
+      "input": "100000",
+      "backend": "webgpu",
+      "trial": 2,
+      "compact": false,
+      "environment": {
+        "electron": "42.11.18",
+        "chrome": "148.0.7778.280",
+        "size": {
+          "width": 1200,
+          "height": 720
+        },
+        "gpu": "enabled"
+      },
+      "initMs": 13.7,
+      "commandBytes": 34438280,
+      "encodeMs": 1251.7,
+      "adapter": "google swiftshader",
+      "software": true,
+      "cells": 100000,
+      "prepareMs": 2727.3,
+      "workerMs": 2430.1,
+      "svgMs": 7420.8,
+      "framesMs": 1468.3,
+      "firstMs": 14462.35,
+      "firstMiB": 1436.48,
+      "initialMiB": 176.77,
+      "peakMiB": 1438.77,
+      "captures": 3,
+      "lowPixels": 163533
+    }
+  ],
+  "medians": [
+    {
+      "input": "100000",
+      "backend": "webgl2",
+      "compact": false,
+      "firstMs": 15025.945,
+      "workerMs": 2676.35,
+      "svgMs": 7476.700000000001,
+      "encodeMs": 1432.35,
+      "firstMiB": 1444.635,
+      "peakMiB": 1446.73
+    },
+    {
+      "input": "100000",
+      "backend": "webgl2",
+      "compact": true,
+      "firstMs": 13394.029999999999,
+      "workerMs": 2457.95,
+      "svgMs": 5812.1,
+      "encodeMs": 188.39999999999998,
+      "firstMiB": 1299.395,
+      "peakMiB": 1307.775
+    },
+    {
+      "input": "100000",
+      "backend": "webgpu",
+      "compact": false,
+      "firstMs": 14064.57,
+      "workerMs": 2460.3999999999996,
+      "svgMs": 7157.5,
+      "encodeMs": 1195.35,
+      "firstMiB": 1449.9450000000002,
+      "peakMiB": 1451.115
+    },
+    {
+      "input": "100000",
+      "backend": "webgpu",
+      "compact": true,
+      "firstMs": 13000.35,
+      "workerMs": 2257.05,
+      "svgMs": 5690.5,
+      "encodeMs": 255.1,
+      "firstMiB": 1288.375,
+      "peakMiB": 1311.3600000000001
+    }
+  ]
+}

@@ -35,6 +35,7 @@ app.whenReady().then(async () => {
   });
   const comparison = process.argv.includes('--gpu-comparison');
   const query = new URLSearchParams({ backend });
+  if (process.argv.includes('--compact')) query.set('compact', '1');
   if (process.argv.includes('--optimized')) query.set('optimized', '1');
   if (comparison) query.set('comparison', '1');
   if (process.argv.includes('--swiftshader')) query.set('software', '1');
@@ -103,6 +104,18 @@ app.whenReady().then(async () => {
   const { image, ms: firstMs, changed, colored, attempts: captures } = await capture(empty, start, false);
   const firstMiB = memory();
   console.log('First view', Math.round(firstMs), 'ms', Math.round(firstMiB), 'MiB', timing);
+  const environment = { electron: process.versions.electron, chrome: process.versions.chrome,
+    size: image.getSize(), gpu: app.getGPUFeatureStatus().gpu_compositing };
+  if (process.argv.includes('--startup-only')) {
+    clearInterval(poll);
+    assert.deepEqual(errors, []);
+    writeFileSync(join(dir, 'startup.bgra'), image.toBitmap());
+    writeFileSync(join(dir, 'startup.json'), JSON.stringify({ environment, ...timing,
+      firstMs, firstMiB, initialMiB, peakMiB: Math.max(peak, firstMiB), captures, lowPixels: colored },
+      (_, v) => typeof v === 'number' ? +v.toFixed(2) : v));
+    app.quit();
+    return;
+  }
   const signals = await run('signals()');
   const beforeRefresh = image.toBitmap();
   const denseStart = performance.now();
@@ -154,8 +167,6 @@ app.whenReady().then(async () => {
   const audit = ['retained', 'webgl2', 'webgpu'].includes(backend) ? await run('audit()') : {};
   clearInterval(poll);
   assert.deepEqual(errors, []);
-  const environment = { electron: process.versions.electron, chrome: process.versions.chrome,
-    size: image.getSize(), gpu: app.getGPUFeatureStatus().gpu_compositing };
   const result = { environment, ...audit, ...timing, firstMs, initialMiB, firstMiB, peakMiB,
     ...(incremental && { ...replay, replayPeakMiB }),
     changed, captures, lowPixels: colored, highPixels: refreshed.colored, denseCaptures: refreshed.attempts,
