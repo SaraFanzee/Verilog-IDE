@@ -200,8 +200,10 @@ function valueTitle(value: Logic[], radix: Radix, text = formatValue(value, radi
   return text + ' (' + radixShort[radix] + (decimalUnknown ? ', ' + t('showingBinary') : '') + ')';
 }
 
+interface LayoutMeasure { font: string; measureText(text: string): { width: number } }
+
 export function layoutNodes(parts: Part[], nets: WireNet[], portWidths: Map<string, number>,
-  measure: { font: string; measureText(text: string): { width: number } } = document.createElement('canvas').getContext('2d')!,
+  measure: LayoutMeasure = document.createElement('canvas').getContext('2d')!,
   font = getComputedStyle(document.documentElement).getPropertyValue('--mono').trim()) {
   measure.font = '10px ' + font;
   const byPin = new Map<string, number[]>();
@@ -329,6 +331,7 @@ export class Schematic {
     private onWire: WireMenu,
     private onZoom: (ratio?: number) => void,
     private overviewLines?: OverviewLines,
+    private layoutMeasure?: LayoutMeasure,
   ) {
     this.layer.className = 'diagram-layer';
     // Overview titles are only needed for the item under the pointer.
@@ -460,7 +463,7 @@ export class Schematic {
     }
     const signalById = new Map(signals.map(signal => [signal.id, signal]));
     const { nets, parts } = diagramConnections(scope, signals);
-    const { nodes, elkNodes, edges, ends, labelLengths } = layoutNodes(parts, nets, this.portWidths);
+    const { nodes, elkNodes, edges, ends, labelLengths } = layoutNodes(parts, nets, this.portWidths, this.layoutMeasure);
     const layout = new Worker('./layout-worker.js');
     this.layout = layout;
     const done = () => { layout.terminate(); this.layout = undefined; };

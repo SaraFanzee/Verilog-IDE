@@ -14,9 +14,9 @@ if (process.argv.includes('--benchmark-sample')) {
 }
 
 async function launch() {
-  const quick = process.argv.includes('--quick');
+  const single = process.argv.includes('--ram') ? 'ram' : process.argv.includes('--quick') ? '1000' : undefined;
   const runs = process.argv.includes('--repeat') ? 3 : 1;
-  const total = (quick ? 1 : 5) * 4 * runs;
+  const total = (single ? 1 : 5) * 4 * runs;
   const folder = app.getPath('downloads');
   mkdirSync(folder, { recursive: true });
   const dir = mkdtempSync(join(folder, 'Verilog-IDE-Benchmark-'));
@@ -25,7 +25,7 @@ async function launch() {
     webPreferences: { nodeIntegration: false, sandbox: true, contextIsolation: true } });
   await win.loadFile(join(__dirname, 'progress.html'));
   const args = [join(__dirname, 'run.mjs'), String(runs), '--compact', '--include-svg'];
-  if (quick) args.push('--cases=1000');
+  if (single) args.push('--cases=' + single);
   const child = spawn(process.execPath, args, { cwd: dir, windowsHide: true,
     env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
   let step = 0;
@@ -51,11 +51,14 @@ async function launch() {
     if (win.isDestroyed()) return;
     win.setProgressBar(-1);
     const ok = code === 0;
+    const hint = /^Inconsistent (cells|parts|wires|dots|geometry) for /.test(issue)
+      ? '电路布局与基准不一致。请保留 benchmark.log 中的预期值和实测值。'
+      : /WebGL|WebGPU|adapter|GPU backend/i.test(issue) ? '请检查 WebGL2、WebGPU 和显卡驱动。' : '';
     const result = await dialog.showMessageBox(win, {
       type: ok ? 'info' : 'error',
       message: ok ? '测试完成，结果已保存到下载目录' : '测试未完成，请查看 benchmark.log',
       detail: ok ? '可分享 output 目录中的 compact-gpu.json。结果仅保存在本机。\n' + dir
-        : (issue || '子进程退出码 ' + code) + '\n请检查 WebGL2、WebGPU 和显卡驱动。\n' + dir,
+        : [issue || '子进程退出码 ' + code, hint, dir].filter(Boolean).join('\n'),
       buttons: ok ? ['查看报告', '打开目录', '退出'] : ['打开目录', '退出'],
     });
     if (ok && result.response === 0) await shell.openPath(join(dir, 'output', 'compact-gpu-report.html'));

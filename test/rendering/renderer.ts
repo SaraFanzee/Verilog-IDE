@@ -51,7 +51,16 @@ const params = new URLSearchParams(location.search);
 const backend = params.get('backend');
 const comparison = params.has('comparison');
 const overview = backend === 'webgl2' || backend === 'webgpu' || backend === 'retained' || backend === 'tiles' || backend === 'canvas' || backend === 'wasm' ? new Overview(backend, host) : undefined;
-const diagram = new Schematic(host, () => {}, signal => { menu = signal.id; }, value => { ratio = value ?? 1; }, overview);
+// The fixed fixtures use ASCII labels. Match the Liberation Mono advance in
+// viewport.json exactly, including fractions that cross an 8px grid boundary.
+// Installed fonts still render the labels, but cannot move pins or routes.
+const layoutMeasure = {
+  font: '',
+  measureText(text: string) {
+    return { width: text.length * parseFloat(this.font) * (1229 / 2048) };
+  },
+};
+const diagram = new Schematic(host, () => {}, signal => { menu = signal.id; }, value => { ratio = value ?? 1; }, overview, layoutMeasure);
 const radix = (signal: Signal): Radix => signal.width === 1 ? 'bin' : 'hex';
 const update = (values: Logic[]) => diagram.update(values, palette, radix, '');
 let design: Design, low: Logic[], high: Logic[], sparse: Logic[], svg: SVGSVGElement;

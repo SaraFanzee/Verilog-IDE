@@ -96,7 +96,10 @@ try {
         const reference = (baseline ?? report).samples.find(s => s.input === input);
         if (baseline && !reference) throw Error('Missing rendering baseline for ' + input);
         for (const key of ['cells', 'parts', 'wires', 'dots', 'geometry']) {
-          if (reference && metrics[key] !== reference[key]) throw Error('Inconsistent ' + key + ' for ' + input);
+          if (reference && metrics[key] !== reference[key]) {
+            console.error('Expected', key, reference[key], 'received', metrics[key]);
+            throw Error(`Inconsistent ${key} for ${input} (${backend}, ${trial}/${runs})`);
+          }
         }
         if (trial === 1) {
           const prefix = output + '-' + input + (compareLines ? '-' + backend : '');

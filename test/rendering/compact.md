@@ -9,6 +9,12 @@
 3. 成功后可选择打开离线报告或结果目录。每次运行会在下载目录生成独立的 `Verilog-IDE-Benchmark-…` 文件夹。如需分享数据，只需其中的 `output/compact-gpu.json`。它包含处理器、图形适配器、软件版本、波形与几何摘要、回放时间和进程内存。测试只加载固定的本地电路，不会上传结果。
 4. 如未完成，查看同目录的 `benchmark.log`。测试要求 WebGL2 和 WebGPU 都能使用，拒绝已识别的软件设备和 WebGPU 回退适配器。驱动或系统禁用 API、内存不足、截图差异及超时都会影响是否能完成。请结合报告中的适配器名称确认驱动。动画回调频率不能当作显示器实际帧率，图形进程的工作集也不能当作显存。
 
+### 单独复测 RAM
+
+双击解压目录里的 `RAM-only.cmd`，等同于运行 `Verilog-IDE-Benchmark.exe --ram`。这会单独测试 RAM 的四种渲染方式，结果写入新目录。若布局校验失败，日志会记录输入、渲染器、轮次、预期值和实测值。
+
+旧包在不同系统上可能使用 Consolas 或 Liberation Mono 测量标签。RAM 的总线引脚和线名会因此占用不同数量的网格，触发 `Inconsistent geometry for ram`。现在基准程序按历史样本的 Liberation Mono 字宽（每字符 1229/2048 em）计算固定电路的标签占位。文字仍由本机绘制，编辑器仍使用 Canvas 测量实际字体。所有渲染器继续对照原几何摘要、波形和局部截图。跨版本比较首屏耗时时，应考虑标签测量方式对准备时间的影响。
+
 ### 构建测试包
 
 在安装好 [基准依赖](README.md) 的开发环境中执行 `npm run package:benchmark`。构建脚本需要 curl，在 Linux 上还需要 zip 和 unzip，Windows 上使用 tar.exe。脚本使用项目锁定的 Electron 版本，按 npm 包附带的 SHA-256 核对官方 Windows x64 运行时，再加入预编译的渲染器、布局 Worker、Rust/Wasm、Yosys 综合的 RAM 网表和历史摘要。构建产物与校验值位于 `output/`。运行端无需安装开发工具。该包独立于编辑器和正式发行流程。

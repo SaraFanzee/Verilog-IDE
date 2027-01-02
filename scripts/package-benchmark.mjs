@@ -47,6 +47,7 @@ try {
     await copyFile(asset, join(app, asset));
   await copyFile('LICENSE', join(root, 'LICENSE-Verilog-IDE.txt'));
   await copyFile('test/rendering/portable/README.txt', join(root, 'README.txt'));
+  await writeFile(join(root, 'RAM-only.cmd'), `@echo off\r\nstart "" "%~dp0${name}.exe" --ram\r\n`);
   const filename = name + '-win32-x64.zip';
   if (win) execFileSync('tar.exe', ['-a', '-cf', filename, name], { cwd: staging });
   else execFileSync('zip', ['-qr', filename, name], { cwd: staging });
